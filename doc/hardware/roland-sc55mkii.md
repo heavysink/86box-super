@@ -1,7 +1,11 @@
 # Roland SC-55mkII front panel
 
 Use a Qt build of 86Box with `SOUNDCANVAS=ON` and the panel-enabled
-88emu headless CLAP plugin described below. In **Settings → Sound**, select
+88emu headless CLAP plugin described below. Use the
+[Roland ROM Manager](roland-modules.md#roland-rom-manager) to scan and select
+**SC-55mkII** with the **88emu** engine.
+
+For manual setup, in **Settings → Sound**, select
 **Roland synthesizers (88emu CLAP)** as the MIDI output device. Open its
 configuration, select **SC-55mkII**, and set **ROM folder** to the parent of
 your `sc55mk2` directory. The tested directory contains these files.

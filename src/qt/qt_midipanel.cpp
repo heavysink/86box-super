@@ -6,6 +6,7 @@
 #include <QKeyEvent>
 #include <QPainter>
 #include <QSignalBlocker>
+#include <QSlider>
 
 #include <86box/midi_lcd.h>
 
@@ -39,6 +40,39 @@ const Switch sc55Switches[] = {
     { "KEY SHIFT",  17, Qt::Key_O, { 929, 198, 82, 31 },  1 },
     { "MIDI CH",     8, Qt::Key_A, {1040, 198, 82, 31 }, -1 },
     { "MIDI CH",     9, Qt::Key_S, {1126, 198, 82, 31 },  1 },
+};
+
+const Switch sc155Switches[] = {
+    { "USER",       1, Qt::Key_Z, {  29, 287, 103, 38 }, 0 },
+    { "INST CALL",  7, Qt::Key_X, { 144, 287, 103, 38 }, 0 },
+    { "PART SEL",   2, Qt::Key_C, { 259, 287, 103, 38 }, 0 },
+    { "LEVEL",     23, Qt::Key_V, {  86, 364, 103, 38 }, 0 },
+    { "PAN",       15, Qt::Key_B, { 201, 364, 103, 38 }, 0 },
+    { "1 / 9",     24, Qt::Key_1, { 394, 390,  72, 32 }, 0 },
+    { "2 / 10",    25, Qt::Key_2, { 484, 390,  72, 32 }, 0 },
+    { "3 / 11",    26, Qt::Key_3, { 574, 390,  72, 32 }, 0 },
+    { "4 / 12",    27, Qt::Key_4, { 664, 390,  72, 32 }, 0 },
+    { "5 / 13",    28, Qt::Key_5, { 754, 390,  72, 32 }, 0 },
+    { "6 / 14",    29, Qt::Key_6, { 844, 390,  72, 32 }, 0 },
+    { "7 / 15",    30, Qt::Key_7, { 934, 390,  72, 32 }, 0 },
+    { "8 / 16",    31, Qt::Key_8, {1024, 390,  72, 32 }, 0 },
+};
+
+const Switch jv880Switches[] = {
+    { "CURSOR",        0, Qt::Key_Left,   { 228, 167,  75, 38 }, -1 },
+    { "CURSOR",        1, Qt::Key_Right,  { 308, 167,  75, 38 },  1 },
+    { "TONE SELECT",   2, Qt::Key_T,      { 699,  57, 112, 42 }, 0 },
+    { "MUTE",          3, Qt::Key_M,      { 829,  57, 112, 42 }, 0 },
+    { "DATA",          4, Qt::Key_D,      { 959,  57, 112, 42 }, 0 },
+    { "MONITOR",       5, Qt::Key_N,      {1089,  57, 112, 42 }, 0 },
+    { "COMPARE",       6, Qt::Key_C,      {  36, 167, 112, 38 }, 0 },
+    { "ENTER",         7, Qt::Key_Return, { 447, 167,  90, 38 }, 0 },
+    { "UTILITY",       8, Qt::Key_U,      { 699, 160, 112, 42 }, 0 },
+    { "PREVIEW",       9, Qt::Key_V,      {  36,  97, 112, 38 }, 0 },
+    { "PATCH / PERF", 10, Qt::Key_P,      { 829, 160, 112, 42 }, 0 },
+    { "EDIT",         11, Qt::Key_E,      { 959, 160, 112, 42 }, 0 },
+    { "SYSTEM",       12, Qt::Key_S,      {1089, 160, 112, 42 }, 0 },
+    { "RHYTHM",       13, Qt::Key_R,      { 580, 167,  90, 38 }, 0 },
 };
 
 const Switch mt32Switches[] = {
@@ -85,7 +119,7 @@ private:
         p.setRenderHint(QPainter::Antialiasing);
         p.scale(width() / double(sw.rect.width()), height() / double(sw.rect.height()));
         QRectF face = QRectF(0, 0, sw.rect.width(), sw.rect.height()).adjusted(2, 2, -2, -3);
-        const bool round = sw.bit == 5 || sw.bit == 6;
+        const bool round = sw.rect.width() == sw.rect.height();
         const int radius = round ? 24 : 6;
         p.setPen(QPen(hasFocus() ? QColor("#ffbf70") : QColor("#11151c"), 2));
         p.setBrush(QColor("#101218"));
@@ -98,7 +132,7 @@ private:
         cap.setColorAt(1, QColor("#222631"));
         p.setBrush(cap);
         p.drawRoundedRect(face, radius, radius);
-        if (mt32)
+        if (mt32 || (!sw.arrow && !round && sw.bit != 0))
             return;
         p.translate(face.center());
         p.setPen(Qt::NoPen);
@@ -114,63 +148,112 @@ private:
     }
 };
 
-namespace {
-class VolumeDial final : public QDial {
-public:
-    using QDial::QDial;
-
-private:
-    void paintEvent(QPaintEvent *) override
-    {
-        QPainter p(this);
-        p.setRenderHint(QPainter::Antialiasing);
-        p.scale(width() / 86.0, height() / 86.0);
-        p.translate(43, 43);
-        QRadialGradient knob(-10, -15, 50);
-        knob.setColorAt(0, QColor("#535965"));
-        knob.setColorAt(0.72, QColor("#323844"));
-        knob.setColorAt(1, QColor("#101219"));
-        p.setPen(QPen(hasFocus() ? QColor("#ffbf70") : QColor("#10131a"), 3));
-        p.setBrush(knob);
-        p.drawEllipse(QPoint(0, 0), 36, 36);
-        p.rotate(-150 + value() * 3);
+void
+PanelDial::paintEvent(QPaintEvent *)
+{
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.scale(width() / 86.0, height() / 86.0);
+    p.translate(43, 43);
+    QRadialGradient knob(-10, -15, 50);
+    knob.setColorAt(0, QColor("#535965"));
+    knob.setColorAt(0.72, QColor("#323844"));
+    knob.setColorAt(1, QColor("#101219"));
+    p.setPen(QPen(hasFocus() ? QColor("#ffbf70") : QColor("#10131a"), 3));
+    p.setBrush(knob);
+    p.drawEllipse(QPoint(0, 0), 36, 36);
+    p.rotate(wrapping() ? 180 + value() * 3.6 : -150 + value() * 3);
+    if (wheel) {
+        QRadialGradient recess(0, -21, 14);
+        recess.setColorAt(0, QColor("#1d202b"));
+        recess.setColorAt(1, QColor("#474b59"));
+        p.setPen(QPen(QColor("#171824"), 1));
+        p.setBrush(recess);
+        p.drawEllipse(QPoint(0, -23), 11, 11);
+    } else {
         p.setPen(QPen(Qt::white, 4, Qt::SolidLine, Qt::RoundCap));
         p.drawLine(0, -30, 0, -19);
     }
-};
-} // namespace
+}
+
+QString
+MidiPanel::modelName() const
+{
+    switch (type) {
+        case MIDI_LCD_SC55_PANEL: return QStringLiteral("SC-55");
+        case MIDI_LCD_SC155MK2: return QStringLiteral("SC-155mkII");
+        case MIDI_LCD_JV880_PANEL: return QStringLiteral("JV-880");
+        case MIDI_LCD_MT32_PANEL: return QStringLiteral("MT-32");
+        default: return QStringLiteral("SC-55mkII");
+    }
+}
+
+QSize
+MidiPanel::sizeHint() const
+{
+    return QSize(1240, type == MIDI_LCD_SC155MK2 ? 440 : 240);
+}
 
 MidiPanel::MidiPanel(QWidget *parent, const QImage &lcd, int type)
-    : QWidget(parent), type(type), display(lcd), volume(new VolumeDial(this))
+    : QWidget(parent), type(type), display(lcd), dial(new PanelDial(this))
 {
-    volume->setRange(0, 100);
-    volume->setValue(100);
-    volume->setAccessibleName(type == MIDI_LCD_MT32_PANEL ? tr("Select / Volume") : tr("Volume"));
-    volume->setToolTip(volume->accessibleName());
-    connect(volume, &QDial::valueChanged, this, &MidiPanel::sendControls);
+    const bool jv880 = type == MIDI_LCD_JV880_PANEL;
+    dial->setRange(0, jv880 ? 99 : 100);
+    dial->setWrapping(jv880);
+    dial->setValue(jv880 ? 0 : 100);
+    dial->setAccessibleName(jv880 ? tr("Value") : type == MIDI_LCD_MT32_PANEL ? tr("Select / Volume") : tr("Volume"));
+    dial->setToolTip(dial->accessibleName());
+    connect(dial, &QDial::valueChanged, this, &MidiPanel::sendControls);
     auto addButton = [this](const Switch &sw) {
         auto *button = new PanelButton(sw, this);
-        if (this->type == MIDI_LCD_MT32_PANEL)
+        if (this->type == MIDI_LCD_MT32_PANEL || this->type == MIDI_LCD_JV880_PANEL)
             button->installEventFilter(this);
         buttons.append(button);
         connect(button, &QAbstractButton::pressed, this, &MidiPanel::sendControls);
         connect(button, &QAbstractButton::released, this, &MidiPanel::sendControls);
     };
     if (type == MIDI_LCD_MT32_PANEL) {
-        volume->installEventFilter(this);
+        dial->installEventFilter(this);
         for (const auto &sw : mt32Switches)
+            addButton(sw);
+    } else if (jv880) {
+        dial->installEventFilter(this);
+        for (const auto &sw : jv880Switches)
             addButton(sw);
     } else {
         for (const auto &sw : sc55Switches)
             addButton(sw);
+        if (type == MIDI_LCD_SC155MK2) {
+            for (const auto &sw : sc155Switches)
+                addButton(sw);
+            uint16_t values[SC155_SLIDERS];
+            midi_lcd_get_sliders(values);
+            for (int i = 0; i < SC155_SLIDERS; ++i) {
+                auto *slider = new QSlider(Qt::Vertical, this);
+                slider->setRange(0, 1023);
+                slider->setSingleStep(8);
+                slider->setPageStep(80);
+                slider->setValue(values[i]);
+                slider->setAccessibleName(i == 8 ? tr("All parts") : tr("Part %1 / %2").arg(i + 1).arg(i + 9));
+                slider->setToolTip(slider->accessibleName());
+                slider->setStyleSheet("QSlider::groove:vertical{background:#11151d;width:6px;}"
+                                      "QSlider::handle:vertical{background:#a8b1c2;height:14px;margin:0 -7px;border:1px solid #10131a;}"
+                                      "QSlider::handle:vertical:focus{background:#ffbf70;}");
+                connect(slider, &QSlider::valueChanged, this, [i](int value) { midi_lcd_set_slider(i, value); });
+                sliders.append(slider);
+            }
+        }
     }
 }
 
 void
 MidiPanel::resizeEvent(QResizeEvent *)
 {
-    const auto scale = QTransform::fromScale(width() / 1240.0, height() / 240.0);
-    volume->setGeometry(scale.mapRect(type == MIDI_LCD_MT32_PANEL ? QRect(1054, 62, 124, 124) : QRect(119, 68, 86, 86)));
+    const auto scale = QTransform::fromScale(width() / 1240.0, height() / double(sizeHint().height()));
+    dial->setGeometry(scale.mapRect(type == MIDI_LCD_MT32_PANEL ? QRect(1054, 62, 124, 124) :
+                                     type == MIDI_LCD_JV880_PANEL ? QRect(560, 32, 116, 116) : QRect(119, 68, 86, 86)));
+    for (int i = 0; i < sliders.size(); ++i)
+        sliders[i]->setGeometry(scale.mapRect(QRect(406 + i * 90, 252, 48, 110)));
     for (auto *button : buttons)
         button->setGeometry(scale.mapRect(button->sw.rect));
 }
@@ -178,10 +261,14 @@ MidiPanel::resizeEvent(QResizeEvent *)
 void
 MidiPanel::setState(const midi_lcd_t &lcd)
 {
-    const QSignalBlocker block(volume);
-    volume->setValue(lcd.knob);
+    const QSignalBlocker block(dial);
+    dial->setValue(lcd.knob);
     if (type == MIDI_LCD_MT32_PANEL) {
         midiLed = lcd.led;
+        update();
+        return;
+    }
+    if (type == MIDI_LCD_JV880_PANEL) {
         update();
         return;
     }
@@ -201,7 +288,7 @@ MidiPanel::sendControls()
     for (auto *button : buttons)
         if (button->isDown())
             mask |= 1u << button->sw.bit;
-    midi_lcd_set_controls(type, mask, volume->value());
+    midi_lcd_set_controls(type, mask, dial->value());
 }
 
 bool
@@ -220,9 +307,14 @@ MidiPanel::handleKey(QKeyEvent *event)
     const bool down = event->type() == QEvent::KeyPress;
     if (down && (event->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier)))
         return false;
+    if (type == MIDI_LCD_JV880_PANEL && (event->key() == Qt::Key_Up || event->key() == Qt::Key_Down)) {
+        if (down)
+            dial->setValue((dial->value() + (event->key() == Qt::Key_Up ? 1 : 99)) % 100);
+        return true;
+    }
     if (type == MIDI_LCD_MT32_PANEL && (event->key() == Qt::Key_Up || event->key() == Qt::Key_Down)) {
         if (down)
-            volume->setValue(volume->value() + (event->key() == Qt::Key_Up ? 3 : -3));
+            dial->setValue(dial->value() + (event->key() == Qt::Key_Up ? 3 : -3));
         return true;
     }
     for (auto *button : buttons) {
@@ -251,7 +343,7 @@ MidiPanel::paintEvent(QPaintEvent *)
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
     p.setRenderHint(QPainter::SmoothPixmapTransform);
-    p.scale(width() / 1240.0, height() / 240.0);
+    p.scale(width() / 1240.0, height() / double(sizeHint().height()));
 
     auto label = [&p](QRect area, const QString &text, int size, bool italic = false, QColor color = QColor("#e6e8f1")) {
         QFont font("Sans Serif");
@@ -302,6 +394,26 @@ MidiPanel::paintEvent(QPaintEvent *)
         return;
     }
 
+    if (type == MIDI_LCD_JV880_PANEL) {
+        QLinearGradient face(0, 0, 0, 240);
+        face.setColorAt(0, QColor("#464958"));
+        face.setColorAt(0.07, QColor("#262833"));
+        face.setColorAt(1, QColor("#171821"));
+        p.fillRect(0, 0, 1240, 240, face);
+        p.fillRect(0, 220, 1240, 3, QColor("#cb6488"));
+        label({ 20, 16, 144, 45 }, "Roland", 32);
+        label({ 186, 16, 218, 36 }, "SYNTHESIZER MODULE", 16);
+        label({ 409, 11, 138, 46 }, modelName(), 32, true);
+        p.fillRect(184, 58, 364, 77, QColor("#080b10"));
+        p.drawImage(QRect(194, 73, 344, 48), display);
+        label({ 563, 11, 110, 25 }, "VALUE", 15);
+        label({ 228, 141, 155, 22 }, "CURSOR", 15);
+        for (const auto &sw : jv880Switches)
+            if (!sw.arrow)
+                label(sw.rect.translated(0, -31), QString::fromLatin1(sw.label), 14);
+        return;
+    }
+
     QLinearGradient body(0, 0, 0, 240);
     body.setColorAt(0, QColor("#717c8c"));
     body.setColorAt(0.035, QColor("#414b60"));
@@ -315,7 +427,14 @@ MidiPanel::paintEvent(QPaintEvent *)
 
     label({ 14, 9, 202, 40 }, "Roland", 34);
     label({ 14, 160, 202, 33 }, "SOUND Canvas", 23, true);
-    label({ 14, 193, 202, 34 }, "SC-55mkII", 24);
+    label({ 14, 193, 202, 34 }, modelName(), 24);
+    if (type == MIDI_LCD_SC155MK2) {
+        p.fillRect(0, 240, 1240, 200, QColor("#293143"));
+        p.fillRect(382, 244, 826, 190, QColor("#202739"));
+        for (const auto &sw : sc155Switches)
+            label({sw.rect.x(), sw.rect.y() - 25, sw.rect.width(), 23}, QString::fromLatin1(sw.label), 15);
+        label({1114, 365, 72, 23}, "ALL", 15);
+    }
     label({ 110, 47, 104, 22 }, "VOLUME", 15);
     label({ 233, 4, 62, 23 }, "PART", 15);
     label({ 301, 4, 132, 23 }, "INSTRUMENT", 15);

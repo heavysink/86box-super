@@ -287,7 +287,7 @@ mt32_panel_update(void)
 {
     static const int parts[] = { MT32_PART1, MT32_PART2, MT32_PART3, MT32_PART4, MT32_PART5, MT32_RHYTHM };
     int knob;
-    uint32_t held = midi_lcd_read_controls(&knob);
+    uint32_t held = midi_lcd_read_controls(&knob, NULL);
     uint32_t down = held & ~panel.held;
     int      turn = knob != panel.knob;
     int      steps = midi_mt32_detent(knob) - midi_mt32_detent(panel.knob);

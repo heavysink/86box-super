@@ -48,7 +48,6 @@ void Diag_Printf(Diag_Category category, const char* format, ...)
         return;
     }
 
-    // no message we print requires a larger buffer than this
     char buf[1024] = {0};
 
     va_list list;
@@ -58,7 +57,7 @@ void Diag_Printf(Diag_Category category, const char* format, ...)
 
     if (len > 0)
     {
-        Diag_CurrentCallback(category, std::string_view(buf, (size_t)len));
+        Diag_CurrentCallback(category, std::string_view(buf));
     }
 }
 

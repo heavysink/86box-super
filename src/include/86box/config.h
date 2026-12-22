@@ -30,6 +30,8 @@ extern void config_load_global(void);
 extern int  config_load(void);
 extern void config_save_global(void);
 extern void config_save_global_setting(const char *head, const char *name);
+extern const char *config_get_roland_rom_root(void);
+extern void config_set_roland_rom_root(const char *path);
 extern void config_save(void);
 #ifdef USE_VFIO
 extern void config_save_vfio_rom(const char *location, const char *rom_fn, int rom_enable);

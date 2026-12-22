@@ -270,6 +270,7 @@ struct mcu_t {
     int ga_lcd_counter = 0; // timer range 0..500, decrements to 0
 
     std::atomic<uint32_t> button_pressed;
+    uint16_t sliders[9]{}; // SC-155 parts 1-8 or 9-16, then ALL
 
     uint8_t p0_data = 0;
     uint8_t p1_data = 0;

@@ -293,14 +293,16 @@ validate_audio_ports(const clap_plugin_t *plugin)
 /* ------------------------------------------------------------------ */
 #ifdef _WIN32
 static int
-scan_dir_for_claps(const char *dir, clap_plugin_info_t **infos, int *count)
+scan_directory(const char *dir, clap_plugin_info_t **infos, int *count)
 {
     WIN32_FIND_DATAA fd;
     char pattern[1024];
     HANDLE hf;
     int total = *count;
 
-    snprintf(pattern, sizeof(pattern), "%s\\*.clap", dir);
+    int len = snprintf(pattern, sizeof(pattern), "%s\\*.clap", dir);
+    if (len < 0 || (size_t) len >= sizeof(pattern))
+        return total;
     hf = FindFirstFileA(pattern, &fd);
     if (hf == INVALID_HANDLE_VALUE)
         return total;
@@ -312,7 +314,9 @@ scan_dir_for_claps(const char *dir, clap_plugin_info_t **infos, int *count)
         const clap_plugin_factory_t *factory;
         uint32_t i, n;
 
-        snprintf(path, sizeof(path), "%s\\%s", dir, fd.cFileName);
+        len = snprintf(path, sizeof(path), "%s\\%s", dir, fd.cFileName);
+        if (len < 0 || (size_t) len >= sizeof(path))
+            continue;
 
         lib = dynlib_open(path);
         if (!lib)
@@ -369,7 +373,7 @@ has_clap_extension(const char *name)
 }
 
 static int
-scan_dir_for_claps(const char *dir, clap_plugin_info_t **infos, int *count)
+scan_directory(const char *dir, clap_plugin_info_t **infos, int *count)
 {
     DIR *d;
     struct dirent *ent;
@@ -442,6 +446,33 @@ scan_dir_for_claps(const char *dir, clap_plugin_info_t **infos, int *count)
 }
 #endif
 
+/* CLAP_PATH can also include a ROM root's plugins directory. */
+static int
+scan_dir_for_claps(const char *dir, clap_plugin_info_t **infos, int *count)
+{
+#ifdef _WIN32
+    const char *separators = "/\\";
+#else
+    const char *separators = "/";
+#endif
+    size_t len = strlen(dir);
+    while (len && strchr(separators, dir[len - 1]))
+        --len;
+    for (int i = 0; i < *count; i++) {
+        const char *path = (*infos)[i].library_path;
+#ifdef _WIN32
+        if (_strnicmp(dir, path, len))
+#else
+        if (strncmp(dir, path, len))
+#endif
+            continue;
+        size_t slash = strspn(path + len, separators);
+        if (slash && !strpbrk(path + len + slash, separators))
+            return *count;
+    }
+    return scan_directory(dir, infos, count);
+}
+
 /* ------------------------------------------------------------------ */
 /*  Public API — enumerate                                            */
 /* ------------------------------------------------------------------ */
@@ -450,13 +481,10 @@ clap_host_enumerate_plugins(const char *search_dir,
                             clap_plugin_info_t **out_infos,
                             int *out_count)
 {
-    *out_infos = NULL;
-    *out_count = 0;
+    if (search_dir)
+        return scan_dir_for_claps(search_dir, out_infos, out_count);
 
-    if (search_dir && search_dir[0])
-        scan_dir_for_claps(search_dir, out_infos, out_count);
-
-    /* Also scan the CLAP standard paths */
+    /* Scan the CLAP standard paths */
 #ifdef _WIN32
     {
         char common[MAX_PATH];

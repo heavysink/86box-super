@@ -13,4 +13,9 @@ errors and stops the synthesizer. mcu.cpp also updates the transmit interrupt
 on serial control writes so an SCC-1A GS query cannot stall the firmware.
 decoder2/disassemble_handlers.cpp reports invalid and unimplemented instructions
 through SetError so printing a decode error cannot throw a string literal.
+mcu.h and mcu.cpp pass the nine SC-155 slider readings to the ADC.
+diagnostics.cpp limits callback messages to the formatted buffer contents.
+pcm.cpp sums the JV-880 voices at full width and scales the stereo mix
+before the DAC. It saturates the reverb and chorus inputs and each
+internal effect sum to signed 20-bit PCM on the JV-880.
 All other backend files are unchanged.

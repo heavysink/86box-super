@@ -37,17 +37,14 @@
 #include <86box/thread.h>
 #include <86box/sound.h>
 #include <86box/plat_unused.h>
-#include <86box/mem.h>
-#include <86box/path.h>
-#include <86box/rom.h>
 #include <86box/ui.h>
 
-#include "clap/clap_host.h"
+#include "midi_clap.h"
+#include "midi_mc80.h"
 #include "clap/clap_event_list.h"
 #include "clap/emu88_sc55.h"
 #include "clap/emu88_mt32.h"
 
-#define EMU88_ID_PREFIX    "com.theusualsuspects.88emuclapheadless."
 #define EMU88_SAMPLE_RATE  48000 /* The plugin resamples each model's own rate. */
 #define RENDER_RATE        100
 #define BUFFER_SEGMENTS    10
@@ -90,6 +87,7 @@ static const emu88_model_t emu88_models[] = {
     { "nu10b",      "JV-1080 (GM mode)"        },
     { "nu20b",      "JV-2080 (GM mode)"        },
     { "miig5",      "XV-3080 (GM mode)"        },
+    { "vegspro",    "MC-80EX (VE-GS Pro)"      },
 };
 
 #define NUM_MODELS (sizeof(emu88_models) / sizeof(emu88_models[0]))
@@ -113,47 +111,30 @@ typedef struct emu88_t {
     event_t  *event;
     event_t  *start_event;
     mutex_t  *midi_mutex;
+    int       mc80;
     int       on;
 } emu88_t;
 
 static emu88_t emu88dev;
 
-/* Calls fn for every 88emu plugin found where the Sound Canvas backend
-   looks: the CLAP standard folders, CLAP_PATH and the plugins folder of
-   each ROM path. Stops and returns 1 when fn does. */
-static int
-emu88_scan(int (*fn)(const clap_plugin_info_t *info, void *priv), void *priv)
+uint64_t
+emu88_model_mask(const char *plugin_id)
 {
-    clap_plugin_info_t *infos = NULL;
-    int                 count = 0;
-    char                temp[1024];
-    int                 ret   = 0;
-
-    clap_host_enumerate_plugins(NULL, &infos, &count);
-    for (int i = 0; !ret && (i < count); i++)
-        if (!strncmp(infos[i].id, EMU88_ID_PREFIX, strlen(EMU88_ID_PREFIX)))
-            ret = fn(&infos[i], priv);
-    free(infos);
-
-    for (rom_path_t *rom_path = &rom_paths; !ret && (rom_path != NULL); rom_path = rom_path->next) {
-        path_append_filename(temp, rom_path->path, "plugins");
-        infos = NULL;
-        count = 0;
-        /* This also rescans the standard folders, which matched nothing. */
-        clap_host_enumerate_plugins(temp, &infos, &count);
-        for (int i = 0; !ret && (i < count); i++)
-            if (!strncmp(infos[i].id, EMU88_ID_PREFIX, strlen(EMU88_ID_PREFIX)))
-                ret = fn(&infos[i], priv);
-        free(infos);
-    }
-
-    return ret;
+    _Static_assert(NUM_MODELS <= 64, "88emu model mask is too small");
+    if (strncmp(plugin_id, EMU88_ID_PREFIX, strlen(EMU88_ID_PREFIX)))
+        return 0;
+    const char *id = plugin_id + strlen(EMU88_ID_PREFIX);
+    uint64_t mask = 0;
+    for (size_t i = 0; i < NUM_MODELS; i++)
+        if (!strcmp(emu88_models[i].id, id))
+            mask |= UINT64_C(1) << i;
+    return mask;
 }
 
 static int
-emu88_found(UNUSED(const clap_plugin_info_t *info), UNUSED(void *priv))
+emu88_found(const clap_plugin_info_t *info, UNUSED(void *priv))
 {
-    return 1;
+    return emu88_model_mask(info->id) != 0;
 }
 
 typedef struct emu88_find_t {
@@ -224,7 +205,7 @@ emu88_thread(void *param)
             last_buttons = buttons;
         } else if (data->panel) {
             int volume;
-            uint32_t buttons = midi_lcd_read_controls(&volume);
+            uint32_t buttons = midi_lcd_read_controls(&volume, NULL);
             if (buttons != last_buttons)
                 data->panel->set_buttons(data->plugin, buttons);
             gain *= volume / 100.0f;
@@ -232,6 +213,8 @@ emu88_thread(void *param)
         }
 
         thread_wait_mutex(data->midi_mutex);
+        if (data->mc80)
+            gain *= mc80_process(&data->events, frames_per_seg);
         clap_host_process(data->clap_inst, data->buf_left, data->buf_right, frames_per_seg, &data->events);
         thread_release_mutex(data->midi_mutex);
 
@@ -239,7 +222,7 @@ emu88_thread(void *param)
             uint8_t  dd[80] = { 0 }, cg[64] = { 0 };
             uint32_t leds = 0;
             int on = data->panel->get_display(data->plugin, dd, cg, &leds);
-            midi_lcd_set_sc55(on, dd, cg, leds);
+            midi_lcd_set_chars(on, dd, cg, leds, -1);
         } else if (data->mt32) {
             char text[21] = { 0 };
             int led = 0;
@@ -303,7 +286,7 @@ emu88_sysex(uint8_t *buf, unsigned int len)
 static int
 emu88_available(void)
 {
-    return emu88_scan(emu88_found, NULL);
+    return midi_clap_scan(emu88_found, NULL);
 }
 
 static void
@@ -331,7 +314,7 @@ emu88_init(UNUSED(const device_t *info))
 
     snprintf(id, sizeof(id), "%s%s", EMU88_ID_PREFIX, emu88_models[model].id);
     find.id = id;
-    if (!emu88_scan(emu88_match, &find)) {
+    if (!midi_clap_scan(emu88_match, &find)) {
         emu88_error(emu88_models[model].name, "This version of the 88emu plugin does not offer this model.");
         return NULL;
     }
@@ -359,7 +342,16 @@ emu88_init(UNUSED(const device_t *info))
     data->port_count = clap_host_note_input_port_count(data->clap_inst);
     data->midi_port  = 0;
     data->vol_ctrl   = device_get_config_int("output_gain") / 100.0f;
-    if (!strcmp(emu88_models[model].id, "sc55mkii")) {
+    if (model == EMU88_MC80EX) {
+        if (data->port_count < 2) {
+            emu88_error(emu88_models[model].name, "The VE-GS Pro plugin must provide both MIDI ports.");
+            clap_host_destroy(data->clap_inst);
+            return NULL;
+        }
+        data->mc80 = 1;
+        mc80_init(device_get_config_string("rom_path"));
+        midi_lcd_set_type(MIDI_LCD_MC80EX);
+    } else if (!strcmp(emu88_models[model].id, "sc55mkii")) {
         data->panel = clap_host_get_extension(data->clap_inst, EMU88_EXT_SC55, &data->plugin);
         if (data->panel)
             midi_lcd_set_type(MIDI_LCD_SC55MK2);
@@ -421,8 +413,10 @@ emu88_close(void *priv)
     data->on = 0;
     thread_set_event(data->event);
     thread_wait(data->thread_h);
-    if (data->panel || data->mt32)
+    if (data->panel || data->mt32 || data->mc80)
         midi_lcd_set_type(MIDI_LCD_NONE);
+    if (data->mc80)
+        mc80_init(NULL);
     thread_destroy_event(data->event);
     thread_destroy_event(data->start_event);
     thread_close_mutex(data->midi_mutex);
@@ -477,6 +471,7 @@ static const device_config_t emu88_config[] = {
             { .description = "JV-1080 (GM mode)",        .value = 26 },
             { .description = "JV-2080 (GM mode)",        .value = 27 },
             { .description = "XV-3080 (GM mode)",        .value = 28 },
+            { .description = "MC-80EX (VE-GS Pro)",        .value = EMU88_MC80EX },
             { .description = ""                                      }
         },
         .bios           = { { 0 } }

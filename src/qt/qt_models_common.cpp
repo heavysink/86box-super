@@ -23,9 +23,11 @@
 
 #include <algorithm>
 #include <cstring>
+#include <optional>
 
 extern "C" {
 #include <86box/device.h>
+#include <86box/midi.h>
 }
 
 int
@@ -195,8 +197,33 @@ Models::NameLess(const QString &a, const QString &b)
     return collator.compare(a, b) < 0;
 }
 
+static std::optional<uint64_t> emu88Models;
+
+const QVector<Models::Device> &
+Models::MidiOutDevices(uint64_t *installed88)
+{
+    // Both MIDI outputs use the same CLAP search paths.
+    const auto available = [](int id) {
+#ifdef USE_SOUNDCANVAS
+        static int soundcanvas;
+        const auto *device = midi_out_device_getdevice(id);
+        if (device == &soundcanvas_device || device == &emu88_device) {
+            if (!emu88Models)
+                emu88Models = midi_clap_available(&soundcanvas);
+            return device == &soundcanvas_device ? soundcanvas : int(*emu88Models != 0);
+        }
+#endif
+        return midi_out_device_available(id);
+    };
+    const auto &devices = Devices(midi_out_device_getdevice, midi_out_device_get_internal_name, available, 0);
+    if (installed88)
+        *installed88 = emu88Models.value_or(0);
+    return devices;
+}
+
 void
 Models::ClearDevices()
 {
     device_lists.clear();
+    emu88Models.reset();
 }

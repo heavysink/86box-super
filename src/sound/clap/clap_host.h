@@ -44,11 +44,9 @@ typedef struct clap_plugin_info_t {
 } clap_plugin_info_t;
 
 /*
- * Scan a directory for .clap files, enumerate all plugins in each,
- * and return the list.
- *
- * The caller must free the returned array with free().
- * *out_count receives the number of entries.
+ * Append plugins from one directory, or the standard paths and CLAP_PATH
+ * for NULL. Start with a NULL array and zero count. Free the array after
+ * the last directory.
  */
 int clap_host_enumerate_plugins(const char *search_dir,
                                 clap_plugin_info_t **out_infos,

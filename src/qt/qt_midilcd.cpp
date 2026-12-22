@@ -14,6 +14,9 @@
  */
 #include "qt_midilcd.hpp"
 #include "qt_midipanel.hpp"
+#ifdef USE_SOUNDCANVAS
+#    include "qt_mc80.hpp"
+#endif
 
 #include <QApplication>
 #include <QContextMenuEvent>
@@ -22,6 +25,7 @@
 #include <QScreen>
 #include <QWindow>
 
+#include <algorithm>
 #include <cstring>
 
 extern "C" {
@@ -29,6 +33,7 @@ extern "C" {
 #include <86box/ini.h>
 #include <86box/config.h>
 #include <86box/midi_lcd.h>
+#include <86box/char_lcd.h>
 }
 
 #define LCD_SECTION "MIDI LCD"
@@ -96,22 +101,47 @@ MidiLcdWindow::poll()
     if (MIDI_LCD_HAS_PANEL(shape) && attached)
         placePanel();
 
-    if (lcd.type == type && lcd.serial == serial)
+    if (lcd.type == type && lcd.serial == serial) {
+        if (type == MIDI_LCD_MC80EX)
+            panel->update();
         return;
+    }
     type   = lcd.type;
     serial = lcd.serial;
     if (type != MIDI_LCD_NONE) {
         int next = type;
         if (lcdOnly && MIDI_LCD_HAS_PANEL(type))
-            next = type == MIDI_LCD_SC55MK2 ? MIDI_LCD_SC55 : MIDI_LCD_MT32;
+            next = type == MIDI_LCD_MC80EX ? MIDI_LCD_MC80EX_LCD :
+                   MIDI_LCD_SC_PANEL(type) ? MIDI_LCD_SC55 :
+                   type == MIDI_LCD_JV880_PANEL ? MIDI_LCD_JV880 : MIDI_LCD_MT32;
         setShape(next);
+    }
+
+    if (shape == MIDI_LCD_MC80EX || shape == MIDI_LCD_MC80EX_LCD) {
+        panel->setEnabled(type == MIDI_LCD_MC80EX);
+        panel->update();
+        return;
     }
 
     uint32_t *bits   = reinterpret_cast<uint32_t *>(image.bits());
     const int stride = image.bytesPerLine() / 4;
-    if (shape == MIDI_LCD_SC55 || shape == MIDI_LCD_SC55MK2)
+    if (shape == MIDI_LCD_SC55 || MIDI_LCD_SC_PANEL(shape))
         midi_lcd_sc55_render(bits, stride, &lcd);
-    else if (lcd.on) {
+    else if (shape == MIDI_LCD_JV880 || shape == MIDI_LCD_JV880_PANEL) {
+        image.fill(lcd.on ? 0xff65da8e : 0xff254433);
+        const char_lcd_cell_t cell = { 5, 8, 5, 5, 6, 6, 0, 0xff0b2b20, 0xff5cd085 };
+        for (int row = 0; lcd.on && row < 2; ++row) {
+            for (int col = 0; col < 24; ++col) {
+                uint8_t ch = lcd.ddram[row * 40 + col];
+                const auto *glyph = ch < 16 ? lcd.cgram + (ch & 7) * 8 : hd44780_font_a00[ch];
+                int x = 10 + col * 36, y = 9 + row * 56;
+                char_lcd_draw(bits, stride, x, y, glyph, &cell);
+                if (lcd.cursor == row * 64 + col)
+                    for (int i = 42; i < 47; ++i)
+                        std::fill_n(bits + (y + i) * stride + x, 29, cell.lit);
+            }
+        }
+    } else if (lcd.on) {
         memcpy(bits, glass.constBits(), image.sizeInBytes());
         midi_lcd_mt32_render_text(bits, stride, lcd.text);
     } else
@@ -119,9 +149,9 @@ MidiLcdWindow::poll()
 
     if (MIDI_LCD_HAS_PANEL(shape)) {
         if (type == MIDI_LCD_NONE)
-            panel->releaseButtons();
+            rack->releaseButtons();
         panel->setEnabled(type == shape);
-        panel->setState(lcd);
+        rack->setState(lcd);
     }
     update();
 }
@@ -136,32 +166,52 @@ MidiLcdWindow::setShape(int newShape)
     const bool first = (shape < 0);
     const bool full = MIDI_LCD_HAS_PANEL(newShape);
     const bool mt32 = newShape == MIDI_LCD_MT32 || newShape == MIDI_LCD_MT32_PANEL;
-    QSize size = mt32 ? QSize(MIDI_LCD_MT32_WIDTH, MIDI_LCD_MT32_HEIGHT)
+    const bool jv880 = newShape == MIDI_LCD_JV880 || newShape == MIDI_LCD_JV880_PANEL;
+    QSize size = jv880 ? QSize(877, 121) :
+                 mt32 ? QSize(MIDI_LCD_MT32_WIDTH, MIDI_LCD_MT32_HEIGHT)
                       : QSize(MIDI_LCD_SC55_WIDTH, MIDI_LCD_SC55_HEIGHT);
 
+    const int previous = shape;
     shape = newShape;
     image = QImage(size, QImage::Format_RGB32);
-    if (full && (!panel || panel->type != shape)) {
+    if (rack)
+        rack->releaseButtons();
+    if ((previous == MIDI_LCD_MC80EX || previous == MIDI_LCD_MC80EX_LCD)
+        && (shape == MIDI_LCD_MC80EX || shape == MIDI_LCD_MC80EX_LCD)) {
+        // Keep the mounted disk and chain when switching to the compact view.
+#ifdef USE_SOUNDCANVAS
+        static_cast<Mc80Panel *>(panel)->setCompact(!full);
+#endif
+    } else {
         delete panel;
-        panel = new MidiPanel(this, image, shape);
+        panel = rack = nullptr;
     }
+    QString title = tr("MIDI LCD");
+#ifdef USE_SOUNDCANVAS
+    if (shape == MIDI_LCD_MC80EX || shape == MIDI_LCD_MC80EX_LCD) {
+        if (!panel)
+            panel = new Mc80Panel(this, !full);
+        title = QStringLiteral("Roland MC-80EX");
+    } else
+#endif
+    if (full) {
+        panel = rack = new MidiPanel(this, image, shape);
+        title = QStringLiteral("Roland ") + rack->modelName();
+    }
+    setWindowTitle(title);
     if (panel) {
-        if (!full)
-            panel->releaseButtons();
-        panel->setVisible(full);
-    }
-    setWindowTitle(full ? (mt32 ? QStringLiteral("Roland MT-32") : QStringLiteral("Roland SC-55mkII"))
-                        : tr("MIDI LCD"));
-    if (full)
         size = panel->sizeHint();
+        panel->show();
+    }
     setMinimumSize(size / 4);
     if (!first) {
         const int w = full ? qMax(620, width()) : width();
         resize(w, w * size.height() / size.width());
     }
-    if (full) {
+    if (panel) {
         lastFrame = {};
-        placePanel();
+        if (full)
+            placePanel();
         layoutPanel();
     }
 }
@@ -177,9 +227,11 @@ MidiLcdWindow::placePanel()
         return;
     lastFrame = frame;
     const auto size = panel->sizeHint();
-    const int w = qMax(620, owner->width());
-    resize(w, w * size.height() / size.width());
+    int w = qMax(620, owner->width());
     auto *handle = owner->windowHandle();
+    if (shape == MIDI_LCD_MC80EX && handle && handle->screen())
+        w = qMin(w, handle->screen()->availableGeometry().height() * size.width() / size.height() * 9 / 10);
+    resize(w, w * size.height() / size.width());
     if (QApplication::platformName().contains("wayland") || !handle || !handle->screen())
         return;
     const auto screen = handle->screen()->availableGeometry();
@@ -212,18 +264,18 @@ MidiLcdWindow::layoutPanel()
 void
 MidiLcdWindow::resizeEvent(QResizeEvent *)
 {
-    if (MIDI_LCD_HAS_PANEL(shape))
+    if (panel)
         layoutPanel();
 }
 
 bool
 MidiLcdWindow::event(QEvent *event)
 {
-    if (panel && MIDI_LCD_HAS_PANEL(shape)) {
+    if (rack && MIDI_LCD_HAS_PANEL(shape)) {
         if (event->type() == QEvent::WindowDeactivate || event->type() == QEvent::Hide)
-            panel->releaseButtons();
+            rack->releaseButtons();
         if ((event->type() == QEvent::KeyPress || event->type() == QEvent::KeyRelease) &&
-            panel->isEnabled() && panel->handleKey(static_cast<QKeyEvent *>(event)))
+            panel->isEnabled() && rack->handleKey(static_cast<QKeyEvent *>(event)))
             return true;
     }
     return QWidget::event(event);
@@ -237,7 +289,7 @@ MidiLcdWindow::paintEvent(QPaintEvent *)
     QRect    target(QPoint((width() - size.width()) / 2, (height() - size.height()) / 2), size);
 
     painter.fillRect(rect(), Qt::black);
-    if (MIDI_LCD_HAS_PANEL(shape))
+    if (panel)
         return;
     painter.setRenderHint(QPainter::SmoothPixmapTransform);
     painter.drawImage(target, image);

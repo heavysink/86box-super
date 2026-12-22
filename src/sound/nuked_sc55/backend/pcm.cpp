@@ -636,7 +636,11 @@ void PCM_Update(pcm_t& pcm, uint64_t cycles)
             pcm.tv_counter &= 0x3fff;
         }
 
-        // chorus/reverb
+        // Saturate each JV-880 effect stage before the next 20-bit read can wrap it.
+        const auto effect_add = [&pcm](int32_t a, int32_t b, int32_t carry) {
+            const int32_t sum = addclip20(a, b, carry);
+            return pcm.mcu->is_jv880 ? Clamp(sum, -0x80000, 0x7ffff) : sum;
+        };
 
         { // fixme
             if (pcm.ram2[31][8] & 0x8000)
@@ -656,7 +660,7 @@ void PCM_Update(pcm_t& pcm, uint64_t cycles)
             int m1 = multi((int32_t)pcm.ram1[29][1], (int8_t)(v1 >> 8)) >> 5; // 14
             int m2 = multi(pcm.rcsum[1], (int8_t)(v1 & 255)) >> 5; // 15
 
-            pcm.ram1[29][1] = (uint32_t)addclip20(m1 >> 1, m2 >> 1, (m1 | m2) & 1); // 16
+            pcm.ram1[29][1] = (uint32_t)effect_add(m1 >> 1, m2 >> 1, (m1 | m2) & 1); // 16
         }
 
         {
@@ -672,7 +676,7 @@ void PCM_Update(pcm_t& pcm, uint64_t cycles)
             int m1 = multi((int32_t)pcm.ram1[29][0], (int8_t)(v1 >> 8)) >> 5; // 17
             int m2 = multi(pcm.rcsum[0], (int8_t)(v1 & 255)) >> 5; // 18
 
-            pcm.ram1[29][0] = (uint32_t)addclip20(m1 >> 1, m2 >> 1, (m1 | m2) & 1); // 19
+            pcm.ram1[29][0] = (uint32_t)effect_add(m1 >> 1, m2 >> 1, (m1 | m2) & 1); // 19
         }
 
         int rcadd[6] = {};
@@ -690,10 +694,10 @@ void PCM_Update(pcm_t& pcm, uint64_t cycles)
                 {
                     v2 = s1;
                 }
-                int v3 = addclip20(m1, v2 ^ 0xfffff, 1);
+                int v3 = effect_add(m1, v2 ^ 0xfffff, 1);
                 pcm.ram1[29][4] = (uint32_t)v3;
                 int m2 = multi(v3, (int8_t)(v1 & 255)) >> 5;
-                pcm.ram1[29][5] = (uint32_t)addclip20(m2 >> 1, s2, m2 & 1);
+                pcm.ram1[29][5] = (uint32_t)effect_add(m2 >> 1, s2, m2 & 1);
             }
             {
                 // 2
@@ -705,10 +709,10 @@ void PCM_Update(pcm_t& pcm, uint64_t cycles)
                 {
                     v2 = s1;
                 }
-                int v3 = addclip20((int32_t)pcm.ram1[29][5], v2 ^ 0xfffff, 1);
+                int v3 = effect_add((int32_t)pcm.ram1[29][5], v2 ^ 0xfffff, 1);
                 pcm.ram1[29][5] = (uint32_t)v3;
                 int m2 = multi(v3, (int8_t)(v1 & 255)) >> 5;
-                pcm.ram1[28][0] = (uint32_t)addclip20(m2 >> 1, s2, m2 & 1);
+                pcm.ram1[28][0] = (uint32_t)effect_add(m2 >> 1, s2, m2 & 1);
             }
             {
                 // 3
@@ -720,10 +724,10 @@ void PCM_Update(pcm_t& pcm, uint64_t cycles)
                 {
                     v2 = s1;
                 }
-                int v3 = addclip20((int32_t)pcm.ram1[28][0], v2 ^ 0xfffff, 1);
+                int v3 = effect_add((int32_t)pcm.ram1[28][0], v2 ^ 0xfffff, 1);
                 pcm.ram1[28][0] = (uint32_t)v3;
                 int m2 = multi(v3, (int8_t)(v1 & 255)) >> 5;
-                pcm.ram1[28][1] = (uint32_t)addclip20(m2 >> 1, s2, m2 & 1);
+                pcm.ram1[28][1] = (uint32_t)effect_add(m2 >> 1, s2, m2 & 1);
 
 
                 pcm.ram1[28][2] = (uint32_t)eram_unpack(pcm, pcm.ram2[28][5] + pcm.tv_counter);
@@ -738,10 +742,10 @@ void PCM_Update(pcm_t& pcm, uint64_t cycles)
                 {
                     v2 = s1;
                 }
-                int v3 = addclip20((int32_t)pcm.ram1[28][1], v2 ^ 0xfffff, 1);
+                int v3 = effect_add((int32_t)pcm.ram1[28][1], v2 ^ 0xfffff, 1);
                 pcm.ram1[28][1] = (uint32_t)v3;
                 int m2 = multi(v3, (int8_t)(v1 & 255)) >> 5;
-                pcm.ram1[28][3] = (uint32_t)addclip20(m2 >> 1, s2, m2 & 1);
+                pcm.ram1[28][3] = (uint32_t)effect_add(m2 >> 1, s2, m2 & 1);
 
 
                 pcm.ram1[28][4] = (uint32_t)eram_unpack(pcm, pcm.ram2[29][1] + pcm.tv_counter);
@@ -753,7 +757,7 @@ void PCM_Update(pcm_t& pcm, uint64_t cycles)
                 int m1 = multi((int32_t)pcm.ram1[29][2], (int8_t)(v1 >> 8)) >> 5;
                 int s1 = eram_unpack(pcm, pcm.ram2[29][0] + pcm.tv_counter);
                 int m2 = multi(s1, (int8_t)(v1 & 255)) >> 5;
-                pcm.ram1[29][2] = (uint32_t)addclip20(m1 >> 1, m2 >> 1, (m1 | m2) & 1);
+                pcm.ram1[29][2] = (uint32_t)effect_add(m1 >> 1, m2 >> 1, (m1 | m2) & 1);
 
                 eram_pack(pcm, pcm.ram2[28][0] + pcm.tv_counter, pcm.ram1[29][4]);
             }
@@ -764,7 +768,7 @@ void PCM_Update(pcm_t& pcm, uint64_t cycles)
                 int m1 = multi((int32_t)pcm.ram1[29][3], (int8_t)(v1 >> 8)) >> 5;
                 int s1 = eram_unpack(pcm, pcm.ram2[29][8] + pcm.tv_counter);
                 int m2 = multi(s1, (int8_t)(v1 & 255)) >> 5;
-                pcm.ram1[29][3] = (uint32_t)addclip20(m1 >> 1, m2 >> 1, (m1 | m2) & 1);
+                pcm.ram1[29][3] = (uint32_t)effect_add(m1 >> 1, m2 >> 1, (m1 | m2) & 1);
 
                 eram_pack(pcm, pcm.ram2[28][1] + pcm.tv_counter, pcm.ram1[29][5]);
 
@@ -777,8 +781,8 @@ void PCM_Update(pcm_t& pcm, uint64_t cycles)
                 int v2 = (int)pcm.ram1[28][3];
                 int m1 = multi((int32_t)pcm.ram1[29][2], (int8_t)(v1 >> 8)) >> 5;
                 int m2 = multi((int32_t)pcm.ram1[29][3], (int8_t)(v1 >> 8)) >> 5;
-                pcm.ram1[28][3] = (uint32_t)addclip20(v2, m1 >> 1, m1 & 1);
-                pcm.ram1[28][5] = (uint32_t)addclip20(v2, m2 >> 1, m2 & 1);
+                pcm.ram1[28][3] = (uint32_t)effect_add(v2, m1 >> 1, m1 & 1);
+                pcm.ram1[28][5] = (uint32_t)effect_add(v2, m2 >> 1, m2 & 1);
 
                 eram_pack(pcm, pcm.ram2[28][3] + pcm.tv_counter, pcm.ram1[28][1]);
             }
@@ -788,10 +792,10 @@ void PCM_Update(pcm_t& pcm, uint64_t cycles)
                 int v1 = pcm.ram2[30][6];
                 int m1 = multi((int32_t)pcm.ram1[28][2], (int8_t)(v1 >> 8)) >> 5;
 
-                int v2 = addclip20((int32_t)pcm.ram1[28][3], m1 >> 1, m1 & 1);
+                int v2 = effect_add((int32_t)pcm.ram1[28][3], m1 >> 1, m1 & 1);
                 pcm.ram1[28][3] = (uint32_t)v2;
                 int m2 = multi(v2, (int8_t)(v1 & 255)) >> 5;
-                pcm.ram1[28][2] = (uint32_t)addclip20((int32_t)pcm.ram1[28][2], m2 >> 1, m2 & 1);
+                pcm.ram1[28][2] = (uint32_t)effect_add((int32_t)pcm.ram1[28][2], m2 >> 1, m2 & 1);
 
 
                 pcm.ram1[28][1] = (uint32_t)eram_unpack(pcm, pcm.ram2[28][9] + pcm.tv_counter);
@@ -802,10 +806,10 @@ void PCM_Update(pcm_t& pcm, uint64_t cycles)
                 int v1 = pcm.ram2[30][6];
                 int m1 = multi((int32_t)pcm.ram1[28][4], (int8_t)(v1 >> 8)) >> 5;
 
-                int v2 = addclip20((int32_t)pcm.ram1[28][5], m1 >> 1, m1 & 1);
+                int v2 = effect_add((int32_t)pcm.ram1[28][5], m1 >> 1, m1 & 1);
                 pcm.ram1[28][5] = (uint32_t)v2;
                 int m2 = multi(v2, (int8_t)(v1 & 255)) >> 5;
-                pcm.ram1[28][4] = (uint32_t)addclip20((int32_t)pcm.ram1[28][4], m2 >> 1, m2 & 1);
+                pcm.ram1[28][4] = (uint32_t)effect_add((int32_t)pcm.ram1[28][4], m2 >> 1, m2 & 1);
 
 
                 pcm.ram1[29][4] = (uint32_t)eram_unpack(pcm, pcm.ram2[29][5] + pcm.tv_counter);
@@ -817,10 +821,10 @@ void PCM_Update(pcm_t& pcm, uint64_t cycles)
                 int v2 = (int)pcm.ram1[28][1];
                 int m1 = multi(v2, (int8_t)(v1 >> 8)) >> 5;
                 int s1 = eram_unpack(pcm, pcm.ram2[28][8] + pcm.tv_counter);
-                int v3 = addclip20(m1 >> 1, s1, m1 & 1);
+                int v3 = effect_add(m1 >> 1, s1, m1 & 1);
                 pcm.ram1[28][1] = (uint32_t)v3;
                 int m2 = multi(v3, (int8_t)(v1 & 255)) >> 5;
-                pcm.ram1[29][5] = (uint32_t)addclip20(m2 >> 1, v2, m2 & 1);
+                pcm.ram1[29][5] = (uint32_t)effect_add(m2 >> 1, v2, m2 & 1);
 
                 eram_pack(pcm, pcm.ram2[28][4] + pcm.tv_counter, pcm.ram1[28][3]);
             }
@@ -831,10 +835,10 @@ void PCM_Update(pcm_t& pcm, uint64_t cycles)
                 int v2 = (int)pcm.ram1[29][4];
                 int m1 = multi(v2, (int8_t)(v1 >> 8)) >> 5;
                 int s1 = eram_unpack(pcm, pcm.ram2[29][4] + pcm.tv_counter);
-                int v3 = addclip20(m1 >> 1, s1, m1 & 1);
+                int v3 = effect_add(m1 >> 1, s1, m1 & 1);
                 pcm.ram1[29][4] = (uint32_t)v3;
                 int m2 = multi(v3, (int8_t)(v1 & 255)) >> 5;
-                pcm.ram1[28][0] = (uint32_t)addclip20(m2 >> 1, v2, m2 & 1);
+                pcm.ram1[28][0] = (uint32_t)effect_add(m2 >> 1, v2, m2 & 1);
 
 
                 eram_pack(pcm, pcm.ram2[28][5] + pcm.tv_counter, pcm.ram1[28][2]);
@@ -851,7 +855,7 @@ void PCM_Update(pcm_t& pcm, uint64_t cycles)
                 // 13
 
                 int s1 = eram_unpack(pcm, pcm.ram2[28][10] + pcm.tv_counter);
-                pcm.ram1[28][5] = (uint32_t)addclip20((int32_t)pcm.ram1[28][5], s1, 0);
+                pcm.ram1[28][5] = (uint32_t)effect_add((int32_t)pcm.ram1[28][5], s1, 0);
 
                 pcm.ram1[28][2] = (uint32_t)eram_unpack(pcm, pcm.ram2[29][2] + pcm.tv_counter);
             }
@@ -860,9 +864,9 @@ void PCM_Update(pcm_t& pcm, uint64_t cycles)
                 // 14
 
                 int s1 = eram_unpack(pcm, pcm.ram2[29][6] + pcm.tv_counter);
-                int t1 = addclip20(s1, (int32_t)pcm.ram1[28][2], 0); // 6
+                int t1 = effect_add(s1, (int32_t)pcm.ram1[28][2], 0); // 6
 
-                pcm.ram1[28][5] = (uint32_t)addclip20(t1, (int32_t)pcm.ram1[28][5], 0);
+                pcm.ram1[28][5] = (uint32_t)effect_add(t1, (int32_t)pcm.ram1[28][5], 0);
 
                 pcm.ram1[28][2] = (uint32_t)eram_unpack(pcm, pcm.ram2[28][7] + pcm.tv_counter);
             }
@@ -871,7 +875,7 @@ void PCM_Update(pcm_t& pcm, uint64_t cycles)
                 // 15
 
                 int s1 = eram_unpack(pcm, pcm.ram2[28][11] + pcm.tv_counter);
-                pcm.ram1[28][2] = (uint32_t)addclip20((int32_t)pcm.ram1[28][2], s1, 0);
+                pcm.ram1[28][2] = (uint32_t)effect_add((int32_t)pcm.ram1[28][2], s1, 0);
 
                 pcm.ram1[28][3] = (uint32_t)eram_unpack(pcm, pcm.ram2[29][3] + pcm.tv_counter);
             }
@@ -880,8 +884,8 @@ void PCM_Update(pcm_t& pcm, uint64_t cycles)
                 // 16
 
                 int s1 = eram_unpack(pcm, pcm.ram2[29][7] + pcm.tv_counter);
-                int t1 = addclip20(s1, (int32_t)pcm.ram1[28][2], 0);
-                pcm.ram1[28][2] = (uint32_t)addclip20(t1, (int32_t)pcm.ram1[28][3], 0);
+                int t1 = effect_add(s1, (int32_t)pcm.ram1[28][2], 0);
+                pcm.ram1[28][2] = (uint32_t)effect_add(t1, (int32_t)pcm.ram1[28][3], 0);
 
 
                 eram_pack(pcm, pcm.ram2[29][1] + pcm.tv_counter, pcm.ram1[28][4]);
@@ -930,9 +934,9 @@ void PCM_Update(pcm_t& pcm, uint64_t cycles)
                 int m1 = multi(s1, (int8_t)(v1 >> 8)) >> 5;
                 int m2 = multi((int32_t)pcm.ram1[29][5], (int8_t)(v1 >> 8)) >> 5;
 
-                int t2 = addclip20(s1, (m1 >> 1) ^ 0xfffff, 1);
+                int t2 = effect_add(s1, (m1 >> 1) ^ 0xfffff, 1);
 
-                pcm.ram1[29][5] = (uint32_t)addclip20(t2, m2 >> 1, m2 & 1);
+                pcm.ram1[29][5] = (uint32_t)effect_add(t2, m2 >> 1, m2 & 1);
             }
             {
                 // 20
@@ -946,9 +950,9 @@ void PCM_Update(pcm_t& pcm, uint64_t cycles)
                 int m1 = multi(s1, (int8_t)(v1 >> 8)) >> 5;
                 int m2 = multi((int32_t)pcm.ram1[28][1], (int8_t)(v1 >> 8)) >> 5;
 
-                int t2 = addclip20(s1, (m1 >> 1) ^ 0xfffff, 1);
+                int t2 = effect_add(s1, (m1 >> 1) ^ 0xfffff, 1);
 
-                pcm.ram1[28][1] = (uint32_t)addclip20(t2, m2 >> 1, m2 & 1);
+                pcm.ram1[28][1] = (uint32_t)effect_add(t2, m2 >> 1, m2 & 1);
 
                 eram_pack(pcm, pcm.ram2[29][9] + pcm.tv_counter, pcm.ram1[29][1]);
             }
@@ -1460,59 +1464,62 @@ void PCM_Update(pcm_t& pcm, uint64_t cycles)
             int rc0 = multi(sample3, (int8_t)((rc >> 8) & 255)) >> 5; // reverb
             int rc1 = multi(sample3, (int8_t)((rc >> 0) & 255)) >> 5; // chorus
             
-            // mix reverb/chorus?
+            // Keep the JV-880 stereo mix and effect sends wide until the last slot.
+            auto mix = [&](int32_t sum, int32_t value, int32_t carry) {
+                return (pcm.mcu->is_jv880 ? sum : sx20(sum)) + sx20(value) + carry;
+            };
             int slot2 = (slot == pcm.config.reg_slots - 1) ? 31 : slot + 1;
             switch (slot2)
             {
                 // 17, 18 - reverb
 
                 case 17:
-                    pcm.ram1[31][1] = (uint32_t)addclip20((int32_t)pcm.ram1[31][1], rcadd[0] >> 1, rcadd[0] & 1);
+                    pcm.ram1[31][1] = (uint32_t)mix((int32_t)pcm.ram1[31][1], rcadd[0] >> 1, rcadd[0] & 1);
                     break;
                 case 18:
-                    pcm.ram1[31][3] = (uint32_t)addclip20((int32_t)pcm.ram1[31][3], rcadd[1] >> 1, rcadd[1] & 1);
+                    pcm.ram1[31][3] = (uint32_t)mix((int32_t)pcm.ram1[31][3], rcadd[1] >> 1, rcadd[1] & 1);
                     break;
                 case 21:
-                    pcm.ram1[31][1] = (uint32_t)addclip20((int32_t)pcm.ram1[31][1], rcadd[2] >> 1, rcadd[2] & 1);
+                    pcm.ram1[31][1] = (uint32_t)mix((int32_t)pcm.ram1[31][1], rcadd[2] >> 1, rcadd[2] & 1);
                     break;
                 case 22:
-                    pcm.ram1[31][3] = (uint32_t)addclip20((int32_t)pcm.ram1[31][3], rcadd[3] >> 1, rcadd[3] & 1);
+                    pcm.ram1[31][3] = (uint32_t)mix((int32_t)pcm.ram1[31][3], rcadd[3] >> 1, rcadd[3] & 1);
                     break;
                 case 23:
-                    pcm.ram1[31][1] = (uint32_t)addclip20((int32_t)pcm.ram1[31][1], rcadd[4] >> 1, rcadd[4] & 1);
+                    pcm.ram1[31][1] = (uint32_t)mix((int32_t)pcm.ram1[31][1], rcadd[4] >> 1, rcadd[4] & 1);
                     break;
                 case 31:
-                    pcm.ram1[31][3] = (uint32_t)addclip20((int32_t)pcm.ram1[31][3], rcadd[5] >> 1, rcadd[5] & 1);
+                    pcm.ram1[31][3] = (uint32_t)mix((int32_t)pcm.ram1[31][3], rcadd[5] >> 1, rcadd[5] & 1);
                     break;
             }
 
-            int32_t suml = addclip20((int32_t)pcm.ram1[31][1], sampl >> 6, (sampl >> 5) & 1);
-            int32_t sumr = addclip20((int32_t)pcm.ram1[31][3], sampr >> 6, (sampr >> 5) & 1);
+            int32_t suml = mix((int32_t)pcm.ram1[31][1], sampl >> 6, (sampl >> 5) & 1);
+            int32_t sumr = mix((int32_t)pcm.ram1[31][3], sampr >> 6, (sampr >> 5) & 1);
 
             switch (slot2)
             {
                 case 17:
-                    pcm.rcsum[1] = addclip20(pcm.rcsum[1], rcadd2[0] >> 1, rcadd2[0] & 1);
+                    pcm.rcsum[1] = mix(pcm.rcsum[1], rcadd2[0] >> 1, rcadd2[0] & 1);
                     break;
                 case 18:
-                    pcm.rcsum[1] = addclip20(pcm.rcsum[1], rcadd2[1] >> 1, rcadd2[1] & 1);
+                    pcm.rcsum[1] = mix(pcm.rcsum[1], rcadd2[1] >> 1, rcadd2[1] & 1);
                     break;
                 case 21:
-                    pcm.rcsum[0] = addclip20(pcm.rcsum[0], rcadd2[2] >> 1, rcadd2[2] & 1);
+                    pcm.rcsum[0] = mix(pcm.rcsum[0], rcadd2[2] >> 1, rcadd2[2] & 1);
                     break;
                 case 22:
-                    pcm.rcsum[1] = addclip20(pcm.rcsum[1], rcadd2[3] >> 1, rcadd2[3] & 1);
+                    pcm.rcsum[1] = mix(pcm.rcsum[1], rcadd2[3] >> 1, rcadd2[3] & 1);
                     break;
                 case 23:
-                    pcm.rcsum[0] = addclip20(pcm.rcsum[0], rcadd2[4] >> 1, rcadd2[4] & 1);
+                    pcm.rcsum[0] = mix(pcm.rcsum[0], rcadd2[4] >> 1, rcadd2[4] & 1);
                     break;
                 case 31:
-                    pcm.rcsum[1] = addclip20(pcm.rcsum[1], rcadd2[5] >> 1, rcadd2[5] & 1);
+                    pcm.rcsum[1] = mix(pcm.rcsum[1], rcadd2[5] >> 1, rcadd2[5] & 1);
                     break;
             }
 
-            pcm.rcsum[0] = addclip20(pcm.rcsum[0], rc0 >> 1, rc0 & 1);
-            pcm.rcsum[1] = addclip20(pcm.rcsum[1], rc1 >> 1, rc1 & 1);
+            pcm.rcsum[0] = mix(pcm.rcsum[0], rc0 >> 1, rc0 & 1);
+            pcm.rcsum[1] = mix(pcm.rcsum[1], rc1 >> 1, rc1 & 1);
 
             if (slot != pcm.config.reg_slots - 1)
             {
@@ -1521,6 +1528,14 @@ void PCM_Update(pcm_t& pcm, uint64_t cycles)
             }
             else
             {
+                // Eight loud JV-880 parts need three bits of headroom before the DAC.
+                if (pcm.mcu->is_jv880)
+                {
+                    pcm.rcsum[0] = Clamp(pcm.rcsum[0], -0x80000, 0x7ffff);
+                    pcm.rcsum[1] = Clamp(pcm.rcsum[1], -0x80000, 0x7ffff);
+                    suml = Clamp(suml >> 3, -0x40000, 0x3ffff);
+                    sumr = Clamp(sumr >> 3, -0x40000, 0x3ffff);
+                }
                 pcm.accum_l = suml;
                 pcm.accum_r = sumr;
             }

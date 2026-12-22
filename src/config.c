@@ -6251,6 +6251,21 @@ config_save_global_setting(const char *head, const char *name)
     ini_close(file);
 }
 
+const char *
+config_get_roland_rom_root(void)
+{
+    return ini_get_string(global, "Sound", "roland_rom_root", "");
+}
+
+void
+config_set_roland_rom_root(const char *path)
+{
+    if (strcmp(path, config_get_roland_rom_root())) {
+        ini_set_string(global, "Sound", "roland_rom_root", path);
+        config_save_global_setting("Sound", "roland_rom_root");
+    }
+}
+
 void
 config_save(void)
 {

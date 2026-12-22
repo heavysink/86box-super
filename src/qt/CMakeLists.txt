@@ -193,6 +193,7 @@ add_library(ui STATIC
     qt_settingsinput.cpp
     qt_settingsinput.hpp
     qt_settingsinput.ui
+    qt_rolandroms.cpp qt_rolandroms.hpp
     qt_settingssound.cpp
     qt_settingssound.hpp
     qt_settingssound.ui
@@ -421,6 +422,14 @@ if(DISCORD)
         qt_vmmanager_discordclient.cpp
         qt_vmmanager_discordclient.hpp
     )
+endif()
+
+if(SCC1)
+    target_compile_definitions(ui PRIVATE USE_SCC1)
+endif()
+if(SOUNDCANVAS)
+    target_compile_definitions(ui PRIVATE USE_SOUNDCANVAS)
+    target_sources(ui PRIVATE qt_mc80.cpp qt_mc80_song.cpp qt_mc80_drive.cpp qt_mc80_floppy.cpp)
 endif()
 
 if(RTMIDI)
@@ -787,10 +796,16 @@ if(BUILD_TESTING)
 
     add_executable(sc55_panel_tests
         ../../tests/qt/sc55_panel_test.cpp
+        ../../tests/qt/roland_roms_test.cpp qt_rolandroms.cpp
         qt_midipanel.cpp qt_midilcd.cpp qt_midilcd.hpp
         ../sound/midi_lcd.c ../sound/midi_lcd_mt32.c ../sound/midi_lcd_sc55.c
         ../video/char_lcd.c
     )
+    if(SOUNDCANVAS)
+        target_compile_definitions(sc55_panel_tests PRIVATE USE_SOUNDCANVAS)
+        target_sources(sc55_panel_tests PRIVATE qt_mc80.cpp qt_mc80_song.cpp qt_mc80_drive.cpp qt_mc80_floppy.cpp
+            ../sound/midi_mc80.cpp ../sound/clap/clap_event_list.c ../../tests/qt/mc80_test.cpp)
+    endif()
     target_include_directories(sc55_panel_tests PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}
         ${PROJECT_SOURCE_DIR}/src/include

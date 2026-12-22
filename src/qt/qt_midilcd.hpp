@@ -39,7 +39,8 @@ private:
     void placePanel();
     void layoutPanel();
 
-    MidiPanel *panel = nullptr;
+    QWidget *panel = nullptr;
+    MidiPanel *rack = nullptr;
     bool attached = true;
     bool lcdOnly = false;
     bool suspended = false;

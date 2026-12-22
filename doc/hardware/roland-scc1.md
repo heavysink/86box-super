@@ -33,7 +33,10 @@ SCC-1.
 
 ## ROM installation
 
-In **Sound**, select **Roland SCC-1** and click the configure button next to
+Use the [Roland ROM Manager](roland-modules.md#roland-rom-manager) to scan
+for SCC-1 v1.10, SCC-1 v1.20 or SCC-1A v1.30. Choose **Native** for ISA emulation.
+
+For manual setup, select **Roland SCC-1** in **Sound** and click Configure next to
 MIDI output. Set **ROM folder** to the directory containing all five files.
 This saves `rom_path` in `[Roland SCC-1]` for that machine. Leave it blank
 to search `sound/roland/scc1/` under the usual 86Box ROM roots.

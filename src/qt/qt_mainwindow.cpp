@@ -3160,8 +3160,7 @@ MainWindow::refreshMidiOutMenu()
     if (systemMidi)
         runctl_sync_pause();
 
-    for (const auto &midi : Models::Devices(midi_out_device_getdevice, midi_out_device_get_internal_name,
-                                            midi_out_device_available, 0)) {
+    for (const auto &midi : Models::MidiOutDevices()) {
         if (!midi.available)
             continue;
 

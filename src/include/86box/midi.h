@@ -155,6 +155,9 @@ extern void midi_in_sysex(uint8_t *buffer, uint32_t len);
 #ifdef EMU_DEVICE_H
 #    ifdef USE_SCC1
 extern const device_t scc1_device;
+extern const device_t sc55_device;
+extern const device_t sc155mk2_device;
+extern const device_t jv880_device;
 #    endif
 extern const device_t rtmidi_output_device;
 extern const device_t rtmidi_input_device;
@@ -171,6 +174,7 @@ extern const device_t cm32ln_device;
 #    ifdef USE_SOUNDCANVAS
 extern const device_t soundcanvas_device;
 extern const device_t emu88_device;
+extern uint64_t       midi_clap_available(int *soundcanvas);
 #    endif /* USE_SOUNDCANVAS */
 #endif
 

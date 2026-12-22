@@ -392,6 +392,13 @@
             </property>
            </widget>
           </item>
+          <item row="3" column="0" colspan="3">
+           <widget class="QPushButton" name="pushButtonRolandRoms">
+            <property name="text">
+             <string>Roland ROM Manager…</string>
+            </property>
+           </widget>
+          </item>
           <item row="2" column="0" colspan="2">
            <widget class="QCheckBox" name="checkBoxMPU401">
             <property name="text">
@@ -452,6 +459,7 @@
   <tabstop>pushButtonConfigureMidiIn</tabstop>
   <tabstop>checkBoxMPU401</tabstop>
   <tabstop>pushButtonConfigureMPU401</tabstop>
+  <tabstop>pushButtonRolandRoms</tabstop>
  </tabstops>
  <customwidgets>
   <customwidget>

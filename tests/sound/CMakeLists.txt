@@ -1,5 +1,6 @@
 if(BUILD_TESTING AND SCC1)
-    add_executable(scc1_tests scc1_test.cpp ../../src/sound/snd_mpu401.c ../../src/sound/midi.c)
+    add_executable(scc1_tests scc1_test.cpp ../../src/sound/snd_mpu401.c ../../src/sound/midi.c
+        ../../src/sound/midi_lcd.c)
     target_include_directories(scc1_tests PRIVATE
         ${PROJECT_SOURCE_DIR}/src/include
         ${PROJECT_SOURCE_DIR}/src/cpu

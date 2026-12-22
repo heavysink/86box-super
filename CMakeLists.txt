@@ -142,7 +142,7 @@ option(DYNAREC      "Dynamic recompiler"                                        
 option(RTMIDI       "RtMidi"                                                     ON)
 option(FLUIDSYNTH   "FluidSynth"                                                 ON)
 option(MUNT         "MUNT"                                                       ON)
-option(SCC1         "Roland SCC-1 (Nuked-SC55, requires C++23)"                  ON)
+option(SCC1         "Roland SCC-1 and MIDI modules (Nuked-SC55, C++23)"           ON)
 option(SOUNDCANVAS  "Sound Canvas (CLAP)"                                        ON)
 option(VNC          "VNC renderer"                                               OFF)
 option(MINITRACE    "Enable Chrome tracing using the modified minitrace library" OFF)

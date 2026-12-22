@@ -57,6 +57,7 @@ using AvailableFn = int (*)(int);
    the names carry their bus, and the buses keep the order in which the
    table first has each one, so the cards are sorted within their bus. */
 const QVector<Device> &Devices(DeviceFn device, NameFn internalName, AvailableFn available, int bus);
+const QVector<Device> &MidiOutDevices(uint64_t *installed88 = nullptr);
 void                   ClearDevices();
 
 /* Whether a comes before b in a sorted list: by name as people read it,

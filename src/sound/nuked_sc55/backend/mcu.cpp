@@ -49,18 +49,7 @@ enum {
 
 uint16_t MCU_SC155Sliders(mcu_t& mcu, uint32_t index)
 {
-    (void)mcu;
-    (void)index;
-    // 0 - 1/9
-    // 1 - 2/10
-    // 2 - 3/11
-    // 3 - 4/12
-    // 4 - 5/13
-    // 5 - 6/14
-    // 6 - 7/15
-    // 7 - 8/16
-    // 8 - ALL
-    return 0x0;
+    return mcu.sliders[index];
 }
 
 uint16_t MCU_AnalogReadPin(mcu_t& mcu, uint32_t pin)

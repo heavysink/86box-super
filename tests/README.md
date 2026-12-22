@@ -28,6 +28,14 @@ for the optional firmware boot, MIDI playback and GS reset test.
 See [SCC-1 setup and validation notes](../doc/hardware/roland-scc1.md)
 for required ROMs and firmware compatibility limits.
 
+Set `ROLAND_ROM_DIR` to the parent of `sc55`, `sc155mk2` and `jv880` to run
+the [native module](../doc/hardware/roland-modules.md) firmware tests in the
+same target. If `sc155mk2` is absent, the tests accept the shared ROMs
+in `sc55mk2`. They check note playback and release, panel input, SC-155mkII
+sample timing, mixed Sound Canvas ROMs and JV-880 patch persistence. The
+tests use temporary NVRAM. To test revision rejection, also put the optional
+`jv880_rom2_1.0.0.bin` beside `jv880_rom2_1.0.1.bin` in `jv880/`.
+
 With either value of `SCC1`, build `io_conflict_tests` and `mpu401_config_tests`
 to check port registration order, remapping and standalone MPU preference
 migration. Run `ctest --test-dir build -R '^(io_conflict|mpu401_config)$' --output-on-failure`.

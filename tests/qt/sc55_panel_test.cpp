@@ -6,19 +6,39 @@
 #include <QAbstractButton>
 #include <QApplication>
 #include <QDial>
+#include <QSlider>
 #include <QKeyEvent>
+#include <QMap>
 #include <gtest/gtest.h>
 
 static int savedVisible;
 extern "C" {
 int window_remember = 0;
 ini_t config_get_ini() { return nullptr; }
-ini_section_t ini_find_section(ini_t, const char *) { return nullptr; }
-ini_section_t ini_find_or_create_section(ini_t, const char *) { return nullptr; }
-int ini_section_get_int(ini_section_t, const char *, int def) { return def; }
-char *ini_section_get_string(ini_section_t, const char *, char *def) { return def; }
-void ini_section_set_int(ini_section_t, const char *name, int value)
+using Section = QMap<QByteArray, QByteArray>;
+static QMap<QByteArray, Section> sections;
+ini_section_t ini_find_section(ini_t, const char *name)
 {
+    return sections.contains(name) ? &sections[name] : nullptr;
+}
+ini_section_t ini_find_or_create_section(ini_t, const char *name) { return &sections[name]; }
+char *ini_section_get_string(ini_section_t section, const char *name, char *def)
+{
+    auto *values = static_cast<Section *>(section);
+    return values && values->contains(name) ? (*values)[name].data() : def;
+}
+int ini_section_get_int(ini_section_t section, const char *name, int def)
+{
+    const char *value = ini_section_get_string(section, name, nullptr);
+    return value ? QByteArray(value).toInt() : def;
+}
+void ini_section_set_string(ini_section_t section, const char *name, const char *value)
+{
+    (*static_cast<Section *>(section))[name] = value;
+}
+void ini_section_set_int(ini_section_t section, const char *name, int value)
+{
+    ini_section_set_string(section, name, QByteArray::number(value).constData());
     if (!qstrcmp(name, "visible"))
         savedVisible = value;
 }
@@ -67,20 +87,57 @@ TEST(Sc55Panel, SwitchMatrix)
     int volume;
     const uint32_t partUp = 1u << 14;
     for (int i = 0; i < 3; ++i)
-        EXPECT_EQ(midi_lcd_read_controls(&volume), partUp | 1u);
+        EXPECT_EQ(midi_lcd_read_controls(&volume, nullptr), partUp | 1u);
     EXPECT_EQ(volume, 35);
-    EXPECT_EQ(midi_lcd_read_controls(&volume), partUp);
+    EXPECT_EQ(midi_lcd_read_controls(&volume, nullptr), partUp);
 
     QKeyEvent up(QEvent::KeyRelease, Qt::Key_T, Qt::ControlModifier);
     EXPECT_TRUE(panel.handleKey(&up));
-    EXPECT_EQ(midi_lcd_read_controls(&volume), 0u);
+    EXPECT_EQ(midi_lcd_read_controls(&volume, nullptr), 0u);
 
     panel.handleKey(&down);
     midi_lcd_set_type(MIDI_LCD_NONE);
     panel.releaseButtons();
     midi_lcd_set_type(MIDI_LCD_SC55MK2);
-    EXPECT_EQ(midi_lcd_read_controls(&volume), 0u);
+    EXPECT_EQ(midi_lcd_read_controls(&volume, nullptr), 0u);
     EXPECT_EQ(volume, 35);
+}
+
+TEST(Sc55Panel, RepeatedClicksAndFadersStayInOrder)
+{
+    midi_lcd_set_type(MIDI_LCD_SC155MK2);
+    uint16_t values[SC155_SLIDERS];
+    midi_lcd_get_sliders(values);
+    const auto initial = values[0];
+    const uint32_t pan = 1u << 15;
+    midi_lcd_set_controls(MIDI_LCD_SC155MK2, pan, 50);
+    midi_lcd_set_slider(0, 1023 - initial);
+    midi_lcd_set_controls(MIDI_LCD_SC155MK2, 0, 50);
+    midi_lcd_set_slider(0, initial);
+    int volume;
+    EXPECT_EQ(midi_lcd_read_controls(&volume, values), pan);
+    EXPECT_EQ(values[0], initial);
+    bool moved = false, released = false;
+    for (int i = 0; i < 35; ++i) {
+        auto buttons = midi_lcd_read_controls(&volume, values);
+        if (values[0] != initial)
+            moved = true;
+        if (!buttons) {
+            EXPECT_TRUE(moved);
+            released = true;
+        }
+    }
+    EXPECT_TRUE(released);
+    EXPECT_EQ(values[0], initial);
+    for (int i = 0; i < 2; ++i) {
+        midi_lcd_set_controls(MIDI_LCD_SC155MK2, pan, 50);
+        midi_lcd_set_controls(MIDI_LCD_SC155MK2, 0, 50);
+    }
+    midi_lcd_set_controls(MIDI_LCD_SC155MK2, 0, 75);
+    for (int i = 0; i < 12; ++i) {
+        EXPECT_EQ(midi_lcd_read_controls(&volume, values), i % 6 < 3 ? pan : 0u);
+        EXPECT_EQ(volume, 75);
+    }
 }
 
 TEST(Sc55Panel, LampOnlyChangeRedrawsOnce)
@@ -90,7 +147,7 @@ TEST(Sc55Panel, LampOnlyChangeRedrawsOnce)
     midi_lcd_get(&state);
     const auto serial = state.serial;
     for (int i = 0; i < 2; ++i)
-        midi_lcd_set_sc55(state.on, state.ddram, state.cgram, 2);
+        midi_lcd_set_chars(state.on, state.ddram, state.cgram, 2, -1);
     midi_lcd_get(&state);
     EXPECT_EQ(state.led, 2);
     EXPECT_EQ(state.serial, serial + 1);
@@ -102,7 +159,7 @@ TEST(Mt32Panel, SwitchMatrixAndDial)
     midi_lcd_set_controls(MIDI_LCD_SC55MK2, 0, 20);
     midi_lcd_set_type(MIDI_LCD_MT32_PANEL);
     int knob;
-    EXPECT_EQ(midi_lcd_read_controls(&knob), 0u);
+    EXPECT_EQ(midi_lcd_read_controls(&knob, nullptr), 0u);
     EXPECT_EQ(knob, 100);
     QImage lcd;
     MidiPanel panel(nullptr, lcd, MIDI_LCD_MT32_PANEL);
@@ -127,7 +184,7 @@ TEST(Mt32Panel, SwitchMatrixAndDial)
 
     midi_lcd_set_type(MIDI_LCD_SC55MK2);
     panel.releaseButtons();
-    EXPECT_EQ(midi_lcd_read_controls(&knob), 0u);
+    EXPECT_EQ(midi_lcd_read_controls(&knob, nullptr), 0u);
     EXPECT_EQ(knob, 20);
 }
 
@@ -215,6 +272,91 @@ TEST(Mt32Panel, LampKeepsTextAndDeviceSwitchReplacesControls)
     EXPECT_FALSE(state.mt32_bootable);
     lcd.setPanelVisible(true, false);
     EXPECT_EQ(lcd.findChildren<QAbstractButton *>().size(), 19);
+}
+
+TEST(Sc55Panel, NativeModelsAndSliders)
+{
+    midi_lcd_set_type(MIDI_LCD_SC55_PANEL);
+    MidiLcdWindow lcd;
+    lcd.setPanelVisible(true, false);
+    EXPECT_EQ(lcd.windowTitle(), "Roland SC-55");
+    EXPECT_EQ(lcd.findChildren<QAbstractButton *>().size(), 19);
+    lcd.setPanelVisible(false, false);
+    midi_lcd_set_type(MIDI_LCD_SC155MK2);
+    lcd.setPanelVisible(true, false);
+    EXPECT_EQ(lcd.windowTitle(), "Roland SC-155mkII");
+    auto buttons = lcd.findChildren<QAbstractButton *>();
+    auto sliders = lcd.findChildren<QSlider *>();
+    ASSERT_EQ(buttons.size(), 32);
+    ASSERT_EQ(sliders.size(), 9);
+    buttons.last()->click();
+    int volume;
+    EXPECT_EQ(midi_lcd_read_controls(&volume, nullptr), 1u << 31);
+    for (int i = 0; i < sliders.size(); ++i)
+        sliders[i]->setValue(1023 - i);
+    midi_lcd_set_type(MIDI_LCD_NONE);
+    sliders[0]->setValue(0);
+    uint16_t values[9];
+    midi_lcd_get_sliders(values);
+    for (int i = 0; i < 9; ++i)
+        EXPECT_EQ(values[i], 1023 - i);
+}
+
+TEST(Jv880Panel, FastTurnsStayOnTheirSideOfTheSwitch)
+{
+    midi_lcd_set_type(MIDI_LCD_JV880_PANEL);
+    for (int i = 1; i <= 160; ++i)
+        midi_lcd_set_controls(MIDI_LCD_JV880_PANEL, 0, i % 100);
+    midi_lcd_set_controls(MIDI_LCD_JV880_PANEL, 1, 60);
+    for (int i = 159; i >= 0; --i)
+        midi_lcd_set_controls(MIDI_LCD_JV880_PANEL, 1, i % 100);
+    midi_lcd_set_controls(MIDI_LCD_JV880_PANEL, 0, 0);
+
+    int delta, forward = 0, reverse = 0;
+    for (int block = 0; block < 360; ++block) {
+        if (midi_lcd_read_jv880(&delta)) {
+            EXPECT_EQ(forward, 160);
+            reverse += delta;
+        } else {
+            forward += delta;
+        }
+    }
+    EXPECT_EQ(forward, 160);
+    EXPECT_EQ(reverse, -160);
+    EXPECT_EQ(midi_lcd_read_jv880(&delta), 0u);
+    EXPECT_EQ(delta, 0);
+}
+
+TEST(Jv880Panel, SwitchesAndEncoderWrap)
+{
+    midi_lcd_set_type(MIDI_LCD_JV880_PANEL);
+    MidiLcdWindow lcd;
+    lcd.setPanelVisible(true, false);
+    EXPECT_EQ(lcd.windowTitle(), "Roland JV-880");
+    auto buttons = lcd.findChildren<QAbstractButton *>();
+    ASSERT_EQ(buttons.size(), 14);
+    int delta;
+    QKeyEvent down(QEvent::KeyPress, Qt::Key_Down, Qt::NoModifier);
+    QApplication::sendEvent(buttons.front(), &down);
+    EXPECT_EQ(midi_lcd_read_jv880(&delta), 0u);
+    EXPECT_EQ(delta, -1);
+    QKeyEvent up(QEvent::KeyPress, Qt::Key_Up, Qt::NoModifier);
+    QApplication::sendEvent(buttons.front(), &up);
+    buttons[8]->click();
+    int turns = 0;
+    bool utility = false;
+    for (int i = 0; i < 30; ++i) {
+        uint32_t mask = midi_lcd_read_jv880(&delta);
+        turns += delta;
+        if (mask) {
+            EXPECT_EQ(mask, 1u << 8);
+            EXPECT_EQ(turns, 1);
+            utility = true;
+        }
+    }
+    EXPECT_TRUE(utility);
+    EXPECT_EQ(midi_lcd_read_jv880(&delta), 0u);
+    EXPECT_EQ(turns, 1);
 }
 
 int

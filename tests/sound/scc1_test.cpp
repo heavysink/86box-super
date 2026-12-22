@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 #include <algorithm>
+#include <chrono>
+#include <cstdarg>
 #include <cstring>
 #include <cmath>
 #include <initializer_list>
@@ -21,7 +23,7 @@ bool isa = true;
 const char *rom_folder = "";
 int output_rate, output_samples, audio_buffers;
 int error_count, overflow_count;
-std::string last_error;
+std::string last_error, last_log;
 bool capture_audio;
 std::vector<int16_t> captured_audio;
 const device_t *added_device;
@@ -35,8 +37,10 @@ void *io_priv;
 
 extern "C" {
 int machine;
+static std::string nvr_file;
+char *nvr_path(char *) { return nvr_file.data(); }
 const device_t device_none = { .name = "None", .internal_name = "none" };
-const device_t opl4_midi_device = {};
+const device_t opl4_midi_device = { .name = "OPL4", .internal_name = "opl4" };
 int device_available(const device_t *) { return 1; }
 void device_close(const device_t *) { abort(); }
 const char *device_get_internal_name(const device_t *dev) { return dev->internal_name; }
@@ -79,6 +83,12 @@ int machine_has_bus(int, uintptr_t bus) { return isa ? !!(bus & MACHINE_BUS_ISA)
 void (pclog)(const char *, ...) {}
 void always_log(const char *format, ...)
 {
+    char line[2048];
+    va_list args;
+    va_start(args, format);
+    vsnprintf(line, sizeof(line), format, args);
+    va_end(args);
+    last_log = line;
     if (strstr(format, "overflow"))
         ++overflow_count;
 }
@@ -86,7 +96,7 @@ void al_set_midi(int rate, int samples) { output_rate = rate; output_samples = s
 void sound_give(const void *buffer, uint8_t src, int size)
 {
     EXPECT_EQ(src, I_MIDI);
-    EXPECT_EQ(size, 1280);
+    EXPECT_EQ(size, output_samples);
     ++audio_buffers;
     if (capture_audio) {
         const auto *samples = static_cast<const int16_t *>(buffer);
@@ -168,18 +178,18 @@ protected:
     }
     void *StartSynthetic()
     {
-        auto dev = std::make_unique<scc1_t>();
-        if (!scc1_load_roms(dev->roms))
+        auto dev = std::make_unique<roland_t>();
+        if (!roland_load_roms(*dev))
             return nullptr;
-        auto *started = scc1_start(std::move(dev));
+        auto *started = roland_start(std::move(dev));
         output = midi_out->m_out_device;
         return started;
     }
     void TearDown() override
     {
         midi_in = nullptr;
-        if (scc1)
-            scc1_device.close(scc1);
+        if (synth)
+            scc1_device.close(synth);
         midi_out_close();
         output = nullptr;
         rom_files.clear();
@@ -188,19 +198,19 @@ protected:
 
 TEST_F(SCC1, RequiresEveryRomAtExactSize)
 {
-    RomsetInfo roms;
-    ASSERT_TRUE(scc1_load_roms(roms));
+    roland_t dev;
+    ASSERT_TRUE(roland_load_roms(dev));
     for (const auto &rom : scc1_roms) {
         auto &data = rom_files[rom.path];
         data.pop_back();
-        EXPECT_FALSE(scc1_load_roms(roms));
+        EXPECT_FALSE(roland_load_roms(dev));
         EXPECT_EQ(scc1_device.init(&scc1_device), nullptr);
         data.resize(rom.size + 1);
-        EXPECT_FALSE(scc1_load_roms(roms));
+        EXPECT_FALSE(roland_load_roms(dev));
         data.resize(rom.size);
     }
     rom_files.erase(scc1_roms[0].path);
-    EXPECT_FALSE(scc1_load_roms(roms));
+    EXPECT_FALSE(roland_load_roms(dev));
 }
 
 TEST_F(SCC1, RejectsMachinesWithoutISA)
@@ -219,16 +229,16 @@ TEST_F(SCC1, StartsAndReopensStereoOutput)
         EXPECT_EQ(output_rate, 64000);
         EXPECT_EQ(output_samples, 1280);
         // 29 slots plus one overhead slot, with 2x oversampling: 64 kHz.
-        PCM_Write(scc1->emu.GetPCM(), 0x3d, 28);
-        PCM_Write(scc1->emu.GetPCM(), 0x3c, 0x40);
-        auto cycles = scc1->emu.GetMCU().cycles;
+        PCM_Write(synth->emu.GetPCM(), 0x3d, 28);
+        PCM_Write(synth->emu.GetPCM(), 0x3c, 0x40);
+        auto cycles = synth->emu.GetMCU().cycles;
         audio_buffers = 0;
         output->poll();
-        EXPECT_LE(scc1->emu.GetMCU().cycles - cycles, 240000u);
-        EXPECT_GE(scc1->emu.GetMCU().cycles - cycles, 239000u);
-        EXPECT_EQ(scc1->samples, 640u);
+        EXPECT_LE(synth->emu.GetMCU().cycles - cycles, 240000u);
+        EXPECT_GE(synth->emu.GetMCU().cycles - cycles, 239000u);
+        EXPECT_EQ(synth->samples, 640u);
         EXPECT_EQ(audio_buffers, 1);
-        scc1_device.close(scc1);
+        scc1_device.close(synth);
         midi_out_close();
         output = nullptr;
     }
@@ -238,7 +248,7 @@ TEST_F(SCC1, PassesRawMidiAndDoesNotOverwriteFullUART)
 {
     ASSERT_NE(StartSynthetic(), nullptr);
     const uint8_t message[] = {0x90, 60, 100, 61, 100, 0xf8, 0xf0, 0x41, 0xf7};
-    auto &mcu = scc1->emu.GetMCU();
+    auto &mcu = synth->emu.GetMCU();
     for (auto byte : message)
         EXPECT_EQ(output->write(byte), 1);
     EXPECT_EQ(mcu.uart_write_ptr, sizeof(message));
@@ -259,7 +269,7 @@ TEST_F(SCC1, PassesRawMidiAndDoesNotOverwriteFullUART)
 TEST_F(SCC1, EnablingTransmitInterruptWithEmptyRegisterRequestsService)
 {
     ASSERT_NE(StartSynthetic(), nullptr);
-    auto &mcu = scc1->emu.GetMCU();
+    auto &mcu = synth->emu.GetMCU();
     ASSERT_TRUE(mcu.dev_register[DEV_SSR] & 0x80);
     MCU_Write(mcu, 0xff80 + DEV_SCR, 0xfc);
     EXPECT_TRUE(mcu.interrupt_pending.Contains(INTERRUPT_SOURCE_UART_TX));
@@ -275,8 +285,8 @@ TEST_F(SCC1, HostQueueDropsOnlyWholeMessagesAndReportsOverflowOnce)
     for (unsigned i = 0; i < uart_buffer_size / 3 + 3; ++i)
         output->play_msg(msg);
     EXPECT_EQ(overflow_count, 1);
-    EXPECT_EQ(scc1->host_len, 3 * ((uart_buffer_size - 1) / 3));
-    EXPECT_EQ(scc1->emu.GetMCU().uart_write_ptr, 1u);
+    EXPECT_EQ(synth->host_len, 3 * ((uart_buffer_size - 1) / 3));
+    EXPECT_EQ(synth->emu.GetMCU().uart_write_ptr, 1u);
 }
 
 TEST_F(SCC1, AcceptsHostMidiCommands)
@@ -286,7 +296,7 @@ TEST_F(SCC1, AcceptsHostMidiCommands)
     uint8_t reset[] = {0xf0, 0x41, 0xf7};
     output->play_msg(msg);
     output->play_sysex(reset, sizeof(reset));
-    auto &mcu = scc1->emu.GetMCU();
+    auto &mcu = synth->emu.GetMCU();
     ASSERT_EQ(mcu.uart_write_ptr, 6u);
     EXPECT_EQ(memcmp(mcu.uart_buffer, msg, 3), 0);
     EXPECT_EQ(memcmp(mcu.uart_buffer + 3, reset, sizeof(reset)), 0);
@@ -295,7 +305,7 @@ TEST_F(SCC1, AcceptsHostMidiCommands)
 TEST_F(SCC1, HostCommandsWaitForGuestMessagesAndRestoreRunningStatus)
 {
     ASSERT_NE(StartSynthetic(), nullptr);
-    auto &mcu = scc1->emu.GetMCU();
+    auto &mcu = synth->emu.GetMCU();
     uint8_t off[] = {0xb0, 123, 0}, reset[] = {0xf0, 0x41, 0xf7}, clock[] = {0xf8};
     output->write(0x90);
     output->write(60);
@@ -324,7 +334,7 @@ TEST_F(SCC1, HostCommandsWaitForGuestMessagesAndRestoreRunningStatus)
 TEST_F(SCC1, HostCommandsDoNotSplitSysExOrSystemCommon)
 {
     ASSERT_NE(StartSynthetic(), nullptr);
-    auto &mcu = scc1->emu.GetMCU();
+    auto &mcu = synth->emu.GetMCU();
     uint8_t off[] = {0xb0, 123, 0}, reset[] = {0xf0, 0x41, 0xf7};
     output->write(0xf0);
     output->write(0x7d);
@@ -347,7 +357,7 @@ TEST_F(SCC1, HostCommandsDoNotSplitSysExOrSystemCommon)
 TEST_F(SCC1, HostMessagesAreNeverTruncatedAtUartCapacity)
 {
     ASSERT_NE(StartSynthetic(), nullptr);
-    auto &mcu = scc1->emu.GetMCU();
+    auto &mcu = synth->emu.GetMCU();
     uint8_t off[] = {0xb0, 123, 0};
     mcu.uart_write_ptr = uart_buffer_size - 3;
     output->play_msg(off);
@@ -371,13 +381,13 @@ static void drain(mpu_t *mpu)
 TEST_F(SCC1, TransmitterPacesBytesBackpressuresAndCancelsPendingDataOnReset)
 {
     ASSERT_NE(StartSynthetic(), nullptr);
-    PCM_Write(scc1->emu.GetPCM(), 0x3d, 28);
-    PCM_Write(scc1->emu.GetPCM(), 0x3c, 0x40);
+    PCM_Write(synth->emu.GetPCM(), 0x3d, 28);
+    PCM_Write(synth->emu.GetPCM(), 0x3c, 0x40);
     mpu_t mpu{};
     mpu401_init(&mpu, 0x330, 2, M_INTELLIGENT, 0);
     io_write(0x331, 0x3f, io_priv);
     ASSERT_EQ(io_read(0x330, io_priv), MSG_MPU_ACK);
-    auto &mcu = scc1->emu.GetMCU();
+    auto &mcu = synth->emu.GetMCU();
     const auto start = mcu.uart_write_ptr;
     for (int i = 0; i < 258; ++i)
         io_write(0x330, 0xf8, io_priv);
@@ -393,7 +403,7 @@ TEST_F(SCC1, TransmitterPacesBytesBackpressuresAndCancelsPendingDataOnReset)
         if (us / 10000 != (us - MIDI_BYTE_US) / 10000) {
             timer_cb_ts = (us / 10000) * 10000 * TIMER_USEC;
             output->poll();
-            EXPECT_EQ(scc1->samples, us / 10000 * 640u);
+            EXPECT_EQ(synth->samples, us / 10000 * 640u);
         }
         ASSERT_TRUE(timer_is_enabled(&timer));
         ASSERT_EQ(timer.ts_integer, i * 320u);
@@ -404,12 +414,12 @@ TEST_F(SCC1, TransmitterPacesBytesBackpressuresAndCancelsPendingDataOnReset)
         EXPECT_EQ(mcu.uart_buffer[start + i - 1], 0xf8);
         EXPECT_FALSE(io_read(0x331, io_priv) & 0x40);
         const auto target = us * 64 / 1000;
-        EXPECT_GE(scc1->samples, target);
-        EXPECT_LE(scc1->samples, target + 1);
+        EXPECT_GE(synth->samples, target);
+        EXPECT_LE(synth->samples, target + 1);
     }
     timer_cb_ts = 30000 * TIMER_USEC;
     output->poll();
-    EXPECT_EQ(scc1->samples, 1920u);
+    EXPECT_EQ(synth->samples, 1920u);
     EXPECT_EQ(audio_buffers, 3);
     io_write(0x331, 0xff, io_priv);
     EXPECT_FALSE(timer_is_enabled(&timer));
@@ -467,7 +477,7 @@ TEST_F(SCC1, EveryJumperCombinationSupportsIntelligentAndUARTCommands)
             io_write(installed_base + 1, 0x3f, io_priv);
             EXPECT_EQ(io_read(installed_base, io_priv), MSG_MPU_ACK);
             EXPECT_EQ(mpu->mode, M_UART);
-            auto &mcu = scc1->emu.GetMCU();
+            auto &mcu = synth->emu.GetMCU();
             auto start = mcu.uart_write_ptr;
             io_write(installed_base, 0x90, io_priv);
             io_write(installed_base, 60, io_priv);
@@ -497,7 +507,7 @@ TEST_F(SCC1, TransportCommandsSendAndRememberTheSameByte)
     midi_in = &input;
     mpu_t mpu{};
     mpu401_init(&mpu, 0x330, 2, M_INTELLIGENT, 0);
-    auto &mcu = scc1->emu.GetMCU();
+    auto &mcu = synth->emu.GetMCU();
     const auto start = mcu.uart_write_ptr;
     command(0x02);
     EXPECT_EQ(mpu.state.last_rtcmd, 0xfa);
@@ -528,7 +538,7 @@ TEST_F(SCC1, ExternalTransportControlsPlaybackAndRecordingOnce)
     midi_in = &input;
     mpu_t mpu{};
     mpu401_init(&mpu, 0x330, 2, M_INTELLIGENT, 0);
-    auto &mcu = scc1->emu.GetMCU();
+    auto &mcu = synth->emu.GetMCU();
     command(0x30); // Disable All Notes Off to isolate transport bytes.
     command(0x20);
     ASSERT_EQ(mpu.state.rec, M_RECSTB);
@@ -580,7 +590,7 @@ TEST_F(SCC1, RealtimeInputPreservesEachPortsRunningStatus)
     MPU401_InputMsg(&first, on, sizeof(on));
     MPU401_InputMsg(&second, program, sizeof(program));
     MPU401_InputMsg(&first, &start, 1);
-    auto &mcu = scc1->emu.GetMCU();
+    auto &mcu = synth->emu.GetMCU();
     const auto pos = mcu.uart_write_ptr;
     MPU401_InputMsg(&first, next, sizeof(next));
     drain(&first);
@@ -598,7 +608,7 @@ TEST_F(SCC1, RetriggersOnlyHeldNotesAndReleasesZeroVelocity)
     ASSERT_NE(StartSynthetic(), nullptr);
     mpu_t mpu{};
     mpu401_init(&mpu, 0x330, 2, M_INTELLIGENT, 0);
-    auto &mcu = scc1->emu.GetMCU();
+    auto &mcu = synth->emu.GetMCU();
     const auto start = mcu.uart_write_ptr;
     command(0xd0, {0x90, 63, 100});
     command(0xd0, {0x90, 63, 90});
@@ -616,7 +626,7 @@ TEST_F(SCC1, MidiInputAndTrackReleaseTheirOwnNotes)
     ASSERT_NE(StartSynthetic(), nullptr);
     mpu_t mpu{};
     mpu401_init(&mpu, 0x330, 2, M_INTELLIGENT, 0);
-    auto &mcu = scc1->emu.GetMCU();
+    auto &mcu = synth->emu.GetMCU();
     uint8_t on[] = {0x90, 60, 80}, off[] = {0x90, 60, 0};
     command(0xd0, {0x90, 60, 100});
     MPU401_InputMsg(&mpu, on, sizeof(on));
@@ -668,7 +678,7 @@ TEST_F(SCC1, ResetCancelsTrackAndClearsHeldKeys)
     EXPECT_FALSE(timer_is_enabled(&mpu.mpu401_eoi_callback));
     EXPECT_EQ(mpu.chanref[0].key[1], 0u);
     EXPECT_EQ(mpu.inputref[0].key[1], 0u);
-    auto &mcu = scc1->emu.GetMCU();
+    auto &mcu = synth->emu.GetMCU();
     const auto start = mcu.uart_write_ptr;
     command(0xdf, {0xf0, 0x7d, 1, 0xf7});
     EXPECT_EQ(mcu.uart_write_ptr, start + 4);
@@ -690,7 +700,7 @@ TEST_F(SCC1, TempoRepliesAreDataAndRespectClockLimits)
             EXPECT_EQ(mpu->clock.freq, 120 * std::min(expected, limit));
             EXPECT_FALSE(mpu->state.track_req);
             EXPECT_FALSE(mpu->state.cond_req);
-            auto &mcu = scc1->emu.GetMCU();
+            auto &mcu = synth->emu.GetMCU();
             const auto start = mcu.uart_write_ptr;
             command(0xdf, {0xf0, 0x7d, 1, 0xf7});
             EXPECT_EQ(mcu.uart_write_ptr, start + 4);
@@ -711,7 +721,7 @@ TEST_F(SCC1, TrackRejectsMissingStatusAndIgnoresTrailingData)
     std::unique_ptr<mpu_t, void (*)(void *)> mpu(
         static_cast<mpu_t *>(scc1_mpu401_device.init(&scc1_mpu401_device)), scc1_mpu401_device.close);
     ASSERT_NE(mpu, nullptr);
-    auto &mcu = scc1->emu.GetMCU();
+    auto &mcu = synth->emu.GetMCU();
     const auto start = mcu.uart_write_ptr;
     const auto data = [](uint8_t byte) { io_write(installed_base, byte, io_priv); };
     command(0xec, {1}); // Enable track 0.
@@ -753,7 +763,7 @@ TEST_F(SCC1, ConductorAcceptsConsecutiveSysExBeforeTempo)
     ASSERT_NE(StartSynthetic(), nullptr);
     auto *mpu = static_cast<mpu_t *>(scc1_mpu401_device.init(&scc1_mpu401_device));
     ASSERT_NE(mpu, nullptr);
-    auto &mcu = scc1->emu.GetMCU();
+    auto &mcu = synth->emu.GetMCU();
     const auto start = mcu.uart_write_ptr;
     const auto data = [](uint8_t byte) { io_write(installed_base, byte, io_priv); };
     for (auto cmd : {0xc5, 0x8f, 0xb8, 0x0a})
@@ -824,6 +834,20 @@ TEST_F(SCC1, RejectsUnknownFirmwareBeforeExecutingIt)
     EXPECT_EQ(midi_out, nullptr);
 }
 
+TEST_F(SCC1, CoreDiagnosticsUseHostLog)
+{
+    ASSERT_NE(StartSynthetic(), nullptr);
+    last_log.clear();
+    Diag_Printf(Diag_Category::Debug, "ignored");
+    EXPECT_TRUE(last_log.empty());
+    Diag_Printf(Diag_Category::Warning, "value %d", 7);
+    EXPECT_EQ(last_log, "Nuked-SC55 [Warning] value 7");
+    Diag_Printf(Diag_Category::Error, "%s", "100% failure");
+    EXPECT_EQ(last_log, "Nuked-SC55 [Error] 100% failure");
+    Diag_Printf(Diag_Category::Error, "%s", std::string(2048, 'x').c_str());
+    EXPECT_EQ(last_log, "Nuked-SC55 [Error] " + std::string(1023, 'x'));
+}
+
 TEST_F(SCC1, CoreErrorsStopSynthesizerWithoutExitingHost)
 {
     auto &rom = rom_files[scc1_roms[0].path];
@@ -831,14 +855,14 @@ TEST_F(SCC1, CoreErrorsStopSynthesizerWithoutExitingHost)
     rom[0x101] = 0xff;
     ASSERT_NE(StartSynthetic(), nullptr);
     output->poll();
-    EXPECT_TRUE(scc1->failed);
+    EXPECT_TRUE(synth->failed);
     EXPECT_EQ(error_count, 1);
     EXPECT_NE(last_error.find("Restart device"), std::string::npos);
-    auto cycles = scc1->emu.GetMCU().cycles;
+    auto cycles = synth->emu.GetMCU().cycles;
     output->write(0x90);
     output->poll();
     EXPECT_EQ(error_count, 1);
-    EXPECT_EQ(scc1->emu.GetMCU().cycles, cycles);
+    EXPECT_EQ(synth->emu.GetMCU().cycles, cycles);
 }
 
 TEST_F(SCC1, InvalidDisassemblyStopsOnlyTheSynthesizer)
@@ -848,7 +872,7 @@ TEST_F(SCC1, InvalidDisassemblyStopsOnlyTheSynthesizer)
     rom[0x101] = 0x00;
     ASSERT_NE(StartSynthetic(), nullptr);
     ASSERT_NO_THROW(output->poll());
-    EXPECT_TRUE(scc1->failed);
+    EXPECT_TRUE(synth->failed);
     output->poll();
     EXPECT_EQ(error_count, 1);
     EXPECT_NE(last_error.find("unsupported MCU operation"), std::string::npos);
@@ -859,22 +883,75 @@ TEST_F(SCC1, UnscramblesPhysicalSampleROMs)
     // Physical address bit 2 maps to linear bit 0; data bit 2 maps to bit 0.
     rom_files[scc1_roms[2].path][4] = 4;
     ASSERT_NE(StartSynthetic(), nullptr);
-    EXPECT_EQ(scc1->emu.GetPCM().waverom1[1], 1);
-    EXPECT_EQ(scc1->emu.GetPCM().waverom1[4], 0);
-    for (const auto &data : scc1->roms.rom_data)
+    EXPECT_EQ(synth->emu.GetPCM().waverom1[1], 1);
+    EXPECT_EQ(synth->emu.GetPCM().waverom1[4], 0);
+    for (const auto &data : synth->roms.rom_data)
         EXPECT_EQ(data.capacity(), 0u);
 }
 
 TEST_F(SCC1, PacesBySamplesWith24VoiceFirmware)
 {
     ASSERT_NE(StartSynthetic(), nullptr);
-    PCM_Write(scc1->emu.GetPCM(), 0x3d, 23);
-    PCM_Write(scc1->emu.GetPCM(), 0x3c, 0x40);
+    PCM_Write(synth->emu.GetPCM(), 0x3d, 23);
+    PCM_Write(synth->emu.GetPCM(), 0x3c, 0x40);
     for (int i = 0; i < 100; ++i)
         output->poll();
-    EXPECT_EQ(scc1->samples, 64000u);
+    EXPECT_EQ(synth->samples, 64000u);
     EXPECT_EQ(audio_buffers, 100);
-    EXPECT_FALSE(scc1->failed);
+    EXPECT_FALSE(synth->failed);
+}
+
+TEST_F(SCC1, JV880LimitsEffectSendsAfterAllVoices)
+{
+    Emulator emu;
+    ASSERT_TRUE(emu.Init({}));
+    emu.GetMCU().is_jv880 = true;
+    emu.SetSampleCallback([](void *, const AudioFrame<int32_t> &) {}, nullptr);
+    auto &pcm = emu.GetPCM();
+    pcm.config.reg_slots = 3;
+    pcm.voice_mask = pcm.voice_mask_pending = 7;
+    for (int i = 0; i < 3; ++i) {
+        pcm.ram2[i][7] = 0x20; // Key on
+        pcm.ram2[i][3] = pcm.ram2[i][4] = 0x8000; // Target unity gain
+        pcm.ram2[i][9] = pcm.ram2[i][10] = 0x4000; // Current unity gain
+        pcm.ram2[i][2] = 0x40c0; // Send +1 to reverb and -1 to chorus
+    }
+
+    // Two voices overflow both sends before the silent third slot.
+    pcm.ram1[0][3] = pcm.ram1[1][3] = 0x50000;
+    PCM_Update(pcm, 1);
+    EXPECT_EQ(pcm.rcsum[0], 0x7ffff);
+    EXPECT_EQ(pcm.rcsum[1], -0x80000);
+
+    // A third voice can bring the sum back into range before limiting.
+    pcm.ram1[2][3] = 0xc0000; // -0x40000 in signed 20-bit PCM
+    PCM_Update(pcm, pcm.cycles + 1);
+    EXPECT_EQ(pcm.rcsum[0], 0x60000);
+    EXPECT_EQ(pcm.rcsum[1], -0x60000);
+}
+
+TEST_F(SCC1, JV880SaturatesIntermediateReverbSums)
+{
+    Emulator emu;
+    ASSERT_TRUE(emu.Init({}));
+    emu.GetMCU().is_jv880 = true;
+    emu.SetSampleCallback([](void *, const AudioFrame<int32_t> &) {}, nullptr);
+    auto &pcm = emu.GetPCM();
+    pcm.ram2[31][8] = 1; // Start the delay line at offset zero.
+
+    // Two equal taps overflow each channel before an opposite tap reduces the level.
+    pcm.eram[1] = 0xd400; // +0x50000
+    pcm.eram[2] = 0xf000; // -0x40000
+    pcm.eram[3] = 0xec00; // -0x50000
+    pcm.eram[4] = 0xd000; // +0x40000
+    pcm.ram2[28][6] = pcm.ram2[28][10] = 1;
+    pcm.ram2[29][6] = 2;
+    pcm.ram2[28][7] = pcm.ram2[28][11] = 3;
+    pcm.ram2[29][3] = 4;
+
+    PCM_Update(pcm, 1);
+    EXPECT_EQ((int32_t) pcm.ram1[28][5], 0x7ffff - 0x40000);
+    EXPECT_EQ((int32_t) pcm.ram1[28][2], -0x80000 + 0x40000);
 }
 
 TEST_F(SCC1, ExplicitFolderDoesNotFallBackToDefaultRoms)
@@ -882,8 +959,24 @@ TEST_F(SCC1, ExplicitFolderDoesNotFallBackToDefaultRoms)
     EXPECT_EQ(scc1_device.config[0].type, CONFIG_DIRNAME);
     EXPECT_STREQ(scc1_device.config[0].name, "rom_path");
     rom_folder = "nonexistent SCC-1 folder/";
-    RomsetInfo roms;
-    EXPECT_FALSE(scc1_load_roms(roms));
+    roland_t dev;
+    EXPECT_FALSE(roland_load_roms(dev));
+}
+
+static double
+measure_audio(auto run)
+{
+    captured_audio.clear();
+    capture_audio = true;
+    run(100);
+    capture_audio = false;
+    EXPECT_FALSE(captured_audio.empty());
+    if (captured_audio.empty())
+        return 0.0;
+    double energy = 0;
+    for (double sample : captured_audio)
+        energy += sample * sample;
+    return sqrt(energy / captured_audio.size()) / 32768.0;
 }
 
 TEST_F(SCC1, ExternalRomPlayback)
@@ -900,7 +993,7 @@ TEST_F(SCC1, ExternalRomPlayback)
     ASSERT_EQ(io_read(installed_base, io_priv), MSG_MPU_ACK);
 
     const auto run = [&](int polls) {
-        for (int i = 0; i < polls && !scc1->failed; ++i) {
+        for (int i = 0; i < polls && !synth->failed; ++i) {
             const auto end = tsc + 10000;
             auto &timer = mpu->tx.timer;
             while (timer_is_enabled(&timer) && timer.ts_integer <= end) {
@@ -916,29 +1009,10 @@ TEST_F(SCC1, ExternalRomPlayback)
         for (auto byte : message)
             io_write(installed_base, byte, io_priv);
     };
-    const auto measure = [&]() {
-        captured_audio.clear();
-        capture_audio = true;
-        run(100);
-        capture_audio = false;
-        if (captured_audio.empty())
-            return 0.0;
-        // Measure AC energy: the emulated DAC has a constant DC offset at idle.
-        double mean[2]{};
-        for (size_t i = 0; i < captured_audio.size(); ++i)
-            mean[i & 1] += captured_audio[i];
-        for (auto &channel : mean)
-            channel /= captured_audio.size() / 2;
-        double energy = 0;
-        for (size_t i = 0; i < captured_audio.size(); ++i) {
-            const double sample = captured_audio[i] - mean[i & 1];
-            energy += sample * sample;
-        }
-        return sqrt(energy / captured_audio.size()) / 32768.0;
-    };
     run(300);
-    ASSERT_FALSE(scc1->failed);
-    const double quiet = measure();
+    ASSERT_FALSE(synth->failed);
+    const double quiet = measure_audio(run);
+    EXPECT_EQ(quiet, 0.0);
     // The GS section only receives MPU output (SCC-1 manual, p. 12).
     send({0xf0, 0x41, 0x10, 0x42, 0x11, 0x40, 0x00, 0x04, 0x00, 0x00, 0x01, 0x3b, 0xf7});
     run(10);
@@ -950,14 +1024,393 @@ TEST_F(SCC1, ExternalRomPlayback)
     // A sustained organ note makes the reset's audible effect measurable.
     send({0xc0, 19, 0x90, 60, 100});
     run(10);
-    const double note = measure();
+    const double note = measure_audio(run);
     EXPECT_GT(note, quiet * 4 + 0.0001);
     EXPECT_EQ(captured_audio.size(), 128000u);
     send({0xf0, 0x41, 0x10, 0x42, 0x12, 0x40, 0x00, 0x7f, 0x00, 0x41, 0xf7});
     run(200);
-    const double reset = measure();
+    const double reset = measure_audio(run);
     EXPECT_LT(reset, note * 0.1);
-    EXPECT_FALSE(scc1->failed);
-    EXPECT_EQ(scc1->emu.GetMCU().uart_read_ptr, scc1->emu.GetMCU().uart_write_ptr);
-    printf("SCC-1 ROM playback AC RMS: quiet=%.8f note=%.8f reset=%.8f\n", quiet, note, reset);
+    EXPECT_FALSE(synth->failed);
+    EXPECT_EQ(synth->emu.GetMCU().uart_read_ptr, synth->emu.GetMCU().uart_write_ptr);
+    printf("SCC-1 ROM playback RMS: quiet=%.8f note=%.8f reset=%.8f\n", quiet, note, reset);
+}
+
+TEST_F(SCC1, ExternalModulesAreIndependentOfISAAndRejectUnrecognizedROMs)
+{
+    isa = false;
+    for (const auto *device : { &sc55_device, &sc155mk2_device, &jv880_device }) {
+        char id[32];
+        snprintf(id, sizeof(id), "%s", device->internal_name);
+        const int index = midi_out_device_get_from_internal_name(id);
+        EXPECT_EQ(midi_out_device_getdevice(index), device);
+        EXPECT_FALSE(midi_out_device_is_scc1(index));
+        EXPECT_EQ(device->flags, 0u);
+        EXPECT_EQ(device->init(device), nullptr);
+        EXPECT_EQ(midi_out, nullptr);
+        roland_t dev;
+        dev.device = device;
+        for (auto &chip : dev.model().chips)
+            dev.roms.rom_data[(size_t) chip.location].resize(chip.size);
+        EXPECT_FALSE(roland_supported_roms(dev));
+    }
+    EXPECT_EQ(error_count, 3);
+}
+
+static std::string
+sound_canvas_folder(const char *root, const device_t *device)
+{
+    auto folder = std::string(root) + "/" + device->internal_name;
+    if (device == &sc155mk2_device && !std::filesystem::exists(folder))
+        return std::string(root) + "/sc55mk2";
+    return folder;
+}
+
+TEST_F(SCC1, SoundCanvasRejectsMixedROMs)
+{
+    const char *root = getenv("ROLAND_ROM_DIR");
+    if (!root)
+        GTEST_SKIP() << "Set ROLAND_ROM_DIR to the parent of sc55 and sc155mk2";
+    roland_t sc55, sc155;
+    sc55.device = &sc55_device;
+    sc155.device = &sc155mk2_device;
+    for (auto *dev : { &sc55, &sc155 }) {
+        auto folder = sound_canvas_folder(root, dev->device);
+        rom_folder = folder.c_str();
+        ASSERT_TRUE(roland_load_roms(*dev));
+        ASSERT_TRUE(roland_supported_roms(*dev));
+    }
+    // Both MCU chips are 32 KiB and genuine, but belong to different models.
+    const auto mcu = (size_t) RomLocation::ROM1;
+    std::swap(sc55.roms.rom_data[mcu], sc155.roms.rom_data[mcu]);
+    EXPECT_FALSE(roland_supported_roms(sc55));
+    EXPECT_FALSE(roland_supported_roms(sc155));
+}
+
+TEST_F(SCC1, JV880RejectsEarlierProgramROM)
+{
+    const char *root = getenv("ROLAND_ROM_DIR");
+    if (!root)
+        GTEST_SKIP() << "Set ROLAND_ROM_DIR to the parent of jv880";
+    std::string folder = std::string(root) + "/jv880";
+    auto earlier = std::filesystem::path(folder) / "jv880_rom2_1.0.0.bin";
+    if (!std::filesystem::exists(earlier))
+        GTEST_SKIP() << "Supply the optional JV-880 v1.0.0 program ROM";
+    rom_folder = folder.c_str();
+    roland_t dev;
+    dev.device = &jv880_device;
+    ASSERT_TRUE(roland_load_roms(dev));
+    ASSERT_TRUE(roland_supported_roms(dev));
+
+    auto &program = dev.roms.rom_data[(size_t) RomLocation::ROM2];
+    ASSERT_EQ(std::filesystem::file_size(earlier), program.size());
+    std::ifstream file(earlier, std::ios::binary);
+    ASSERT_TRUE(file.read(reinterpret_cast<char *>(program.data()), program.size()));
+    const auto registry = RomsetRegistry::CreateWithDefaultHashes();
+    const auto *v100 = registry.GetDefinition("jv880-v1.0.0");
+    ASSERT_NE(v100, nullptr);
+    SHA256_Digest hash;
+    ASSERT_TRUE(SHA256_HashBytes(program, hash));
+    ASSERT_EQ(hash, v100->GetHash(RomLocation::ROM2));
+    EXPECT_FALSE(roland_supported_roms(dev));
+}
+
+static midi_lcd_t
+run_module(int polls)
+{
+    for (int i = 0; i < polls; ++i) {
+        tsc += 10000;
+        midi_poll();
+    }
+    midi_lcd_t lcd;
+    midi_lcd_get(&lcd);
+    return lcd;
+}
+
+static void
+check_note()
+{
+    // Use a sustained organ on Sound Canvas and the JV-880's default Syn Lead.
+    if (!synth->emu.GetMCU().is_jv880) {
+        uint8_t organ[] = { 0xc0, 19 };
+        midi_out->m_out_device->play_msg(organ);
+    }
+    const double quiet = measure_audio(run_module);
+    EXPECT_EQ(quiet, 0.0);
+    uint8_t note[] = { 0x90, 60, 100 };
+    midi_out->m_out_device->play_msg(note);
+    const double playing = measure_audio(run_module);
+    note[0] = 0x80;
+    midi_out->m_out_device->play_msg(note);
+    run_module(100);
+    const double released = measure_audio(run_module);
+    printf("%s RMS: quiet=%.8f playing=%.8f released=%.8f\n",
+           synth->device->name, quiet, playing, released);
+    EXPECT_GT(playing, quiet * 4 + 0.0001);
+    EXPECT_LT(released, playing * 0.1);
+    EXPECT_FALSE(synth->failed);
+}
+
+TEST_F(SCC1, SoundCanvasROMsPlayAndScanFrontPanel)
+{
+    const char *root = getenv("ROLAND_ROM_DIR");
+    if (!root)
+        GTEST_SKIP() << "Set ROLAND_ROM_DIR to the parent of sc55 and sc155mk2";
+    isa = false;
+    for (const auto *device : { &sc55_device, &sc155mk2_device }) {
+        bool mk2 = device == &sc155mk2_device;
+        auto folder = sound_canvas_folder(root, device);
+        rom_folder = folder.c_str();
+        ASSERT_NE(device->init(device), nullptr) << last_error;
+        if (mk2)
+            midi_lcd_set_slider(0, 0);
+        auto lcd = run_module(600);
+        ASSERT_TRUE(lcd.on);
+        ASSERT_EQ(lcd.type, mk2 ? MIDI_LCD_SC155MK2 : MIDI_LCD_SC55_PANEL);
+        EXPECT_EQ(output_rate, mk2 ? 66207 : 64000);
+        EXPECT_EQ(synth->poll_sample, output_rate * 6u);
+        EXPECT_LE(synth->samples - synth->poll_sample, 1u);
+        EXPECT_EQ(memcmp(lcd.ddram, " 01", 3), 0);
+        check_note();
+        auto click = [&](int button) {
+            midi_lcd_set_controls(lcd.type, 1u << button, 100);
+            midi_lcd_set_controls(lcd.type, 0, 100);
+        };
+        if (mk2) {
+            click(MCU_BUTTON_PAN);
+            midi_lcd_set_slider(0, 512);
+            lcd = run_module(40);
+            EXPECT_EQ(memcmp(lcd.ddram + 40, "100L 1", 6), 0);
+            midi_lcd_set_slider(0, 256);
+            click(MCU_BUTTON_LEVEL);
+            midi_lcd_set_slider(0, 512);
+            lcd = run_module(60);
+            EXPECT_EQ(memcmp(lcd.ddram + 40, " 64R31", 6), 0);
+        }
+        click(MCU_BUTTON_PART_R);
+        click(MCU_BUTTON_PART_R);
+        lcd = run_module(30);
+        EXPECT_EQ(memcmp(lcd.ddram, " 03", 3), 0);
+        device->close(synth);
+        midi_out_close();
+        midi_lcd_get(&lcd);
+        EXPECT_EQ(lcd.type, MIDI_LCD_NONE);
+    }
+}
+
+#ifndef _WIN32
+TEST_F(SCC1, JV880FirstSaveWithoutLinksIsExclusive)
+{
+    namespace fs = std::filesystem;
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto dir = fs::path(testing::TempDir()) / ("jv880-create-" + std::to_string(stamp));
+    ASSERT_TRUE(fs::create_directory(dir));
+    const auto file = dir / "jv880.nvr";
+    const std::vector<uint8_t> first(NVRAM_SIZE, 1), second(NVRAM_SIZE, 2);
+    ASSERT_NO_THROW(jv880_create(file, first));
+    EXPECT_THROW(jv880_create(file, second), std::system_error);
+    EXPECT_EQ(jv880_read(file), first);
+    fs::remove_all(dir);
+}
+#endif
+
+TEST_F(SCC1, JV880PrivateSavesAndConflicts)
+{
+    namespace fs = std::filesystem;
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto dir = fs::path(testing::TempDir()) / ("jv880-save-" + std::to_string(stamp));
+    ASSERT_TRUE(fs::create_directory(dir));
+    roland_t dev;
+    ASSERT_TRUE(dev.emu.Init({}));
+    dev.nvram = dir / "jv880.nvr";
+    auto &ram = dev.emu.GetMCU().nvram;
+    ram[0] = 1;
+    std::ofstream(dir / "jv880.nvr.tmp") << "old";
+    ASSERT_NO_THROW(jv880_save(dev));
+    EXPECT_EQ(fs::file_size(dir / "jv880.nvr.tmp"), 3u);
+    dev.original_nvram = jv880_read(dev.nvram);
+    ASSERT_EQ(dev.original_nvram.size(), sizeof(ram));
+#ifndef _WIN32
+    using perms = fs::perms;
+    // Compare with a 0600 file on this volume. Some mounts report one mode for all files.
+    const auto reference = dir / "owner-only";
+    int fd = open(reference.c_str(), O_CREAT | O_EXCL | O_WRONLY, 0600);
+    ASSERT_GE(fd, 0);
+    ASSERT_EQ(close(fd), 0);
+    const auto private_mode = fs::status(reference).permissions() & perms::all;
+    EXPECT_EQ(fs::status(dev.nvram).permissions() & perms::all, private_mode);
+    if (private_mode == (perms::owner_read | perms::owner_write))
+        fs::permissions(dev.nvram, perms::group_read, fs::perm_options::add);
+    const auto mode = fs::status(dev.nvram).permissions() & perms::all;
+#endif
+
+    ram[0] = 2;
+    ASSERT_NO_THROW(jv880_save(dev));
+#ifndef _WIN32
+    EXPECT_EQ(fs::status(dev.nvram).permissions() & perms::all, mode);
+#endif
+    auto newer = jv880_read(dev.nvram);
+    ASSERT_EQ(newer[0], 2);
+
+    // A second VM loaded version 1. Its idle close must leave version 2 alone.
+    ram[0] = 1;
+    EXPECT_NO_THROW(jv880_save(dev));
+    EXPECT_EQ(jv880_read(dev.nvram), newer);
+
+    // If both sessions made edits, the stale writer gets its own private copy.
+    ram[0] = 3;
+    EXPECT_THROW(jv880_save(dev), std::runtime_error);
+    EXPECT_EQ(jv880_read(dev.nvram), newer);
+    int copies = 0;
+    for (const auto &entry : fs::directory_iterator(dir)) {
+        if (!entry.path().filename().string().starts_with("jv880.nvr.recovery-"))
+            continue;
+        ++copies;
+        EXPECT_TRUE(std::ranges::equal(jv880_read(entry.path()), ram));
+#ifndef _WIN32
+        EXPECT_EQ(entry.status().permissions() & perms::all, private_mode);
+#endif
+    }
+    EXPECT_EQ(copies, 1);
+
+    // A new VM must also respect a file created after its first boot.
+    dev.original_nvram.clear();
+    EXPECT_THROW(jv880_save(dev), std::runtime_error);
+    EXPECT_EQ(jv880_read(dev.nvram), newer);
+    fs::remove_all(dir);
+}
+
+TEST_F(SCC1, JV880RuntimeFailureKeepsEditsSeparate)
+{
+    namespace fs = std::filesystem;
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    auto dir = fs::path(testing::TempDir()) / ("jv880-failure-" + std::to_string(stamp));
+    ASSERT_TRUE(fs::create_directory(dir));
+    auto save = dir / "jv880.nvr";
+    ASSERT_NE(StartSynthetic(), nullptr);
+    synth->device = &jv880_device;
+    synth->nvram = save;
+    auto &ram = synth->emu.GetMCU().nvram;
+    ram[0] = 1;
+    ASSERT_NO_THROW(jv880_save(*synth));
+    synth->original_nvram = jv880_read(save);
+    const auto original = synth->original_nvram;
+    ram[0] = 2;
+    const std::vector<uint8_t> edited(std::begin(ram), std::end(ram));
+    synth->emu.SetSampleCallback([](void *, const AudioFrame<int32_t> &) {
+        throw std::runtime_error("test render failure");
+    }, nullptr);
+    output->poll();
+    ASSERT_TRUE(synth->failed);
+    EXPECT_NE(last_error.find("test render failure"), std::string::npos);
+    EXPECT_NE(last_error.find("nvr/jv880.nvr.recovery-"), std::string::npos);
+    EXPECT_EQ(last_error.find("Restart device"), std::string::npos);
+    EXPECT_EQ(jv880_read(save), original);
+    output->poll();
+    jv880_device.close(synth);
+    EXPECT_EQ(error_count, 1);
+    EXPECT_EQ(jv880_read(save), original);
+    int copies = 0;
+    for (const auto &entry : fs::directory_iterator(dir)) {
+        auto name = entry.path().filename().string();
+        if (!name.starts_with("jv880.nvr.recovery-"))
+            continue;
+        ++copies;
+        EXPECT_NE(last_error.find(name), std::string::npos);
+        EXPECT_EQ(jv880_read(entry.path()), edited);
+    }
+    EXPECT_EQ(copies, 1);
+    fs::remove_all(dir);
+}
+
+TEST_F(SCC1, JV880FactoryPresetOnlyOnFirstBoot)
+{
+    const char *root = getenv("ROLAND_ROM_DIR");
+    if (!root)
+        GTEST_SKIP() << "Set ROLAND_ROM_DIR to the parent of jv880";
+    isa = false;
+    std::string folder = std::string(root) + "/jv880";
+    rom_folder = folder.c_str();
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    auto dir = std::filesystem::path(testing::TempDir()) / ("jv880-" + std::to_string(stamp));
+    ASSERT_TRUE(std::filesystem::create_directory(dir));
+    nvr_file = (dir / "jv880.nvr").string();
+    std::ofstream(nvr_file + ".tmp") << "unfinished";
+    ASSERT_NE(jv880_device.init(&jv880_device), nullptr) << last_error;
+    EXPECT_EQ(warning_count, 1);
+    EXPECT_NE(last_error.find("jv880.nvr.tmp"), std::string::npos);
+    EXPECT_EQ(audio_buffers, 0);
+    auto lcd = run_module(10);
+    EXPECT_EQ(lcd.type, MIDI_LCD_JV880_PANEL);
+    EXPECT_EQ(memcmp(lcd.ddram + 40, "I-01:Syn Lead", 13), 0);
+    check_note();
+
+    // Check the loudest velocity on Syn Lead and then all eight parts together.
+    for (int parts : { 1, 8 }) {
+        auto send = [&](int status) {
+            for (int part = 0; part < parts; ++part) {
+                uint8_t note[] = { (uint8_t) (status + part), (uint8_t) (60 + 3 * part), 127 };
+                midi_out->m_out_device->play_msg(note);
+            }
+        };
+        send(0x90);
+        EXPECT_GT(measure_audio(run_module), 0.01);
+        for (size_t i = 0; i < captured_audio.size(); ++i) {
+            ASSERT_GT(captured_audio[i], INT16_MIN);
+            ASSERT_LT(captured_audio[i], INT16_MAX);
+            // A wrapped mixer jumps across the waveform within one stereo frame.
+            if (i >= 2) {
+                ASSERT_LT(std::abs(captured_audio[i] - captured_audio[i - 2]), 32768);
+            }
+        }
+        send(0x80);
+        run_module(300);
+    }
+    midi_lcd_set_controls(lcd.type, 1u << MCU_BUTTON_UTILITY, 0);
+    midi_lcd_set_controls(lcd.type, 0, 0);
+    midi_lcd_set_controls(lcd.type, 0, 1);
+    lcd = run_module(40);
+    EXPECT_EQ(memcmp(lcd.ddram, "Util:ROM play", 13), 0);
+    midi_lcd_set_controls(lcd.type, 0, 0);
+    lcd = run_module(25);
+    EXPECT_EQ(memcmp(lcd.ddram, "Util:Factory preset", 19), 0);
+    auto &ram = synth->emu.GetMCU().nvram;
+    // A recognizable user patch name distinguishes a reload from a second factory reset.
+    const char patch[] = "Syn Lead";
+    auto *name = std::search(std::begin(ram), std::end(ram), patch, patch + sizeof(patch) - 1);
+    ASSERT_NE(name, std::end(ram));
+    *name = 'X';
+    std::vector<uint8_t> saved(std::begin(ram), std::end(ram));
+    jv880_device.close(synth);
+    midi_out_close();
+    ASSERT_EQ(std::filesystem::file_size(nvr_file), saved.size());
+    EXPECT_EQ(std::filesystem::file_size(nvr_file + ".tmp"), 10u);
+    std::filesystem::remove(nvr_file + ".tmp");
+    ASSERT_NE(jv880_device.init(&jv880_device), nullptr) << last_error;
+    EXPECT_EQ(memcmp(saved.data(), synth->emu.GetMCU().nvram, saved.size()), 0);
+    check_note();
+    jv880_device.close(synth);
+    midi_out_close();
+    std::ofstream(nvr_file, std::ios::binary) << "short";
+    EXPECT_EQ(jv880_device.init(&jv880_device), nullptr);
+    EXPECT_EQ(std::filesystem::file_size(nvr_file), 5u);
+    std::ofstream(nvr_file, std::ios::binary).write(std::string(saved.size(), 0).data(), saved.size());
+    EXPECT_EQ(jv880_device.init(&jv880_device), nullptr);
+    EXPECT_NE(last_error.find("rejected"), std::string::npos);
+    EXPECT_EQ(std::filesystem::file_size(nvr_file), saved.size());
+    std::filesystem::remove_all(dir);
+}
+
+TEST(RolandRoms, ManagerOffersOnlySupportedRevisions)
+{
+    std::map<std::string, std::string> found;
+    for (const auto &set : roland_rom_sets()) {
+        EXPECT_FALSE(set.chips.empty());
+        EXPECT_TRUE(found.emplace(set.name, set.device).second);
+    }
+    const std::map<std::string, std::string> expected{
+        { "cm300-v1.10", "scc1" }, { "cm300-v1.20", "scc1" }, { "cm300-v1.30", "scc1" },
+        { "mk1-v1.21", "sc55" }, { "sc155mk2-v1.01", "sc155mk2" }, { "jv880-v1.0.1", "jv880" }
+    };
+    EXPECT_EQ(found, expected);
 }

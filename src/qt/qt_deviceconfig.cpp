@@ -31,6 +31,7 @@
 #include <QFrame>
 #include <QIcon>
 #include <QLineEdit>
+#include <QMessageBox>
 #include <QLabel>
 #include <QDir>
 #include <QRegularExpression>
@@ -64,6 +65,7 @@ extern "C" {
 }
 
 #include "qt_filefield.hpp"
+#include "qt_rolandroms.hpp"
 #include "qt_elidingcombobox.hpp"
 #include "qt_deviceconfig_pc98_118.hpp"
 #include "qt_models_common.hpp"
@@ -683,7 +685,7 @@ DeviceConfig::ProcessConfig(void *dc, const void *c, const bool is_dep)
 }
 
 int
-DeviceConfig::ConfigureDevice(const _device_ *device, int instance, Settings *settings)
+DeviceConfig::ConfigureDevice(const _device_ *device, int instance, Settings *settings, RolandRoms::Match *pendingRom)
 {
     const QString blank          = "";
 
@@ -811,7 +813,36 @@ DeviceConfig::ConfigureDevice(const _device_ *device, int instance, Settings *se
         }
     }
 
-    if (dc.exec() == QDialog::Accepted) {
+    auto *romPath = dc.findChild<FileField *>("rom_path");
+    const bool emu88 = romPath && !qstrcmp(device->internal_name, "88emu");
+    if (romPath && pendingRom && pendingRom->device == device->internal_name) {
+        romPath->setFileName(pendingRom->folder);
+        if (emu88) {
+            auto *model = dc.findChild<QComboBox *>("model");
+            model->setCurrentIndex(model->findData(pendingRom->model));
+            if (pendingRom->gain >= 0)
+                dc.findChild<QSpinBox *>("output_gain")->setValue(pendingRom->gain);
+        }
+    }
+
+    while (dc.exec() == QDialog::Accepted) {
+        if (romPath) {
+            const auto error = RolandRoms::pathError(romPath->fileName(), emu88);
+            if (!error.isEmpty()) {
+                QMessageBox::warning(&dc, tr("ROM folder"), error);
+                continue;
+            }
+            // Commit these together only when the outer Settings dialog is saved.
+            if (pendingRom) {
+                pendingRom->device = device->internal_name;
+                pendingRom->folder = romPath->fileName();
+                if (emu88) {
+                    pendingRom->model = dc.findChild<QComboBox *>("model")->currentData().toInt();
+                    pendingRom->gain = dc.findChild<QSpinBox *>("output_gain")->value();
+                }
+                return 0;
+            }
+        }
         if (config == NULL)
             return 0;
 
@@ -997,9 +1028,10 @@ DeviceConfig::ConfigureDevice(const _device_ *device, int instance, Settings *se
                     }
             }
         }
+        return has_changed;
     }
 
-    return has_changed;
+    return 0;
 }
 
 QString

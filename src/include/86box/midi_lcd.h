@@ -22,7 +22,16 @@
 #define MIDI_LCD_SC55 2
 #define MIDI_LCD_SC55MK2 3
 #define MIDI_LCD_MT32_PANEL 4
-#define MIDI_LCD_HAS_PANEL(t) ((t) == MIDI_LCD_SC55MK2 || (t) == MIDI_LCD_MT32_PANEL)
+#define MIDI_LCD_SC55_PANEL 5
+#define MIDI_LCD_SC155MK2 6
+#define MIDI_LCD_JV880 7
+#define MIDI_LCD_JV880_PANEL 8
+#define MIDI_LCD_MC80EX 9
+#define MIDI_LCD_MC80EX_LCD 10
+#define MIDI_LCD_SC_PANEL(t) ((t) == MIDI_LCD_SC55MK2 || (t) == MIDI_LCD_SC55_PANEL || (t) == MIDI_LCD_SC155MK2)
+#define MIDI_LCD_HAS_PANEL(t) (MIDI_LCD_SC_PANEL(t) || (t) == MIDI_LCD_MT32_PANEL || (t) == MIDI_LCD_JV880_PANEL || (t) == MIDI_LCD_MC80EX)
+
+#define SC155_SLIDERS 9
 
 /* Bit positions in the MT-32's two rows of switches, as scanned by 88emu. */
 enum {
@@ -46,6 +55,7 @@ typedef struct midi_lcd_t {
     uint32_t serial;    /* changes whenever the contents change */
     char     text[21];  /* MT-32: 20 characters plus terminator */
     int      led;       /* MT-32: MIDI MESSAGE. SC-55mkII: ALL and MUTE. */
+    int      cursor;    /* JV-880: controller address, -1 if hidden */
     int      on;        /* LCD enabled */
     int      mt32_bootable; /* Firmware accepts power-on chords */
     int      knob;      /* physical position, 0-100 */
@@ -64,11 +74,15 @@ extern uint32_t midi_mt32_boot_buttons;
 extern void midi_lcd_set_type(int type);
 extern void midi_lcd_set_mt32_panel(int bootable);
 extern void midi_lcd_set_mt32(const char *text, int led, int on);
-extern void midi_lcd_set_sc55(int on, const uint8_t *ddram, const uint8_t *cgram, int leds);
+extern void midi_lcd_set_chars(int on, const uint8_t *ddram, const uint8_t *cgram, int leds, int cursor);
+extern void midi_lcd_set_slider(unsigned index, int value);
+extern void midi_lcd_get_sliders(uint16_t *values);
 
 /* Ignore input from a previous device while the UI is catching up. */
 extern void     midi_lcd_set_controls(int type, uint32_t buttons, int knob);
-extern uint32_t midi_lcd_read_controls(int *knob);
+/* SC-155mkII supplies its current ADC positions, other panels pass NULL. */
+extern uint32_t midi_lcd_read_controls(int *knob, uint16_t *sliders);
+extern uint32_t midi_lcd_read_jv880(int *delta);
 /* 88emu scans the switches and accepts relative motion in 32nds of travel. */
 extern uint32_t midi_lcd_read_mt32_firmware(int *delta);
 static inline int midi_mt32_detent(int knob) { return (knob * 32 + 50) / 100; }

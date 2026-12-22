@@ -1,7 +1,9 @@
 #ifndef QT_SETTINGSSOUND_HPP
 #define QT_SETTINGSSOUND_HPP
 
+#include <QMap>
 #include <QWidget>
+#include "qt_rolandroms.hpp"
 
 #include <vector>
 
@@ -57,6 +59,7 @@ private slots:
 
     void on_comboBoxMidiOut_currentIndexChanged(int index);
     void on_pushButtonConfigureMidiOut_clicked();
+    void on_pushButtonRolandRoms_clicked();
 
     void on_comboBoxMidiIn_currentIndexChanged(int index);
     void on_pushButtonConfigureMidiIn_clicked();
@@ -83,6 +86,8 @@ private:
     bool standaloneMpuEnabled() const;
     void updateMpu401Enabled();
     int mpu401Enabled;
+    uint64_t installed88 = 0;
+    QMap<int, RolandRoms::Match> pendingRoms;
     int midiOutCurrent;
     int midiInCurrent;
 

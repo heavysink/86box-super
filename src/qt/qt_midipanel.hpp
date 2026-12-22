@@ -2,14 +2,24 @@
 #pragma once
 
 #include <QWidget>
+#include <QDial>
 
 struct midi_lcd_t;
-class QDial;
+class PanelDial final : public QDial {
+public:
+    using QDial::QDial;
+    bool wheel = false;
+
+private:
+    void paintEvent(QPaintEvent *) override;
+};
+class QSlider;
 
 class MidiPanel : public QWidget {
 public:
     MidiPanel(QWidget *parent, const QImage &lcd, int type);
-    QSize sizeHint() const override { return QSize(1240, 240); }
+    QSize sizeHint() const override;
+    QString modelName() const;
     void setState(const midi_lcd_t &lcd);
     const int type;
     bool handleKey(QKeyEvent *event);
@@ -24,7 +34,8 @@ private:
     void sendControls();
 
     const QImage &display;
-    QDial *volume;
+    QDial *dial;
+    QList<QSlider *> sliders;
     bool midiLed = false;
     class PanelButton;
     QList<PanelButton *> buttons;

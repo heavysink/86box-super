@@ -36,12 +36,11 @@
 #include <86box/thread.h>
 #include <86box/sound.h>
 #include <86box/plat_unused.h>
-#include <86box/path.h>
 #include <86box/rom.h>
 #include <86box/log.h>
 #include <86box/midi_lcd.h>
 
-#include "clap/clap_host.h"
+#include "midi_clap.h"
 #include "clap/clap_event_list.h"
 #include "clap/nuked_sc55_lcd.h"
 
@@ -156,83 +155,85 @@ str_icontains(const char *haystack, const char *needle)
 static int
 is_sc_plugin(const clap_plugin_info_t *info)
 {
-    if (!strncmp(info->id, "com.theusualsuspects.88emuclapheadless.", 39))
+    if (!strncmp(info->id, EMU88_ID_PREFIX, strlen(EMU88_ID_PREFIX)))
         return 0;
 
     return str_icontains(info->name, "sc-55") || str_icontains(info->name, "sc55");
 }
 
-/* ------------------------------------------------------------------ */
-/*  Find best matching CLAP plugin for a model                        */
-/* ------------------------------------------------------------------ */
-static int
-find_sc_plugin(UNUSED(const char *rom_path), int model_index,
-               char *lib_path_out, size_t lib_sz,
-               char *plugin_id_out, size_t id_sz)
+/* Standard paths first, then each ROM root. Stop at the first requested match. */
+int
+midi_clap_scan(int (*fn)(const clap_plugin_info_t *info, void *priv), void *priv)
 {
     clap_plugin_info_t *infos = NULL;
-    int  count = 0;
-    int  found = -1;
-    char temp[1024] = { 0 };
-    #ifdef ENABLE_SCANVAS_LOG
-    soundcanvas_t *data = &scdev;
-    #endif
+    int                 count = 0;
+    int                 ret   = 0;
 
-    clap_host_enumerate_plugins(NULL, &infos, &count); /* Check system CLAP directories */
-
-    if (count == 0) { /* Check roms/plugins */
-        for (rom_path_t *rom_path = &rom_paths; rom_path != NULL; rom_path = rom_path->next) {
-            path_append_filename(temp, rom_path->path, "plugins/");
-            scanvas_log(data->log, "Checking ROM path %s for CLAP plugins\n", temp);
-            clap_host_enumerate_plugins(temp, &infos, &count);
-            scanvas_log(data->log, "ROM path %s contains %i CLAP plugins\n", temp, count);
-            if (count > 0)
-                break;
-
-        }
-    }
-
-    scanvas_log(data->log, "CLAP plugin count: %i\n", count);
-
-    if (count == 0)
-        return 0;
-
-    for (int i = 0; i < count; i++) {
-        /* Must contain "sc-55" or "SC-55" in the name */
-        scanvas_log(data->log, "CLAP plugin %i name: %s, version: %s\n", i, infos[i].name, infos[i].version);
-        if (!is_sc_plugin(&infos[i]))
-            continue;
-
-        if (model_index >= 0 && model_index < (int)NUM_MODELS) {
-            /* Match specific model by label substring and version */
-            const sc_model_t *m = &sc_models[model_index];
-
-            scanvas_log(data->log, "CLAP plugin check: label: %s, version: %s\n", m->label, m->version);
-
-            int name_match = str_icontains(infos[i].name, "mk2")
-                ? str_icontains(m->label, "mk2")
-                : !str_icontains(m->label, "mk2");
-
-            if (name_match && str_icontains(infos[i].name, m->version)) {
-                found = i;
-                break;
-            }
-        } else {
-            /* Auto mode: pick first SC-55 plugin found */
-            found = i;
+    rom_path_t *rom_path = &rom_paths;
+    clap_host_enumerate_plugins(NULL, &infos, &count);
+    int i = 0;
+    for (;;) {
+        for (; !ret && i < count; i++)
+            ret = fn(&infos[i], priv);
+        if (ret || !rom_path)
             break;
-        }
+        // rom_add_path includes the trailing separator.
+        char temp[sizeof(rom_path->path) + sizeof("plugins")];
+        snprintf(temp, sizeof(temp), "%splugins", rom_path->path);
+        clap_host_enumerate_plugins(temp, &infos, &count);
+        rom_path = rom_path->next;
     }
-
-    if (found >= 0) {
-        memcpy(lib_path_out, infos[found].library_path, lib_sz - 1);
-        lib_path_out[lib_sz - 1] = '\0';
-        memcpy(plugin_id_out, infos[found].id, id_sz - 1);
-        plugin_id_out[id_sz - 1] = '\0';
-    }
-
     free(infos);
-    return found >= 0;
+    return ret;
+}
+
+typedef struct {
+    int      soundcanvas;
+    uint64_t models;
+} clap_outputs_t;
+
+static int
+collect_outputs(const clap_plugin_info_t *info, void *priv)
+{
+    clap_outputs_t *outputs = priv;
+    outputs->soundcanvas |= is_sc_plugin(info);
+    outputs->models |= emu88_model_mask(info->id);
+    return 0;
+}
+
+uint64_t
+midi_clap_available(int *soundcanvas)
+{
+    clap_outputs_t outputs = { 0 };
+    midi_clap_scan(collect_outputs, &outputs);
+    *soundcanvas = outputs.soundcanvas;
+    return outputs.models;
+}
+
+typedef struct {
+    int model;
+    clap_plugin_info_t plugin;
+} sc_find_t;
+
+static int
+find_sc_plugin(const clap_plugin_info_t *info, void *priv)
+{
+    sc_find_t *find = priv;
+    if (!is_sc_plugin(info))
+        return 0;
+    if (!find)
+        return 1;
+
+    scanvas_log(scdev.log, "CLAP plugin name: %s, version: %s\n", info->name, info->version);
+    if (find->model >= 0 && find->model < (int) NUM_MODELS) {
+        const sc_model_t *m = &sc_models[find->model];
+        scanvas_log(scdev.log, "CLAP plugin check: label: %s, version: %s\n", m->label, m->version);
+        if (str_icontains(info->name, "mk2") != str_icontains(m->label, "mk2") ||
+            !str_icontains(info->name, m->version))
+            return 0;
+    }
+    find->plugin = *info;
+    return 1;
 }
 
 /* ------------------------------------------------------------------ */
@@ -284,7 +285,7 @@ soundcanvas_thread(void *param)
             nuked_sc55_lcd_state_t lcd;
 
             if (data->lcd_ext->get_state(data->lcd_plugin, &lcd))
-                midi_lcd_set_sc55(lcd.enabled, lcd.ddram, lcd.cgram, 0);
+                midi_lcd_set_chars(lcd.enabled, lcd.ddram, lcd.cgram, 0, -1);
         }
 
         /* Interleave into output buffer */
@@ -366,38 +367,7 @@ soundcanvas_sysex(uint8_t *buf, unsigned int len)
 int
 soundcanvas_available(void)
 {
-    /* Check if any SC-55 CLAP plugin is discoverable */
-    clap_plugin_info_t *infos = NULL;
-    int count = 0;
-    char temp[1024] = { 0 };
-
-    clap_host_enumerate_plugins(NULL, &infos, &count);
-
-    int found = 0;
-    for (int i = 0; i < count; i++) {
-        if (is_sc_plugin(&infos[i])) {
-            found = 1;
-            break;
-        }
-    }
-
-    if (found == 0) {
-        for (rom_path_t *rom_path = &rom_paths; rom_path != NULL; rom_path = rom_path->next) {
-            path_append_filename(temp, rom_path->path, "plugins/");
-
-            clap_host_enumerate_plugins(temp, &infos, &count);
-
-            for (int i = 0; i < count; i++) {
-                if (is_sc_plugin(&infos[i])) {
-                    found = 1;
-                    break;
-                }
-            }
-        }
-    }
-
-    free(infos);
-    return found;
+    return midi_clap_scan(find_sc_plugin, NULL);
 }
 
 static void *
@@ -405,8 +375,6 @@ soundcanvas_init(UNUSED(const device_t *info))
 {
     soundcanvas_t *data = &scdev;
     midi_device_t *dev;
-    char           lib_path[1024]  = { 0 };
-    char           plugin_id[256]  = { 0 };
 
     memset(data, 0, sizeof(soundcanvas_t));
 
@@ -418,14 +386,14 @@ soundcanvas_init(UNUSED(const device_t *info))
                   ? model_cfg - 1 : -1;
 
     /* Find matching CLAP plugin */
-    if (!find_sc_plugin(NULL, model_idx, lib_path, sizeof(lib_path),
-                        plugin_id, sizeof(plugin_id))) {
+    sc_find_t find = { .model = model_idx };
+    if (!midi_clap_scan(find_sc_plugin, &find)) {
         scanvas_log(data->log, "Sound Canvas: No SC-55 CLAP plugin found.\n");
         return NULL;
     }
 
     /* Load plugin */
-    data->clap_inst = clap_host_load_plugin(lib_path, plugin_id);
+    data->clap_inst = clap_host_load_plugin(find.plugin.library_path, find.plugin.id);
     if (!data->clap_inst) {
         scanvas_log(data->log, "Sound Canvas: Failed to load CLAP plugin.\n");
         return NULL;

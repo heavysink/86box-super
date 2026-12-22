@@ -124,6 +124,11 @@ static const MIDI_OUT_DEVICE midi_out_devices[] = {
 #ifdef USE_RTMIDI
     { &rtmidi_output_device },
 #endif /* USE_RTMIDI */
+#ifdef USE_SCC1
+    { &sc55_device          },
+    { &sc155mk2_device      },
+    { &jv880_device         },
+#endif
     { NULL                  }
     // clang-format on
 };

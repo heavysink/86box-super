@@ -372,11 +372,10 @@ MainWindow::MainWindow(QWidget *parent)
 
         ui->menuMIDI_command->setEnabled(midi_out_device_is_open());
         midi_lcd_get(&lcd);
+        ui->actionMIDI_LCD->setText(lcd.type == MIDI_LCD_SC55MK2 ? tr("Show MIDI synthesizer &panel") : tr("Show MIDI &LCD"));
         ui->actionMIDI_LCD->setEnabled((lcd.type != MIDI_LCD_NONE) || ui->actionMIDI_LCD->isChecked());
     });
     connect(ui->actionMIDI_LCD, &QAction::triggered, this, &MainWindow::showMidiLcd);
-    if (config_get_int("MIDI LCD", "visible", 0))
-        QTimer::singleShot(0, this, [this] { showMidiLcd(true); });
     connect(ui->actionSoftware_keyboard, &QAction::triggered, this, &MainWindow::showSoftKeyboard);
     if (config_get_int("Software Keyboard", "visible", 0))
         QTimer::singleShot(0, this, [this] { showSoftKeyboard(true); });
@@ -526,6 +525,7 @@ MainWindow::MainWindow(QWidget *parent)
         ui->actionHard_reset_into_setup->setVisible(machine_pc98_has_setup_menu(machine));
         ui->actionTurbo->setVisible(cpu_turbo_button_available());
         ui->actionTurbo->setChecked(cpu_turbo_button_get());
+        restoreMidiLcd();
         if (softKeyboard)
             softKeyboard->syncMachine();
         ui_update_force_interpreter();
@@ -1847,6 +1847,8 @@ MainWindow::on_actionSettings_triggered()
             break;
     }
     runctl_sync_resume();
+    if (settings.result() != QDialog::Accepted)
+        restoreMidiLcd();
 }
 
 void
@@ -2089,6 +2091,8 @@ MainWindow::on_actionFullscreen_triggered()
         /* After the main window, whose screen the monitor windows must leave free. */
         QTimer::singleShot(0, this, &MainWindow::updateSecondaryFullscreen);
     }
+    if (midiLcd)
+        midiLcd->setPanelVisible(ui->actionMIDI_LCD->isChecked(), video_fullscreen);
     fs_on_signal  = false;
     fs_off_signal = false;
     ui->stackedWidget->onResize(ui->stackedWidget->width(), ui->stackedWidget->height());
@@ -2133,10 +2137,10 @@ MainWindow::keyMatchesAccelerator(const QKeyEvent *ke, const char *name)
 bool
 MainWindow::eventFilter(QObject *receiver, QEvent *event)
 {
-    /* Keys typed into the memory viewer are its own, not the guest's. */
+    /* These windows handle their own keys. */
     if ((event->type() == QEvent::KeyPress) || (event->type() == QEvent::KeyRelease) || (event->type() == QEvent::ShortcutOverride)) {
         auto *widget = qobject_cast<QWidget *>(receiver);
-        if (widget && qobject_cast<MemoryViewer *>(widget->window()))
+        if (widget && (widget->window() == midiLcd || qobject_cast<MemoryViewer *>(widget->window())))
             return QMainWindow::eventFilter(receiver, event);
     }
 
@@ -3069,6 +3073,18 @@ MainWindow::on_actionSound_gain_triggered()
 }
 
 void
+MainWindow::restoreMidiLcd()
+{
+    if (midiLcd)
+        return;
+
+    midi_lcd_t lcd;
+    midi_lcd_get(&lcd);
+    if (config_get_int("MIDI LCD", "visible", lcd.type == MIDI_LCD_SC55MK2))
+        showMidiLcd(true);
+}
+
+void
 MainWindow::showMidiLcd(bool show)
 {
     if (!midiLcd) {
@@ -3081,7 +3097,7 @@ MainWindow::showMidiLcd(bool show)
             config_save();
         });
     }
-    midiLcd->setVisible(show);
+    midiLcd->setPanelVisible(show, video_fullscreen);
 }
 
 void
@@ -3205,6 +3221,7 @@ MainWindow::switchMidiOut(int device, int port)
     if (changed)
         config_save();
     runctl_sync_resume();
+    restoreMidiLcd();
 
     if (changed)
         emitVmmSignal();

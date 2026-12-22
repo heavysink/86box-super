@@ -5,6 +5,8 @@
 #include <QTimer>
 #include <QWidget>
 
+class Sc55Panel;
+
 /* Window showing the LCD of the current MIDI output device. It stays open
    across device changes and shows the LCD switched off while the device has
    none. */
@@ -16,11 +18,14 @@ public:
 
     /* Stores the window's state in the machine config. */
     void saveSettings();
+    void setPanelVisible(bool requested, bool fullscreen);
 
 signals:
     void visibilityChanged(bool visible);
 
 protected:
+    bool event(QEvent *event) override;
+    void resizeEvent(QResizeEvent *) override;
     void paintEvent(QPaintEvent *event) override;
     void showEvent(QShowEvent *event) override;
     void hideEvent(QHideEvent *event) override;
@@ -30,7 +35,14 @@ private:
     void poll();
     void setShape(int shape);
     void setOnTop(bool onTop);
+    void placePanel();
+    void layoutPanel();
 
+    Sc55Panel *panel = nullptr;
+    bool attached = true;
+    bool lcdOnly = false;
+    bool suspended = false;
+    QRect lastFrame;
     QTimer   timer;
     QImage   image;
     QImage   glass;

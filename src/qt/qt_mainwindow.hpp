@@ -223,6 +223,7 @@ private:
     bool hasLockLeds();
     void refreshMidiOutMenu();
     void switchMidiOut(int device, int port = -1);
+    void restoreMidiLcd();
     void showMidiLcd(bool show);
     void showSoftKeyboard(bool show);
     void updateShortcuts();

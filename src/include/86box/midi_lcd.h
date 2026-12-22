@@ -20,6 +20,7 @@
 #define MIDI_LCD_NONE 0
 #define MIDI_LCD_MT32 1
 #define MIDI_LCD_SC55 2
+#define MIDI_LCD_SC55MK2 3
 
 /* Size of the MT-32 LCD image. */
 #define MIDI_LCD_MT32_WIDTH  1016
@@ -33,7 +34,7 @@ typedef struct midi_lcd_t {
     int      type;      /* MIDI_LCD_*, NONE when the device has no LCD */
     uint32_t serial;    /* changes whenever the contents change */
     char     text[21];  /* MT-32: the display as reported by munt */
-    int      led;       /* MT-32: MIDI MESSAGE LED */
+    int      led;       /* MT-32: MIDI MESSAGE. SC-55mkII: ALL and MUTE. */
     int      on;        /* SC-55: the MCU has the display switched on */
     uint8_t  ddram[80]; /* SC-55: LCD controller display data RAM */
     uint8_t  cgram[64]; /* SC-55: LCD controller character generator RAM */
@@ -46,7 +47,11 @@ extern "C" {
 /* Called by the MIDI output devices, from any thread. */
 extern void midi_lcd_set_type(int type);
 extern void midi_lcd_set_mt32(const char *text, int led);
-extern void midi_lcd_set_sc55(int on, const uint8_t *ddram, const uint8_t *cgram);
+extern void midi_lcd_set_sc55(int on, const uint8_t *ddram, const uint8_t *cgram, int leds);
+
+/* SC-55mkII switch matrix and output volume (0-100%). */
+extern void     midi_lcd_set_controls(uint32_t buttons, int volume);
+extern uint32_t midi_lcd_read_controls(int *volume);
 
 /* Copies the current state, for the UI. */
 extern void midi_lcd_get(midi_lcd_t *lcd);

@@ -22,6 +22,8 @@
 
 static atomic_flag lcd_lock = ATOMIC_FLAG_INIT;
 static midi_lcd_t  lcd_state;
+static uint32_t    held, pressed[3];
+static int         panel_volume = 100;
 
 static void
 lcd_acquire(void)
@@ -41,6 +43,8 @@ midi_lcd_set_type(int type)
 {
     lcd_acquire();
     lcd_state.type = type;
+    held = 0;
+    memset(pressed, 0, sizeof(pressed));
     lcd_state.serial++;
     memset(lcd_state.text, 0, sizeof(lcd_state.text));
     lcd_state.led = 0;
@@ -64,17 +68,44 @@ midi_lcd_set_mt32(const char *text, int led)
 /* Called after every render block: count only real changes, so the UI
    redraws only then. */
 void
-midi_lcd_set_sc55(int on, const uint8_t *ddram, const uint8_t *cgram)
+midi_lcd_set_sc55(int on, const uint8_t *ddram, const uint8_t *cgram, int leds)
 {
     lcd_acquire();
-    if ((lcd_state.on != on) || memcmp(lcd_state.ddram, ddram, sizeof(lcd_state.ddram))
+    if ((lcd_state.on != on) || (lcd_state.led != leds) || memcmp(lcd_state.ddram, ddram, sizeof(lcd_state.ddram))
         || memcmp(lcd_state.cgram, cgram, sizeof(lcd_state.cgram))) {
         lcd_state.on = on;
+        lcd_state.led = leds;
         memcpy(lcd_state.ddram, ddram, sizeof(lcd_state.ddram));
         memcpy(lcd_state.cgram, cgram, sizeof(lcd_state.cgram));
         lcd_state.serial++;
     }
     lcd_release();
+}
+
+void
+midi_lcd_set_controls(uint32_t buttons, int volume)
+{
+    lcd_acquire();
+    if (lcd_state.type == MIDI_LCD_SC55MK2) {
+        /* The mkII firmware can miss a single 10 ms block. Latch each press for three. */
+        pressed[0] |= buttons & ~held;
+        held = buttons;
+        panel_volume = volume;
+    }
+    lcd_release();
+}
+
+uint32_t
+midi_lcd_read_controls(int *volume)
+{
+    lcd_acquire();
+    const uint32_t buttons = held | pressed[0] | pressed[1] | pressed[2];
+    pressed[2] = pressed[1];
+    pressed[1] = pressed[0];
+    pressed[0] = 0;
+    *volume = panel_volume;
+    lcd_release();
+    return buttons;
 }
 
 void

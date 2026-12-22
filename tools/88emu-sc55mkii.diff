@@ -1,0 +1,69 @@
+diff --git a/source/ronaldo/88emu/88emuClapHeadless/clapEntry.cpp b/source/ronaldo/88emu/88emuClapHeadless/clapEntry.cpp
+index df3ab7a..5388a53 100644
+--- a/source/ronaldo/88emu/88emuClapHeadless/clapEntry.cpp
++++ b/source/ronaldo/88emu/88emuClapHeadless/clapEntry.cpp
+@@ -18,6 +18,7 @@
+ #include "88lib/c_interface.h"
+ 
+ #include "clap/clap.h"
++#include "emu88_sc55.h"
+ 
+ #include <algorithm>
+ #include <cstdarg>
+@@ -353,6 +354,20 @@ namespace emu88ClapHeadless
+ 
+ 			const void* getExtension(const char* _id) const
+ 			{
++				if(m_descriptor.device == EMU88_DEVICE_SC55MK2 && !std::strcmp(_id, EMU88_EXT_SC55))
++				{
++					static const emu88_sc55_panel_t panel = {
++						[](const clap_plugin_t* p, uint32_t buttons)
++						{
++							emu88_set_panel_buttons(self(p)->m_context, buttons);
++						},
++						[](const clap_plugin_t* p, uint8_t* dd, uint8_t* cg, uint32_t* leds)
++						{
++							return emu88_get_sc55_display(self(p)->m_context, dd, cg, leds);
++						}
++					};
++					return &panel;
++				}
+ 				if(!std::strcmp(_id, CLAP_EXT_AUDIO_PORTS))
+ 					return &m_audioPorts;
+ 				if(!std::strcmp(_id, CLAP_EXT_NOTE_PORTS))
+diff --git a/source/ronaldo/88emu/88lib/c_interface.cpp b/source/ronaldo/88emu/88lib/c_interface.cpp
+index 33aaa56..464f973 100644
+--- a/source/ronaldo/88emu/88lib/c_interface.cpp
++++ b/source/ronaldo/88emu/88lib/c_interface.cpp
+@@ -444,6 +444,18 @@ emu88_return_code emu88_turn_panel_encoder(const emu88_context _context, const i
+ 	return EMU88_RC_OK;
+ }
+ 
++int emu88_get_sc55_display(emu88_context context, uint8_t ddram[80], uint8_t cgram[64], uint32_t* leds)
++{
++	if(!context || !context->device)
++		return 0;
++	const auto snapshot = context->device->displaySnapshot();
++	const auto& screen = snapshot.screens[0];
++	std::copy(screen.ddRam.begin(), screen.ddRam.end(), ddram);
++	std::copy(screen.cgRam.begin(), screen.cgRam.end(), cgram);
++	*leds = snapshot.leds;
++	return screen.displayOn;
++}
++
+ uint32_t emu88_get_panel_leds(const emu88_context _context)
+ {
+ 	if(!_context || !_context->device)
+diff --git a/source/ronaldo/88emu/88lib/c_interface.h b/source/ronaldo/88emu/88lib/c_interface.h
+index 2dc42bb..04fba04 100644
+--- a/source/ronaldo/88emu/88lib/c_interface.h
++++ b/source/ronaldo/88emu/88lib/c_interface.h
+@@ -235,6 +235,8 @@ EMU88_EXPORT size_t emu88_get_display_text(emu88_context context, unsigned scree
+ /* Whether that display is switched on, 1 or 0. */
+ EMU88_EXPORT int emu88_is_display_on(emu88_context context, unsigned screen);
+ 
++EMU88_EXPORT int emu88_get_sc55_display(emu88_context context, uint8_t ddram[80], uint8_t cgram[64], uint32_t* leds);
++
+ /* == Audio ==
+  * `length` counts stereo frames; `stream` takes 2 * length interleaved samples. Rendering a
+  * closed synth produces silence. */

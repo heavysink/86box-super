@@ -33,6 +33,7 @@
 #include <86box/86box.h>
 #include <86box/device.h>
 #include <86box/midi.h>
+#include <86box/midi_lcd.h>
 #include <86box/thread.h>
 #include <86box/sound.h>
 #include <86box/plat_unused.h>
@@ -43,6 +44,7 @@
 
 #include "clap/clap_host.h"
 #include "clap/clap_event_list.h"
+#include "clap/emu88_sc55.h"
 
 #define EMU88_ID_PREFIX    "com.theusualsuspects.88emuclapheadless."
 #define EMU88_SAMPLE_RATE  48000 /* The plugin resamples each model's own rate. */
@@ -92,10 +94,12 @@ static const emu88_model_t emu88_models[] = {
 #define NUM_MODELS (sizeof(emu88_models) / sizeof(emu88_models[0]))
 
 typedef struct emu88_t {
-    clap_host_instance_t *clap_inst;
-    clap_event_list_t     events;
-    uint32_t              port_count;
-    uint16_t              midi_port;
+    clap_host_instance_t     *clap_inst;
+    clap_event_list_t         events;
+    uint32_t                  port_count;
+    uint16_t                  midi_port;
+    const clap_plugin_t      *plugin;
+    const emu88_sc55_panel_t *panel;
 
     float   *buf_left;
     float   *buf_right;
@@ -198,6 +202,7 @@ emu88_thread(void *param)
     int      buf_pos        = 0;
     int      seg_bytes      = data->buf_size / BUFFER_SEGMENTS;
     int      frames_per_seg = seg_bytes / (2 * (int) sizeof(int16_t));
+    uint32_t last_buttons   = 0;
 
     thread_set_event(data->start_event);
 
@@ -208,15 +213,33 @@ emu88_thread(void *param)
         memset(data->buf_left, 0, (size_t) frames_per_seg * sizeof(float));
         memset(data->buf_right, 0, (size_t) frames_per_seg * sizeof(float));
 
+        float gain = data->vol_ctrl;
+        if (data->panel) {
+            int volume;
+            uint32_t buttons = midi_lcd_read_controls(&volume);
+            if (buttons != last_buttons) {
+                data->panel->set_buttons(data->plugin, buttons);
+                last_buttons = buttons;
+            }
+            gain *= volume / 100.0f;
+        }
+
         thread_wait_mutex(data->midi_mutex);
         clap_host_process(data->clap_inst, data->buf_left, data->buf_right, frames_per_seg, &data->events);
         thread_release_mutex(data->midi_mutex);
 
+        if (data->panel) {
+            uint8_t  dd[80] = { 0 }, cg[64] = { 0 };
+            uint32_t leds = 0;
+            int on = data->panel->get_display(data->plugin, dd, cg, &leds);
+            midi_lcd_set_sc55(on, dd, cg, leds);
+        }
+
         int16_t *buf = (int16_t *) ((uint8_t *) data->out_buffer_int16 + buf_pos);
 
         for (int i = 0; i < frames_per_seg; i++) {
-            double l = data->buf_left[i] * 32767.0 * data->vol_ctrl;
-            double r = data->buf_right[i] * 32767.0 * data->vol_ctrl;
+            double l = data->buf_left[i] * 32767.0 * gain;
+            double r = data->buf_right[i] * 32767.0 * gain;
 
             /* Apply sound card MIDI volume and filters */
             if (filter_midi != NULL) {
@@ -318,6 +341,14 @@ emu88_init(UNUSED(const device_t *info))
     data->port_count = clap_host_note_input_port_count(data->clap_inst);
     data->midi_port  = 0;
     data->vol_ctrl   = device_get_config_int("output_gain") / 100.0f;
+    if (!strcmp(emu88_models[model].id, "sc55mkii")) {
+        data->panel = clap_host_get_extension(data->clap_inst, EMU88_EXT_SC55, &data->plugin);
+        if (data->panel)
+            midi_lcd_set_type(MIDI_LCD_SC55MK2);
+        else
+            always_log("88emu: SC-55mkII front panel unavailable. The plugin lacks " EMU88_EXT_SC55
+                       ". MIDI playback remains enabled.\n");
+    }
 
     clap_event_list_init(&data->events);
 
@@ -363,6 +394,8 @@ emu88_close(void *priv)
     data->on = 0;
     thread_set_event(data->event);
     thread_wait(data->thread_h);
+    if (data->panel)
+        midi_lcd_set_type(MIDI_LCD_NONE);
     thread_destroy_event(data->event);
     thread_destroy_event(data->start_event);
     thread_close_mutex(data->midi_mutex);

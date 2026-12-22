@@ -283,6 +283,8 @@ add_library(ui STATIC
 
     qt_midilcd.hpp
     qt_midilcd.cpp
+    qt_sc55panel.hpp
+    qt_sc55panel.cpp
     qt_softkeyboard.hpp
     qt_softkeyboard_layouts.cpp
     qt_softkeyboard.cpp
@@ -782,6 +784,27 @@ if(BUILD_TESTING)
         endif()
     endif()
     add_test(NAME DebuggerCommands COMMAND debugger_commands_tests)
+
+    add_executable(sc55_panel_tests
+        ../../tests/qt/sc55_panel_test.cpp
+        qt_sc55panel.cpp qt_midilcd.cpp qt_midilcd.hpp
+        ../sound/midi_lcd.c ../sound/midi_lcd_mt32.c ../sound/midi_lcd_sc55.c
+        ../video/char_lcd.c
+    )
+    target_include_directories(sc55_panel_tests PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    target_link_libraries(sc55_panel_tests PRIVATE Qt${QT_MAJOR}::Widgets GTest::gtest)
+    if(QT_STATIC)
+        if(USE_QT6)
+            qt_import_plugins(sc55_panel_tests INCLUDE Qt6::QOffscreenIntegrationPlugin)
+        else()
+            qt5_import_plugins(sc55_panel_tests INCLUDE Qt5::QOffscreenIntegrationPlugin)
+        endif()
+    endif()
+    add_test(NAME Sc55Panel COMMAND sc55_panel_tests)
 
     add_executable(pc98_118_deviceconfig_tests
         ../../tests/qt/pc98_118_deviceconfig_test.cpp

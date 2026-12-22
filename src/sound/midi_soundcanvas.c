@@ -284,7 +284,7 @@ soundcanvas_thread(void *param)
             nuked_sc55_lcd_state_t lcd;
 
             if (data->lcd_ext->get_state(data->lcd_plugin, &lcd))
-                midi_lcd_set_sc55(lcd.enabled, lcd.ddram, lcd.cgram);
+                midi_lcd_set_sc55(lcd.enabled, lcd.ddram, lcd.cgram, 0);
         }
 
         /* Interleave into output buffer */

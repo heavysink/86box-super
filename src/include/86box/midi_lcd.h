@@ -21,6 +21,17 @@
 #define MIDI_LCD_MT32 1
 #define MIDI_LCD_SC55 2
 #define MIDI_LCD_SC55MK2 3
+#define MIDI_LCD_MT32_PANEL 4
+#define MIDI_LCD_HAS_PANEL(t) ((t) == MIDI_LCD_SC55MK2 || (t) == MIDI_LCD_MT32_PANEL)
+
+/* Bit positions in the MT-32's two rows of switches, as scanned by 88emu. */
+enum {
+    MT32_PART1, MT32_PART2, MT32_PART3, MT32_GROUP, MT32_VOLUME,
+    MT32_PART4 = 8, MT32_PART5, MT32_RHYTHM, MT32_SOUND, MT32_MASTER
+};
+
+#define MT32_BOOT_TEST    ((1u << MT32_PART3) | (1u << MT32_VOLUME))
+#define MT32_BOOT_VERSION ((1u << MT32_PART4) | (1u << MT32_RHYTHM) | (1u << MT32_MASTER))
 
 /* Size of the MT-32 LCD image. */
 #define MIDI_LCD_MT32_WIDTH  1016
@@ -33,9 +44,11 @@
 typedef struct midi_lcd_t {
     int      type;      /* MIDI_LCD_*, NONE when the device has no LCD */
     uint32_t serial;    /* changes whenever the contents change */
-    char     text[21];  /* MT-32: the display as reported by munt */
+    char     text[21];  /* MT-32: 20 characters plus terminator */
     int      led;       /* MT-32: MIDI MESSAGE. SC-55mkII: ALL and MUTE. */
-    int      on;        /* SC-55: the MCU has the display switched on */
+    int      on;        /* LCD enabled */
+    int      mt32_bootable; /* Firmware accepts power-on chords */
+    int      knob;      /* physical position, 0-100 */
     uint8_t  ddram[80]; /* SC-55: LCD controller display data RAM */
     uint8_t  cgram[64]; /* SC-55: LCD controller character generator RAM */
 } midi_lcd_t;
@@ -44,14 +57,21 @@ typedef struct midi_lcd_t {
 extern "C" {
 #endif
 
+/* Set only while emulation is paused for a synchronous MIDI restart. */
+extern uint32_t midi_mt32_boot_buttons;
+
 /* Called by the MIDI output devices, from any thread. */
 extern void midi_lcd_set_type(int type);
-extern void midi_lcd_set_mt32(const char *text, int led);
+extern void midi_lcd_set_mt32_panel(int bootable);
+extern void midi_lcd_set_mt32(const char *text, int led, int on);
 extern void midi_lcd_set_sc55(int on, const uint8_t *ddram, const uint8_t *cgram, int leds);
 
-/* SC-55mkII switch matrix and output volume (0-100%). */
-extern void     midi_lcd_set_controls(uint32_t buttons, int volume);
-extern uint32_t midi_lcd_read_controls(int *volume);
+/* Ignore input from a previous device while the UI is catching up. */
+extern void     midi_lcd_set_controls(int type, uint32_t buttons, int knob);
+extern uint32_t midi_lcd_read_controls(int *knob);
+/* 88emu scans the switches and accepts relative motion in 32nds of travel. */
+extern uint32_t midi_lcd_read_mt32_firmware(int *delta);
+static inline int midi_mt32_detent(int knob) { return (knob * 32 + 50) / 100; }
 
 /* Copies the current state, for the UI. */
 extern void midi_lcd_get(midi_lcd_t *lcd);

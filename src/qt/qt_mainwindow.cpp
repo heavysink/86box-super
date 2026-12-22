@@ -372,7 +372,7 @@ MainWindow::MainWindow(QWidget *parent)
 
         ui->menuMIDI_command->setEnabled(midi_out_device_is_open());
         midi_lcd_get(&lcd);
-        ui->actionMIDI_LCD->setText(lcd.type == MIDI_LCD_SC55MK2 ? tr("Show MIDI synthesizer &panel") : tr("Show MIDI &LCD"));
+        ui->actionMIDI_LCD->setText(MIDI_LCD_HAS_PANEL(lcd.type) ? tr("Show MIDI synthesizer &panel") : tr("Show MIDI &LCD"));
         ui->actionMIDI_LCD->setEnabled((lcd.type != MIDI_LCD_NONE) || ui->actionMIDI_LCD->isChecked());
     });
     connect(ui->actionMIDI_LCD, &QAction::triggered, this, &MainWindow::showMidiLcd);
@@ -3080,7 +3080,7 @@ MainWindow::restoreMidiLcd()
 
     midi_lcd_t lcd;
     midi_lcd_get(&lcd);
-    if (config_get_int("MIDI LCD", "visible", lcd.type == MIDI_LCD_SC55MK2))
+    if (config_get_int("MIDI LCD", "visible", MIDI_LCD_HAS_PANEL(lcd.type)))
         showMidiLcd(true);
 }
 
@@ -3091,6 +3091,9 @@ MainWindow::showMidiLcd(bool show)
         if (!show)
             return;
         midiLcd = new MidiLcdWindow(this);
+        connect(midiLcd, &MidiLcdWindow::restartMt32, this, [this](uint32_t buttons) {
+            switchMidiOut(midi_output_device_current, -1, buttons);
+        });
         connect(midiLcd, &MidiLcdWindow::visibilityChanged, this, [this](bool visible) {
             ui->actionMIDI_LCD->setChecked(visible);
             midiLcd->saveSettings();
@@ -3206,7 +3209,7 @@ MainWindow::refreshMidiOutMenu()
    the rest of the machine keeps running. A System MIDI port is chosen with
    port 0 and up. */
 void
-MainWindow::switchMidiOut(int device, int port)
+MainWindow::switchMidiOut(int device, int port, uint32_t bootButtons)
 {
     bool changed = (device != midi_output_device_current);
 
@@ -3217,7 +3220,9 @@ MainWindow::switchMidiOut(int device, int port)
     midi_output_device_current = device;
     if (port >= 0)
         config_set_int(SYSTEM_MIDI_NAME, "midi", port);
+    midi_mt32_boot_buttons = bootButtons;
     midi_config_changed();
+    midi_mt32_boot_buttons = 0;
     if (changed)
         config_save();
     runctl_sync_resume();

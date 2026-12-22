@@ -45,6 +45,7 @@
 #include "clap/clap_host.h"
 #include "clap/clap_event_list.h"
 #include "clap/emu88_sc55.h"
+#include "clap/emu88_mt32.h"
 
 #define EMU88_ID_PREFIX    "com.theusualsuspects.88emuclapheadless."
 #define EMU88_SAMPLE_RATE  48000 /* The plugin resamples each model's own rate. */
@@ -100,6 +101,7 @@ typedef struct emu88_t {
     uint16_t                  midi_port;
     const clap_plugin_t      *plugin;
     const emu88_sc55_panel_t *panel;
+    const emu88_mt32_panel_t *mt32;
 
     float   *buf_left;
     float   *buf_right;
@@ -214,14 +216,19 @@ emu88_thread(void *param)
         memset(data->buf_right, 0, (size_t) frames_per_seg * sizeof(float));
 
         float gain = data->vol_ctrl;
-        if (data->panel) {
+        if (data->mt32) {
+            int delta;
+            uint32_t buttons = midi_lcd_read_mt32_firmware(&delta);
+            if (buttons != last_buttons || delta)
+                data->mt32->set_controls(data->plugin, buttons, delta);
+            last_buttons = buttons;
+        } else if (data->panel) {
             int volume;
             uint32_t buttons = midi_lcd_read_controls(&volume);
-            if (buttons != last_buttons) {
+            if (buttons != last_buttons)
                 data->panel->set_buttons(data->plugin, buttons);
-                last_buttons = buttons;
-            }
             gain *= volume / 100.0f;
+            last_buttons = buttons;
         }
 
         thread_wait_mutex(data->midi_mutex);
@@ -233,6 +240,11 @@ emu88_thread(void *param)
             uint32_t leds = 0;
             int on = data->panel->get_display(data->plugin, dd, cg, &leds);
             midi_lcd_set_sc55(on, dd, cg, leds);
+        } else if (data->mt32) {
+            char text[21] = { 0 };
+            int led = 0;
+            int on = data->mt32->get_display(data->plugin, text, &led);
+            midi_lcd_set_mt32(text, led, on);
         }
 
         int16_t *buf = (int16_t *) ((uint8_t *) data->out_buffer_int16 + buf_pos);
@@ -327,6 +339,12 @@ emu88_init(UNUSED(const device_t *info))
     emu88_set_rom_path(device_get_config_string("rom_path"));
 
     data->clap_inst = clap_host_load_plugin(find.lib_path, id);
+    const int mt32 = !strcmp(emu88_models[model].id, "mt321x") || !strcmp(emu88_models[model].id, "mt322x");
+    if (mt32) {
+        data->mt32 = clap_host_get_extension(data->clap_inst, EMU88_EXT_MT32_BOOT, &data->plugin);
+        if (data->mt32 && midi_mt32_boot_buttons)
+            data->mt32->set_controls(data->plugin, midi_mt32_boot_buttons, 0);
+    }
     if (!data->clap_inst || !clap_host_activate(data->clap_inst, EMU88_SAMPLE_RATE)) {
         const char *err = clap_host_last_error();
 
@@ -347,6 +365,15 @@ emu88_init(UNUSED(const device_t *info))
             midi_lcd_set_type(MIDI_LCD_SC55MK2);
         else
             always_log("88emu: SC-55mkII front panel unavailable. The plugin lacks " EMU88_EXT_SC55
+                       ". MIDI playback remains enabled.\n");
+    } else if (mt32) {
+        const int bootable = data->mt32 != NULL;
+        if (!data->mt32)
+            data->mt32 = clap_host_get_extension(data->clap_inst, EMU88_EXT_MT32, &data->plugin);
+        if (data->mt32)
+            midi_lcd_set_mt32_panel(bootable);
+        else
+            always_log("88emu: MT-32 front panel unavailable. The plugin lacks " EMU88_EXT_MT32
                        ". MIDI playback remains enabled.\n");
     }
 
@@ -394,7 +421,7 @@ emu88_close(void *priv)
     data->on = 0;
     thread_set_event(data->event);
     thread_wait(data->thread_h);
-    if (data->panel)
+    if (data->panel || data->mt32)
         midi_lcd_set_type(MIDI_LCD_NONE);
     thread_destroy_event(data->event);
     thread_destroy_event(data->start_event);

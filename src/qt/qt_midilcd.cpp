@@ -13,7 +13,7 @@
  *          Copyright 2026 Andreas Zdziarstek.
  */
 #include "qt_midilcd.hpp"
-#include "qt_sc55panel.hpp"
+#include "qt_midipanel.hpp"
 
 #include <QApplication>
 #include <QContextMenuEvent>
@@ -73,7 +73,7 @@ MidiLcdWindow::saveSettings()
 {
     config_set_int(LCD_SECTION, "visible", isVisible() || suspended);
     config_set_int(LCD_SECTION, "on_top", onTop ? 1 : 0);
-    if (panel || type == MIDI_LCD_SC55MK2) {
+    if (panel || MIDI_LCD_HAS_PANEL(type)) {
         config_set_int(LCD_SECTION, "attached", attached);
         config_set_int(LCD_SECTION, "lcd_only", lcdOnly);
     }
@@ -93,45 +93,36 @@ MidiLcdWindow::poll()
     midi_lcd_t lcd;
 
     midi_lcd_get(&lcd);
-    if (shape == MIDI_LCD_SC55MK2 && attached)
+    if (MIDI_LCD_HAS_PANEL(shape) && attached)
         placePanel();
 
-    /* The MT-32 LED changes with every MIDI message; it isn't drawn, so
-       only the text counts. The SC-55 state counts only real changes. */
-    if (lcd.type == type) {
-        if ((type == MIDI_LCD_MT32) && !memcmp(lcd.text, text, sizeof(text)))
-            return;
-        if ((type == MIDI_LCD_SC55 || type == MIDI_LCD_SC55MK2) && (lcd.serial == serial))
-            return;
-        if (type == MIDI_LCD_NONE)
-            return;
-    }
+    if (lcd.type == type && lcd.serial == serial)
+        return;
     type   = lcd.type;
     serial = lcd.serial;
-    memcpy(text, lcd.text, sizeof(text));
-
-    if (type != MIDI_LCD_NONE)
-        setShape(type == MIDI_LCD_SC55MK2 && lcdOnly ? MIDI_LCD_SC55 : type);
+    if (type != MIDI_LCD_NONE) {
+        int next = type;
+        if (lcdOnly && MIDI_LCD_HAS_PANEL(type))
+            next = type == MIDI_LCD_SC55MK2 ? MIDI_LCD_SC55 : MIDI_LCD_MT32;
+        setShape(next);
+    }
 
     uint32_t *bits   = reinterpret_cast<uint32_t *>(image.bits());
     const int stride = image.bytesPerLine() / 4;
-
-    if (shape == MIDI_LCD_SC55 || shape == MIDI_LCD_SC55MK2) {
-        /* Without the device, show its LCD switched off. */
-        if (type == MIDI_LCD_NONE)
-            lcd.on = 0;
+    if (shape == MIDI_LCD_SC55 || shape == MIDI_LCD_SC55MK2)
         midi_lcd_sc55_render(bits, stride, &lcd);
-        if (shape == MIDI_LCD_SC55MK2) {
-            if (type == MIDI_LCD_NONE)
-                panel->releaseButtons();
-            panel->setEnabled(type == MIDI_LCD_SC55MK2);
-            panel->setLeds(lcd.on, lcd.led);
-        }
-    } else if (type == MIDI_LCD_MT32) {
+    else if (lcd.on) {
         memcpy(bits, glass.constBits(), image.sizeInBytes());
-        midi_lcd_mt32_render_text(bits, stride, text);
+        midi_lcd_mt32_render_text(bits, stride, lcd.text);
     } else
         midi_lcd_mt32_render_glass(bits, stride, 0);
+
+    if (MIDI_LCD_HAS_PANEL(shape)) {
+        if (type == MIDI_LCD_NONE)
+            panel->releaseButtons();
+        panel->setEnabled(type == shape);
+        panel->setState(lcd);
+    }
     update();
 }
 
@@ -143,19 +134,24 @@ MidiLcdWindow::setShape(int newShape)
         return;
 
     const bool first = (shape < 0);
-    const bool full = newShape == MIDI_LCD_SC55MK2;
-    QSize size = newShape == MIDI_LCD_MT32 ? QSize(MIDI_LCD_MT32_WIDTH, MIDI_LCD_MT32_HEIGHT)
-                                           : QSize(MIDI_LCD_SC55_WIDTH, MIDI_LCD_SC55_HEIGHT);
+    const bool full = MIDI_LCD_HAS_PANEL(newShape);
+    const bool mt32 = newShape == MIDI_LCD_MT32 || newShape == MIDI_LCD_MT32_PANEL;
+    QSize size = mt32 ? QSize(MIDI_LCD_MT32_WIDTH, MIDI_LCD_MT32_HEIGHT)
+                      : QSize(MIDI_LCD_SC55_WIDTH, MIDI_LCD_SC55_HEIGHT);
 
     shape = newShape;
     image = QImage(size, QImage::Format_RGB32);
-    if (full && !panel)
-        panel = new Sc55Panel(this, image);
+    if (full && (!panel || panel->type != shape)) {
+        delete panel;
+        panel = new MidiPanel(this, image, shape);
+    }
     if (panel) {
-        panel->releaseButtons();
+        if (!full)
+            panel->releaseButtons();
         panel->setVisible(full);
     }
-    setWindowTitle(full ? QStringLiteral("Roland SC-55mkII") : tr("MIDI LCD"));
+    setWindowTitle(full ? (mt32 ? QStringLiteral("Roland MT-32") : QStringLiteral("Roland SC-55mkII"))
+                        : tr("MIDI LCD"));
     if (full)
         size = panel->sizeHint();
     setMinimumSize(size / 4);
@@ -198,7 +194,7 @@ void
 MidiLcdWindow::setPanelVisible(bool requested, bool fullscreen)
 {
     const bool wasSuspended = suspended;
-    suspended = requested && fullscreen && attached && shape == MIDI_LCD_SC55MK2;
+    suspended = requested && fullscreen && attached && MIDI_LCD_HAS_PANEL(shape);
     const bool visible = requested && !suspended;
     if (visible != isVisible())
         setVisible(visible);
@@ -216,14 +212,14 @@ MidiLcdWindow::layoutPanel()
 void
 MidiLcdWindow::resizeEvent(QResizeEvent *)
 {
-    if (shape == MIDI_LCD_SC55MK2)
+    if (MIDI_LCD_HAS_PANEL(shape))
         layoutPanel();
 }
 
 bool
 MidiLcdWindow::event(QEvent *event)
 {
-    if (panel && shape == MIDI_LCD_SC55MK2) {
+    if (panel && MIDI_LCD_HAS_PANEL(shape)) {
         if (event->type() == QEvent::WindowDeactivate || event->type() == QEvent::Hide)
             panel->releaseButtons();
         if ((event->type() == QEvent::KeyPress || event->type() == QEvent::KeyRelease) &&
@@ -241,7 +237,7 @@ MidiLcdWindow::paintEvent(QPaintEvent *)
     QRect    target(QPoint((width() - size.width()) / 2, (height() - size.height()) / 2), size);
 
     painter.fillRect(rect(), Qt::black);
-    if (shape == MIDI_LCD_SC55MK2)
+    if (MIDI_LCD_HAS_PANEL(shape))
         return;
     painter.setRenderHint(QPainter::SmoothPixmapTransform);
     painter.drawImage(target, image);
@@ -276,7 +272,7 @@ MidiLcdWindow::contextMenuEvent(QContextMenuEvent *event)
     top->setCheckable(true);
     top->setChecked(onTop);
     connect(top, &QAction::toggled, this, &MidiLcdWindow::setOnTop);
-    if (type == MIDI_LCD_SC55MK2) {
+    if (MIDI_LCD_HAS_PANEL(type)) {
         QAction *attach = menu.addAction(tr("&Follow main window"));
         attach->setCheckable(true);
         attach->setChecked(attached);
@@ -294,6 +290,13 @@ MidiLcdWindow::contextMenuEvent(QContextMenuEvent *event)
             type = -1;
             poll();
         });
+    }
+    midi_lcd_t lcd;
+    midi_lcd_get(&lcd);
+    if (lcd.mt32_bootable) {
+        menu.addSeparator();
+        menu.addAction(tr("Restart in test &mode"), this, [this] { emit restartMt32(MT32_BOOT_TEST); });
+        menu.addAction(tr("Restart to show firmware &version"), this, [this] { emit restartMt32(MT32_BOOT_VERSION); });
     }
     menu.addSeparator();
     menu.addAction(tr("&Close"), this, &QWidget::close);

@@ -222,7 +222,7 @@ private:
     bool confirmHardReset();
     bool hasLockLeds();
     void refreshMidiOutMenu();
-    void switchMidiOut(int device, int port = -1);
+    void switchMidiOut(int device, int port = -1, uint32_t bootButtons = 0);
     void restoreMidiLcd();
     void showMidiLcd(bool show);
     void showSoftKeyboard(bool show);

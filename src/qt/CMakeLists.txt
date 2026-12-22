@@ -283,8 +283,8 @@ add_library(ui STATIC
 
     qt_midilcd.hpp
     qt_midilcd.cpp
-    qt_sc55panel.hpp
-    qt_sc55panel.cpp
+    qt_midipanel.hpp
+    qt_midipanel.cpp
     qt_softkeyboard.hpp
     qt_softkeyboard_layouts.cpp
     qt_softkeyboard.cpp
@@ -787,7 +787,7 @@ if(BUILD_TESTING)
 
     add_executable(sc55_panel_tests
         ../../tests/qt/sc55_panel_test.cpp
-        qt_sc55panel.cpp qt_midilcd.cpp qt_midilcd.hpp
+        qt_midipanel.cpp qt_midilcd.cpp qt_midilcd.hpp
         ../sound/midi_lcd.c ../sound/midi_lcd_mt32.c ../sound/midi_lcd_sc55.c
         ../video/char_lcd.c
     )

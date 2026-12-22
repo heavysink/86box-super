@@ -5,7 +5,7 @@
 #include <QTimer>
 #include <QWidget>
 
-class Sc55Panel;
+class MidiPanel;
 
 /* Window showing the LCD of the current MIDI output device. It stays open
    across device changes and shows the LCD switched off while the device has
@@ -22,6 +22,7 @@ public:
 
 signals:
     void visibilityChanged(bool visible);
+    void restartMt32(uint32_t buttons);
 
 protected:
     bool event(QEvent *event) override;
@@ -38,7 +39,7 @@ private:
     void placePanel();
     void layoutPanel();
 
-    Sc55Panel *panel = nullptr;
+    MidiPanel *panel = nullptr;
     bool attached = true;
     bool lcdOnly = false;
     bool suspended = false;
@@ -46,7 +47,6 @@ private:
     QTimer   timer;
     QImage   image;
     QImage   glass;
-    char     text[21] = {};
     uint32_t serial   = 0;
     int      type     = -1;
     /* The LCD the window shows: that of the last device that had one. */

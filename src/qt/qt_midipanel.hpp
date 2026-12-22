@@ -3,18 +3,20 @@
 
 #include <QWidget>
 
-class QAbstractButton;
+struct midi_lcd_t;
 class QDial;
 
-class Sc55Panel : public QWidget {
+class MidiPanel : public QWidget {
 public:
-    Sc55Panel(QWidget *parent, const QImage &lcd);
+    MidiPanel(QWidget *parent, const QImage &lcd, int type);
     QSize sizeHint() const override { return QSize(1240, 240); }
-    void setLeds(bool power, int leds);
+    void setState(const midi_lcd_t &lcd);
+    const int type;
     bool handleKey(QKeyEvent *event);
     void releaseButtons();
 
 protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
     void paintEvent(QPaintEvent *) override;
     void resizeEvent(QResizeEvent *) override;
 
@@ -23,5 +25,7 @@ private:
 
     const QImage &display;
     QDial *volume;
-    QList<QAbstractButton *> buttons;
+    bool midiLed = false;
+    class PanelButton;
+    QList<PanelButton *> buttons;
 };

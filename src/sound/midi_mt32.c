@@ -33,6 +33,8 @@ static mt32emu_report_handler_version get_mt32_report_handler_version(mt32emu_re
 static void                           display_mt32_message(void *instance_data, const char *message);
 static void                           mt32_lcd_updated(void *instance_data);
 static void                           mt32_led_updated(void *instance_data, mt32emu_boolean led_state);
+static void                           mt32_message_played(void *instance_data);
+static void                           mt32_panel_reset(void *instance_data);
 
 static const mt32emu_report_handler_i_v1 handler_mt32_v1 = {
     /** Returns the actual interface version ID */
@@ -46,7 +48,7 @@ static const mt32emu_report_handler_i_v1 handler_mt32_v1 = {
     /** Callback for reporting about displaying a new custom message on LCD */
     display_mt32_message, // void (*showLCDMessage)(void *instance_data, const char *message);
     /** Callback for reporting actual processing of a MIDI message */
-    NULL, // void (*onMIDIMessagePlayed)(void *instance_data);
+    mt32_message_played, // void (*onMIDIMessagePlayed)(void *instance_data);
     /**
      * Callback for reporting an overflow of the input MIDI queue.
      * Returns MT32EMU_BOOL_TRUE if a recovery action was taken
@@ -59,7 +61,7 @@ static const mt32emu_report_handler_i_v1 handler_mt32_v1 = {
      */
     NULL, // void (*onMIDISystemRealtime)(void *instance_data, mt32emu_bit8u system_realtime);
     /** Callbacks for reporting system events */
-    NULL, // void (*onDeviceReset)(void *instance_data);
+    mt32_panel_reset, // void (*onDeviceReset)(void *instance_data);
     NULL, // void (*onDeviceReconfig)(void *instance_data);
     /** Callbacks for reporting changes of reverb settings */
     NULL, // void (*onNewReverbMode)(void *instance_data, mt32emu_bit8u mode);
@@ -69,9 +71,9 @@ static const mt32emu_report_handler_i_v1 handler_mt32_v1 = {
     NULL, // void (*onPolyStateChanged)(void *instance_data, mt32emu_bit8u part_num);
     NULL, // void (*onProgramChanged)(void *instance_data, mt32emu_bit8u part_num, const char *sound_group_name, const char *patch_name);
     /** Callback for reporting a change of the emulated LCD state */
-    mt32_lcd_updated, // void (*onLCDStateUpdated)(void *instance_data);
+    NULL, // Read both display and lamp together after rendering.
     /** Callback for reporting a change of the MIDI MESSAGE LED */
-    mt32_led_updated, // void (*onMidiMessageLEDStateUpdated)(void *instance_data, mt32emu_boolean led_state);
+    NULL, // void (*onMidiMessageLEDStateUpdated)(void *instance_data, mt32emu_boolean led_state);
 };
 
 /** Alternate report handler for Roland CM-32L/CM-32LN */
@@ -200,6 +202,150 @@ display_mt32_message(UNUSED(void *instance_data), const char *message)
     }
 }
 
+/* Munt emulates the status LCD, but not the panel scanner. Keep the edit
+   cursor and apply knob changes on the render thread alongside guest MIDI. */
+static struct {
+    int      active;
+    int      part;
+    int      mode;
+    int      knob;
+    int      adc;
+    uint32_t held;
+    int      local;
+    int      guest_blink;
+    uint32_t guest_sample;
+} panel;
+
+/* write_sysex reports local edits synchronously, just like incoming MIDI. */
+static void
+mt32_message_played(UNUSED(void *instance_data))
+{
+    if (!panel.local) {
+        panel.guest_blink = 1;
+        panel.guest_sample = mt32emu_get_internal_rendered_sample_count(context);
+    }
+}
+
+static void
+mt32_panel_reset(UNUSED(void *instance_data))
+{
+    panel.part = 0;
+    panel.mode = MT32_MASTER;
+    panel.guest_blink = 0;
+}
+
+/* The MT-32's 128 preset timbres are in 17 unequal groups across banks A/B. */
+static const struct {
+    int first;
+    const char *name;
+} mt32_groups[] = {
+    {  0, "Piano" },   {   8, "Organ" },   {  16, "Keybrd" },  {  24, "S-Brass" },
+    { 28, "SynBass" }, {  32, "Synth-1" }, {  40, "Synth-2" }, {  48, "Strings" },
+    { 59, "Guitar" },  {  64, "Bass" },    {  72, "Wind-1" },  {  78, "Wind-2" },
+    { 88, "Brass" },   {  97, "Mallet" },  { 105, "Special" }, { 112, "Percusn" },
+    {122, "Effects" }, { 128, "Memory" },  { 192, "Rhythm" }
+};
+
+static int
+mt32_group(const uint8_t *patch)
+{
+    int timbre = patch[0] * 64 + patch[1];
+    int group = 0;
+    while (group < 18 && timbre >= mt32_groups[group + 1].first)
+        group++;
+    return group;
+}
+
+static void
+mt32_select_sound(int offset)
+{
+    uint8_t patch[2];
+    mt32emu_read_memory(context, (3 << 14) + offset, sizeof(patch), patch);
+    int group = mt32_group(patch);
+    int timbre;
+
+    /* MT-32 1.07 uses fixed intervals on the 8-bit dial reading. */
+    if (panel.mode == MT32_GROUP) {
+        int selected = MIN(panel.adc / 15, 16);
+        if (selected == group)
+            return;
+        timbre = mt32_groups[selected].first;
+    } else {
+        if (group >= 17)
+            return; /* Preserve custom timbres until a preset group is chosen. */
+        timbre = MIN(mt32_groups[group].first + panel.adc / 23, mt32_groups[group + 1].first - 1);
+        /* Rewriting the same timbre releases notes and reloads the preset. */
+        if (timbre == patch[0] * 64 + patch[1])
+            return;
+    }
+    const uint8_t sound[] = { 3, 0, offset, timbre / 64, timbre % 64 };
+    mt32emu_write_sysex(context, 0x10, sound, sizeof(sound));
+}
+
+static void
+mt32_panel_update(void)
+{
+    static const int parts[] = { MT32_PART1, MT32_PART2, MT32_PART3, MT32_PART4, MT32_PART5, MT32_RHYTHM };
+    int knob;
+    uint32_t held = midi_lcd_read_controls(&knob);
+    uint32_t down = held & ~panel.held;
+    int      turn = knob != panel.knob;
+    int      steps = midi_mt32_detent(knob) - midi_mt32_detent(panel.knob);
+    panel.held = held;
+    panel.knob = knob;
+    if (!down && !turn)
+        return;
+
+    for (int i = 0; i < 6; i++) {
+        if (down & (1u << parts[i])) {
+            panel.part = i == 5 ? 8 : i;
+            if (panel.mode == MT32_MASTER)
+                panel.mode = MT32_VOLUME;
+        }
+    }
+    if (down & (1u << MT32_GROUP))
+        panel.mode = MT32_GROUP;
+    if (down & (1u << MT32_SOUND))
+        panel.mode = MT32_SOUND;
+    if ((panel.part == 8 && panel.mode != MT32_MASTER) || (down & (1u << MT32_VOLUME)))
+        panel.mode = MT32_VOLUME;
+    if (down & (1u << MT32_MASTER))
+        panel.mode = MT32_MASTER;
+
+    mt32emu_set_main_display_mode(context);
+    if (!turn)
+        return;
+
+    /* Like 88emu, move in 32 equal steps and saturate at either stop. */
+    panel.adc = MAX(0, MIN(255, panel.adc + steps * 8));
+
+    /* read_memory takes a linear address, write_sysex takes three 7-bit bytes. */
+    int offset = panel.part * 16;
+    if (panel.mode == MT32_MASTER) {
+        const uint8_t master[] = { 0x10, 0, 0x16, knob };
+        mt32emu_write_sysex(context, 0x10, master, sizeof(master));
+    } else if (panel.mode == MT32_VOLUME) {
+        const uint8_t level[] = { 3, offset >> 7, (offset & 127) + 8, knob };
+        mt32emu_write_sysex(context, 0x10, level, sizeof(level));
+    } else if (steps)
+        mt32_select_sound(offset);
+}
+
+static void
+mt32_panel_text(char text[21])
+{
+    uint8_t patch[9];
+    mt32emu_read_memory(context, (3 << 14) + panel.part * 16, sizeof(patch), patch);
+    const char *name = mt32emu_get_patch_name(context, panel.part);
+    if (panel.part == 8)
+        snprintf(text, 21, "Rhythm Part |vol>%3u", patch[8]);
+    else if (panel.mode == MT32_VOLUME)
+        snprintf(text, 21, "%c|%-10.10s|vol>%3u", '1' + panel.part, name, patch[8]);
+    else
+        snprintf(text, 21, "%c%c%-7.7s%c%-10.10s", '1' + panel.part, panel.mode == MT32_GROUP ? '>' : '|',
+                 mt32_groups[mt32_group(patch)].name, panel.mode == MT32_SOUND ? '>' : '|', name);
+}
+
 /* Called from the render thread. munt calls it again only after the state was
    read, so read it here every time. */
 static void
@@ -209,20 +355,44 @@ mt32_lcd_updated(UNUSED(void *instance_data))
     int  led;
 
     led = mt32emu_get_display_state(context, text, MT32EMU_BOOL_FALSE);
-    midi_lcd_set_mt32(text, led);
+    midi_lcd_set_mt32(text, led, 1);
 }
 
 static void
 mt32_led_updated(UNUSED(void *instance_data), mt32emu_boolean led_state)
 {
-    midi_lcd_set_mt32(NULL, led_state);
+    midi_lcd_set_mt32(NULL, led_state, 1);
 }
 
 void
 mt32_stream_int16(int16_t *stream, int len)
 {
-    if (context)
-        mt32emu_render_bit16s(context, stream, len);
+    if (!context)
+        return;
+    if (panel.active) {
+        panel.local = 1;
+        mt32_panel_update();
+        panel.local = 0;
+    }
+    mt32emu_render_bit16s(context, stream, len);
+    if (!panel.active)
+        return;
+
+    char text[21];
+    int led = mt32emu_get_display_state(context, text, MT32EMU_BOOL_FALSE);
+    /* Munt holds the lamp for 80 ms or while a melodic part is active. */
+    if (panel.guest_blink) {
+        uint32_t elapsed = mt32emu_get_internal_rendered_sample_count(context) - panel.guest_sample;
+        panel.guest_blink = elapsed < MT32EMU_SAMPLE_RATE * 80 / 1000;
+    }
+    if (led && !panel.guest_blink)
+        led = (mt32emu_get_part_states(context) & 0xff) != 0;
+
+    /* Munt's public API exposes the ROM banner but no display mode. */
+    static const char checksum[] = "Exc. Checksum error";
+    if (panel.mode != MT32_MASTER && strncmp(text, checksum, sizeof(checksum) - 1))
+        mt32_panel_text(text);
+    midi_lcd_set_mt32(text, led, 1);
 }
 
 /* Munt timestamps are in internal 32 kHz samples. Events generated between
@@ -310,25 +480,39 @@ mt32_sysex(uint8_t *data, unsigned int len)
         mt32_check("mt32emu_play_sysex_at", mt32emu_play_sysex_at(context, data, len, mt32_timestamp()), MT32EMU_RC_OK);
 }
 
+static int
+mt32_open(const char *control_rom, const char *pcm_rom)
+{
+    char fn[512];
+
+    panel.active = strstr(control_rom, "MT32_CONTROL.ROM") != NULL;
+    panel.held = 0;
+    panel.knob = 100;
+    panel.adc = 255;
+    mt32_panel_reset(NULL);
+    context = mt32emu_create_context(panel.active ? handler_mt32 : handler_cm32l, NULL);
+    if (!context)
+        return 0;
+
+    if (rom_getfile(control_rom, fn, sizeof(fn)) &&
+        mt32emu_add_rom_file(context, fn) == MT32EMU_RC_ADDED_CONTROL_ROM &&
+        rom_getfile(pcm_rom, fn, sizeof(fn)) &&
+        mt32emu_add_rom_file(context, fn) == MT32EMU_RC_ADDED_PCM_ROM &&
+        mt32emu_open_synth(context) == MT32EMU_RC_OK)
+        return 1;
+
+    mt32emu_free_context(context);
+    context = NULL;
+    return 0;
+}
+
 void *
 mt32emu_init(char *control_rom, char *pcm_rom)
 {
     midi_device_t *dev;
-    char           fn[512];
 
-    context = mt32emu_create_context(strstr(control_rom, "MT32_CONTROL.ROM") ? handler_mt32 : handler_cm32l, NULL);
-
-    if (!rom_getfile(control_rom, fn, 512))
-        return 0;
-    if (!mt32_check("mt32emu_add_rom_file", mt32emu_add_rom_file(context, fn), MT32EMU_RC_ADDED_CONTROL_ROM))
-        return 0;
-    if (!rom_getfile(pcm_rom, fn, 512))
-        return 0;
-    if (!mt32_check("mt32emu_add_rom_file", mt32emu_add_rom_file(context, fn), MT32EMU_RC_ADDED_PCM_ROM))
-        return 0;
-
-    if (!mt32_check("mt32emu_open_synth", mt32emu_open_synth(context), MT32EMU_RC_OK))
-        return 0;
+    if (!mt32_open(control_rom, pcm_rom))
+        return NULL;
 
     /* Keep the timing of the guest's MIDI events. Serialising a burst of
        controllers again in Munt can push a short note up against its Note Off. */
@@ -338,7 +522,7 @@ mt32emu_init(char *control_rom, char *pcm_rom)
 
     /* The CM-32L and CM-32LN have no LCD, but munt emulates one for them as
        well, so show it for every model. */
-    midi_lcd_set_type(MIDI_LCD_MT32);
+    midi_lcd_set_type(panel.active ? MIDI_LCD_MT32_PANEL : MIDI_LCD_MT32);
     mt32_lcd_updated(NULL);
 
     samplerate = mt32emu_get_actual_stereo_output_samplerate(context);

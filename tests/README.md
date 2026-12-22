@@ -32,6 +32,22 @@ With either value of `SCC1`, build `io_conflict_tests` and `mpu401_config_tests`
 to check port registration order, remapping and standalone MPU preference
 migration. Run `ctest --test-dir build -R '^(io_conflict|mpu401_config)$' --output-on-failure`.
 
+# Roland MT-32 and SC-55mkII panels
+
+Build `sc55_panel_tests` for both Qt panels and `mt32_controls_tests` for the
+Munt panel logic. The bundled Munt target `mt32_panel_tests` also checks
+ROM rejection without any ROMs. The two integration tests skip unless you
+opt in with local files.
+
+- For bundled Munt, build `mt32_panel_tests` and set `MT32_ROM_DIR` to the
+  directory containing [the 1.07 ROM pair](../doc/hardware/roland-mt32.md#munt).
+- On Linux, build `mt32_88emu_tests`, set `EMU88_MT32_PLUGIN` to the absolute
+  path of your [patched .clap file](../doc/hardware/roland-mt32.md#88emu)
+  and `EMU88_ROM_PATH` to the parent of the 1.07 `mt32old` folder. This
+  exercises both power-on chords, normal startup, the dial, LCD, lamp and audio.
+
+Run `ctest --test-dir build -R '^(Sc55Panel$|MT32[.])' --output-on-failure`.
+
 # IBM EGA secondary display
 
 With GCC and `BUILD_TESTING=ON`, build `ega_secondary_tests` and run

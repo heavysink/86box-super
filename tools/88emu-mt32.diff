@@ -1,0 +1,129 @@
+--- a/source/ronaldo/88emu/88lib/hardwareDevice.h
++++ b/source/ronaldo/88emu/88lib/hardwareDevice.h
+@@ -112,6 +112,7 @@
+ 		// by a 32nd of its travel.
+ 		void turnPanelEncoder(int32_t _detents);
+ 		DisplaySnapshot displaySnapshot() const;
++		bool getMt32Display(char text[21], int& led) const;
+ 		// The MV-30's part settings and timbre names, see Mv30Parts; invalid on any other board. The revision moves
+ 		// when they change.
+ 		Mv30Parts mv30Parts(uint64_t& _revision) const;
+--- a/source/ronaldo/88emu/88lib/hardwareDevice.cpp
++++ b/source/ronaldo/88emu/88lib/hardwareDevice.cpp
+@@ -405,6 +405,16 @@
+ 		return m_display;
+ 	}
+ 
++	bool HardwareDevice::getMt32Display(char text[21], int& led) const
++	{
++		std::lock_guard lock(m_displayMutex);
++		const auto& screen = m_display.screens[0];
++		const auto length = screen.text.empty() ? 0 : screen.text.front().copy(text, 20);
++		text[length] = 0;
++		led = m_display.leds & 1;
++		return screen.displayOn;
++	}
++
+ 	Mv30Parts HardwareDevice::mv30Parts(uint64_t& _revision) const
+ 	{
+ 		std::lock_guard lock(m_displayMutex);
+--- a/source/ronaldo/88emu/88lib/c_interface.h
++++ b/source/ronaldo/88emu/88lib/c_interface.h
+@@ -216,6 +216,8 @@
+  * The panel is read by the firmware at its own pace; a press has to last long enough to be seen,
+  * which a few milliseconds of rendering are. */
+ 
++EMU88_EXPORT int emu88_get_mt32_display(emu88_context context, char text[21], int* led);
++
+ /* The switches held down, as a bit per switch in the board's own numbering (EMU88_MT32_BUTTON_*
+  * on the MT-32). 0 releases them all. Boards without a panel ignore it. */
+ EMU88_EXPORT emu88_return_code emu88_set_panel_buttons(emu88_context context, uint32_t buttons);
+--- a/source/ronaldo/88emu/88lib/c_interface.cpp
++++ b/source/ronaldo/88emu/88lib/c_interface.cpp
+@@ -424,6 +424,11 @@
+ 
+ // ---- front panel
+ 
++int emu88_get_mt32_display(emu88_context context, char text[21], int* led)
++{
++	return context && context->device && text && led && context->device->getMt32Display(text, *led);
++}
++
+ emu88_return_code emu88_set_panel_buttons(const emu88_context _context, const uint32_t _buttons)
+ {
+ 	if(!_context)
+--- a/source/ronaldo/88emu/88emuClapHeadless/clapEntry.cpp
++++ b/source/ronaldo/88emu/88emuClapHeadless/clapEntry.cpp
+@@ -15,6 +15,7 @@
+  * The firmware boots in activate(), on the main thread, and takes MIDI from the first process().
+  */
+ 
++#include "emu88_mt32.h"
+ #include "88lib/c_interface.h"
+ 
+ #include "clap/clap.h"
+@@ -243,6 +244,8 @@
+ 				emu88_select_device(m_context, m_descriptor.device);
+ 				emu88_set_stereo_output_samplerate(m_context, _samplerate);
+ 
++				if(m_bootButtons)
++					emu88_set_boot_flags(m_context, 0);
+ 				const auto rc = emu88_open_synth(m_context);
+ 				if(rc != EMU88_RC_OK)
+ 				{
+@@ -251,6 +254,17 @@
+ 					return false;
+ 				}
+ 
++				if(m_bootButtons)
++				{
++					// Hold past the firmware's power-on scan before accepting live controls.
++					emu88_set_panel_buttons(m_context, m_bootButtons);
++					int16_t scratch[1024];
++					for(uint32_t frames = 0; frames < _samplerate * 1.5; frames += 512)
++						emu88_render_bit16s(m_context, scratch, 512);
++					emu88_set_panel_buttons(m_context, 0);
++					m_bootButtons = 0;
++				}
++
+ 				m_interleaved.assign(static_cast<size_t>(std::max<uint32_t>(_maxFrames, 1)) * 2, 0.0f);
+ 
+ 				log(CLAP_LOG_INFO, "%s started, %u Hz device rate, rendering at %u Hz", m_descriptor.name.c_str(),
+@@ -372,6 +386,29 @@
+ 					return &m_audioPorts;
+ 				if(!std::strcmp(_id, CLAP_EXT_NOTE_PORTS))
+ 					return &m_notePorts;
++				if((m_descriptor.device == EMU88_DEVICE_MT32_OLD || m_descriptor.device == EMU88_DEVICE_MT32_NEW)
++				   && (!std::strcmp(_id, EMU88_EXT_MT32) || !std::strcmp(_id, EMU88_EXT_MT32_BOOT)))
++				{
++					static const emu88_mt32_panel_t panel = {
++						[](const clap_plugin_t* p, uint32_t buttons, int detents)
++						{
++							auto context = self(p)->m_context;
++							if(!context)
++							{
++								self(p)->m_bootButtons = buttons;
++								return;
++							}
++							emu88_set_panel_buttons(context, buttons);
++							if(detents)
++								emu88_turn_panel_encoder(context, detents);
++						},
++						[](const clap_plugin_t* p, char* text, int* led)
++						{
++							return emu88_get_mt32_display(self(p)->m_context, text, led);
++						}
++					};
++					return &panel;
++				}
+ 				return nullptr;
+ 			}
+ 
+@@ -384,6 +421,7 @@
+ 			clap_plugin_note_ports_t m_notePorts{};
+ 
+ 			emu88_context m_context = nullptr;
++			uint32_t m_bootButtons = 0;
+ 			std::vector<float> m_interleaved;
+ 		};
+ 

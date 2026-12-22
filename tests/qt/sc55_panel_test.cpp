@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-#include "qt_sc55panel.hpp"
+#include "qt_midipanel.hpp"
 #include "qt_midilcd.hpp"
 #include <86box/ini.h>
 #include <86box/midi_lcd.h>
@@ -54,7 +54,7 @@ TEST(Sc55Panel, SwitchMatrix)
 {
     midi_lcd_set_type(MIDI_LCD_SC55MK2);
     QImage lcd;
-    Sc55Panel panel(nullptr, lcd);
+    MidiPanel panel(nullptr, lcd, MIDI_LCD_SC55MK2);
     auto buttons = panel.findChildren<QAbstractButton *>();
     ASSERT_EQ(buttons.size(), 19);
     auto *dial = panel.findChild<QDial *>();
@@ -80,6 +80,7 @@ TEST(Sc55Panel, SwitchMatrix)
     panel.releaseButtons();
     midi_lcd_set_type(MIDI_LCD_SC55MK2);
     EXPECT_EQ(midi_lcd_read_controls(&volume), 0u);
+    EXPECT_EQ(volume, 35);
 }
 
 TEST(Sc55Panel, LampOnlyChangeRedrawsOnce)
@@ -93,6 +94,127 @@ TEST(Sc55Panel, LampOnlyChangeRedrawsOnce)
     midi_lcd_get(&state);
     EXPECT_EQ(state.led, 2);
     EXPECT_EQ(state.serial, serial + 1);
+}
+
+TEST(Mt32Panel, SwitchMatrixAndDial)
+{
+    midi_lcd_set_type(MIDI_LCD_SC55MK2);
+    midi_lcd_set_controls(MIDI_LCD_SC55MK2, 0, 20);
+    midi_lcd_set_type(MIDI_LCD_MT32_PANEL);
+    int knob;
+    EXPECT_EQ(midi_lcd_read_controls(&knob), 0u);
+    EXPECT_EQ(knob, 100);
+    QImage lcd;
+    MidiPanel panel(nullptr, lcd, MIDI_LCD_MT32_PANEL);
+    const auto buttons = panel.findChildren<QAbstractButton *>();
+    ASSERT_EQ(buttons.size(), 10);
+    const int bits[] = { 0, 1, 2, 8, 9, 10, 3, 11, 4, 12 };
+    int delta;
+    for (int i = 0; i < buttons.size(); ++i) {
+        buttons[i]->click();
+        for (int block = 0; block < 6; ++block) {
+            EXPECT_EQ(midi_lcd_read_mt32_firmware(&delta), block < 3 ? 1u << bits[i] : 0u);
+            EXPECT_EQ(delta, 0);
+        }
+    }
+    QKeyEvent rhythm(QEvent::KeyPress, Qt::Key_R, Qt::NoModifier);
+    QKeyEvent turn(QEvent::KeyPress, Qt::Key_Down, Qt::NoModifier);
+    EXPECT_TRUE(panel.handleKey(&rhythm));
+    EXPECT_TRUE(panel.handleKey(&turn));
+    for (int block = 0; block < 4; ++block)
+        EXPECT_EQ(midi_lcd_read_mt32_firmware(&delta), 1u << MT32_RHYTHM);
+    EXPECT_EQ(delta, -1);
+
+    midi_lcd_set_type(MIDI_LCD_SC55MK2);
+    panel.releaseButtons();
+    EXPECT_EQ(midi_lcd_read_controls(&knob), 0u);
+    EXPECT_EQ(knob, 20);
+}
+
+TEST(Mt32Panel, SweepFinishesBeforePartChange)
+{
+    midi_lcd_set_type(MIDI_LCD_MT32_PANEL);
+    midi_lcd_set_controls(MIDI_LCD_MT32_PANEL, 0, 0);
+    int delta;
+    for (int block = 0; block < 6; ++block) {
+        if (block == 2) {
+            midi_lcd_set_controls(MIDI_LCD_MT32_PANEL, 1, 0);
+            midi_lcd_set_controls(MIDI_LCD_MT32_PANEL, 0, 0);
+        }
+        EXPECT_EQ(midi_lcd_read_mt32_firmware(&delta), 0u);
+        EXPECT_EQ(delta, block < 4 ? -8 : 0);
+    }
+    EXPECT_EQ(midi_lcd_read_mt32_firmware(&delta), 1u);
+    EXPECT_EQ(delta, 0);
+
+    // Restart while the button is still latched and its release is queued.
+    midi_lcd_set_type(MIDI_LCD_MT32_PANEL);
+    EXPECT_EQ(midi_lcd_read_mt32_firmware(&delta), 0u);
+    EXPECT_EQ(delta, 0);
+}
+
+TEST(Mt32Panel, PausedInputCannotLeaveAButtonStuck)
+{
+    midi_lcd_set_type(MIDI_LCD_MT32_PANEL);
+    for (int click = 0; click < 100; ++click) {
+        midi_lcd_set_controls(MIDI_LCD_MT32_PANEL, 1, 100);
+        midi_lcd_set_controls(MIDI_LCD_MT32_PANEL, 0, 100);
+    }
+    int delta;
+    for (int i = 0; i < 200 * 3; ++i)
+        midi_lcd_read_mt32_firmware(&delta);
+    EXPECT_EQ(midi_lcd_read_mt32_firmware(&delta), 0u);
+    midi_lcd_set_controls(MIDI_LCD_MT32_PANEL, 2, 100);
+    EXPECT_EQ(midi_lcd_read_mt32_firmware(&delta), 2u);
+}
+
+TEST(Mt32Panel, ArrowsWorkWithChildFocus)
+{
+    midi_lcd_set_type(MIDI_LCD_MT32_PANEL);
+    MidiLcdWindow lcd;
+    lcd.setPanelVisible(true, false);
+    auto *dial = lcd.findChild<QDial *>();
+    auto *part = lcd.findChild<QAbstractButton *>();
+    ASSERT_NE(dial, nullptr);
+    ASSERT_NE(part, nullptr);
+    part->click();
+    for (QWidget *child : { static_cast<QWidget *>(part), static_cast<QWidget *>(dial) }) {
+        child->setFocus();
+        QKeyEvent down(QEvent::KeyPress, Qt::Key_Down, Qt::NoModifier);
+        QApplication::sendEvent(child, &down);
+        EXPECT_EQ(dial->value(), 97);
+        EXPECT_EQ(lcd.focusWidget(), child);
+        QKeyEvent up(QEvent::KeyPress, Qt::Key_Up, Qt::NoModifier);
+        QApplication::sendEvent(child, &up);
+        EXPECT_EQ(dial->value(), 100);
+    }
+}
+
+TEST(Mt32Panel, LampKeepsTextAndDeviceSwitchReplacesControls)
+{
+    midi_lcd_set_mt32_panel(1);
+    midi_lcd_set_mt32("MT-32", 0, 1);
+    midi_lcd_t state;
+    midi_lcd_get(&state);
+    EXPECT_TRUE(state.mt32_bootable);
+    const auto serial = state.serial;
+    midi_lcd_set_mt32(nullptr, 1, 1);
+    midi_lcd_set_mt32("MT-32", 1, 1);
+    midi_lcd_get(&state);
+    EXPECT_EQ(state.serial, serial + 1);
+    EXPECT_STREQ(state.text, "MT-32");
+    EXPECT_EQ(state.led, 1);
+
+    MidiLcdWindow lcd;
+    lcd.setPanelVisible(true, false);
+    EXPECT_EQ(lcd.findChildren<QAbstractButton *>().size(), 10);
+    lcd.setPanelVisible(true, true);
+    EXPECT_FALSE(lcd.isVisible());
+    midi_lcd_set_type(MIDI_LCD_SC55MK2);
+    midi_lcd_get(&state);
+    EXPECT_FALSE(state.mt32_bootable);
+    lcd.setPanelVisible(true, false);
+    EXPECT_EQ(lcd.findChildren<QAbstractButton *>().size(), 19);
 }
 
 int

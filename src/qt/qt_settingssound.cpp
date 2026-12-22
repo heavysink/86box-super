@@ -18,6 +18,7 @@
 #include <cstdio>
 #include <cstring>
 #include <vector>
+#include <QSignalBlocker>
 
 extern "C" {
 #include <86box/86box.h>
@@ -25,8 +26,6 @@ extern "C" {
 #include <86box/device.h>
 #include <86box/machine.h>
 #include <86box/sound.h>
-#include <86box/ini.h>
-#include <86box/config.h>
 #include <86box/midi.h>
 #include <86box/snd_mpu401.h>
 #include <86box/snd_opl.h>
@@ -225,8 +224,11 @@ SettingsSound::changed()
 
     has_changed  |= (fm_driver                  != ui->comboBoxFM->currentData().toInt());
     has_changed  |= (cms_legacy                 != ui->comboBoxCMS->currentData().toInt());
-    has_changed  |= (mpu401_standalone_enable   != (ui->checkBoxMPU401->isChecked() ? 1 : 0));
+    has_changed  |= (mpu401_standalone_enable   != standaloneMpuEnabled());
     has_changed  |= mpu401_cfg_changed;
+    // Switching the standalone MPU descriptor requires rebuilding the ISA device.
+    has_changed  |= midi_out_device_is_scc1(midi_output_device_current) !=
+                    midi_out_device_is_scc1(ui->comboBoxMidiOut->currentData().toInt());
 
     soft_changed |= (sound_input_enabled         != (ui->checkBoxSoundInput->isChecked() ? 1 : 0));
     soft_changed |= (QString(sound_input_dev_name) != ui->comboBoxAudioInputDevice->currentData().toString());
@@ -299,8 +301,7 @@ SettingsSound::save(int soft)
     fm_driver  = ui->comboBoxFM->currentData().toInt();
     cms_legacy = ui->comboBoxCMS->currentData().toInt();
 
-    mpu401_standalone_enable = ui->checkBoxMPU401->isChecked() ? 1 : 0;
-
+    mpu401_standalone_enable = standaloneMpuEnabled();
 }
 
 static bool
@@ -436,17 +437,40 @@ SettingsSound::onCurrentMachineChanged(const int machineId)
     if (m_fixed_snd)
         ui->pushButtonConfigureSoundCard1->setEnabled(m_has_snd && device_has_config(machine_get_snd_device(machineId)));
 
-    fillMidiList(ui->comboBoxMidiOut, scMidiOut, midiOutCurrent, midiListed, midi_out_device_getdevice,
-                 midi_out_device_get_internal_name, midi_out_device_available);
+    if (midiListed) {
+        auto *model          = ui->comboBoxMidiOut->model();
+        const int removeRows = model->rowCount();
+        int selectedRow      = 0;
+
+        Models::Batch midiOutRows(model);
+        for (const auto &midi : Models::Devices(midi_out_device_getdevice, midi_out_device_get_internal_name,
+                                                midi_out_device_available, 0)) {
+            if (midi.available && device_is_valid(midi.dev, machineId)) {
+                int row = midiOutRows.add(midi.name, midi.id);
+                scMidiOut->addDevice(nullptr, midi.name);
+                if (midi.id == midiOutCurrent)
+                    selectedRow = row - removeRows;
+            }
+        }
+        midiOutRows.commit();
+
+        model->removeRows(0, removeRows);
+        ui->comboBoxMidiOut->setEnabled(model->rowCount() > 0);
+        ui->comboBoxMidiOut->setCurrentIndex(-1);
+        ui->comboBoxMidiOut->setCurrentIndex(selectedRow);
+    } else {
+        const int current = device_is_valid(midi_out_device_getdevice(midiOutCurrent), machineId) ? midiOutCurrent : 0;
+        fillMidiList(ui->comboBoxMidiOut, scMidiOut, current, false, midi_out_device_getdevice,
+                     midi_out_device_get_internal_name, midi_out_device_available);
+    }
     fillMidiList(ui->comboBoxMidiIn, scMidiIn, midiInCurrent, midiListed, midi_in_device_getdevice,
                  midi_in_device_get_internal_name, midi_in_device_available);
 
     // Standalone MPU401
-    ui->checkBoxMPU401->setChecked(mpu401Enabled > 0 && allowMpu401(ui));
+    updateMpu401Enabled();
 
     updateSoundInputEnabled();
 
-    mpu401Enabled = ui->checkBoxMPU401->isChecked();
     midiInCurrent       = ui->comboBoxMidiIn->currentData().toInt();
     midiOutCurrent      = ui->comboBoxMidiOut->currentData().toInt();
     soundCardCurrent[0] = ui->comboBoxSoundCard1->currentData().toInt();
@@ -592,6 +616,25 @@ SettingsSound::on_checkBoxSoundInput_stateChanged(int state)
     updateSoundInputEnabled();
 }
 
+bool
+SettingsSound::standaloneMpuEnabled() const
+{
+    // Ignore the forced check for SCC-1 and the saved preference on unsupported machines.
+    return mpu401Enabled && ui->checkBoxMPU401->isChecked();
+}
+
+void
+SettingsSound::updateMpu401Enabled()
+{
+    const bool required = midi_out_device_is_scc1(ui->comboBoxMidiOut->currentData().toInt());
+    const bool allowed = allowMpu401(ui) && (machine_has_bus(machineId, MACHINE_BUS_ISA) || machine_has_bus(machineId, MACHINE_BUS_MCA) || machine_has_bus(machineId, MACHINE_PC98));
+    // Only a user toggle changes the preference restored after leaving SCC-1.
+    const QSignalBlocker blocker(ui->checkBoxMPU401);
+    ui->checkBoxMPU401->setChecked(required || (allowed && mpu401Enabled));
+    ui->checkBoxMPU401->setEnabled(allowed && !required);
+    ui->pushButtonConfigureMPU401->setEnabled(allowed && ui->checkBoxMPU401->isChecked());
+}
+
 void
 SettingsSound::on_comboBoxMidiOut_currentIndexChanged(int index)
 {
@@ -599,8 +642,7 @@ SettingsSound::on_comboBoxMidiOut_currentIndexChanged(int index)
         return;
 
     ui->pushButtonConfigureMidiOut->setEnabled(midi_out_device_has_config(ui->comboBoxMidiOut->currentData().toInt()));
-    ui->checkBoxMPU401->setEnabled(allowMpu401(ui) && (machine_has_bus(machineId, MACHINE_BUS_ISA) || machine_has_bus(machineId, MACHINE_BUS_MCA) || machine_has_bus(machineId, MACHINE_PC98)));
-    ui->pushButtonConfigureMPU401->setEnabled(allowMpu401(ui) && ui->checkBoxMPU401->isChecked());
+    updateMpu401Enabled();
 
     if (!inMachineChange)
         midiOutCurrent = ui->comboBoxMidiOut->currentData().toInt();
@@ -619,8 +661,7 @@ SettingsSound::on_comboBoxMidiIn_currentIndexChanged(int index)
         return;
 
     ui->pushButtonConfigureMidiIn->setEnabled(midi_in_device_has_config(ui->comboBoxMidiIn->currentData().toInt()));
-    ui->checkBoxMPU401->setEnabled(allowMpu401(ui) && (machine_has_bus(machineId, MACHINE_BUS_ISA) || machine_has_bus(machineId, MACHINE_BUS_MCA) || machine_has_bus(machineId, MACHINE_PC98)));
-    ui->pushButtonConfigureMPU401->setEnabled(allowMpu401(ui) && ui->checkBoxMPU401->isChecked());
+    updateMpu401Enabled();
 
     if (!inMachineChange)
         midiInCurrent = ui->comboBoxMidiIn->currentData().toInt();
@@ -642,7 +683,9 @@ SettingsSound::on_checkBoxMPU401_stateChanged(int state)
 void
 SettingsSound::on_pushButtonConfigureMPU401_clicked()
 {
-    if (machine_has_bus(machineId, MACHINE_PC98) > 0)
+    if (midi_out_device_is_scc1(ui->comboBoxMidiOut->currentData().toInt()))
+        mpu401_cfg_changed |= DeviceConfig::ConfigureDevice(&scc1_mpu401_device);
+    else if (machine_has_bus(machineId, MACHINE_PC98) > 0)
         mpu401_cfg_changed |= DeviceConfig::ConfigureDevice(&mpu401_pc98_device);
     else if (machine_has_bus(machineId, MACHINE_BUS_MCA) > 0)
         mpu401_cfg_changed |= DeviceConfig::ConfigureDevice(&mpu401_mca_device);

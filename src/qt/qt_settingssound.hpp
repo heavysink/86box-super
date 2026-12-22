@@ -80,6 +80,8 @@ private:
     SettingsCompleter   *scMidiIn;
 
     int soundCardCurrent[4];
+    bool standaloneMpuEnabled() const;
+    void updateMpu401Enabled();
     int mpu401Enabled;
     int midiOutCurrent;
     int midiInCurrent;

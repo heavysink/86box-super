@@ -82,6 +82,10 @@ typedef struct io_claim_t {
 static io_claim_t io_claims[IO_CLAIMS];
 static uint8_t    io_claimed[NPORTS / 8];
 
+static uint16_t conflict_base, conflict_size;
+static _Atomic(void (*)(uint16_t)) conflict_notify;
+static void io_check_conflict(void);
+
 /* The value of machine for which inb_slow() last found a board that takes
    no I/O delay on a served port, or -2. machines[].init never changes for
    an index, so an equal machine needs no second look. */
@@ -138,6 +142,7 @@ io_init(void)
 
     memset(io_claims, 0x00, sizeof(io_claims));
     memset(io_claimed, 0x00, sizeof(io_claimed));
+    conflict_notify = NULL;
 
     io_fast_machine = -2;
 }
@@ -233,6 +238,9 @@ io_sethandler_common(uint16_t base, uint16_t size,
 
         q = NULL;
     }
+
+    if (conflict_notify && base < conflict_base + conflict_size && base + size > conflict_base)
+        io_check_conflict();
 }
 
 void
@@ -1056,6 +1064,41 @@ io_trap_writel(uint16_t port, uint32_t val, void *priv)
 {
     io_trap_t *trap = (io_trap_t *) priv;
     trap->func(4, port, 1, val, trap->priv);
+}
+
+static int
+io_port_shared(uint16_t port)
+{
+    int handlers = 0;
+    for (const io_t *p = io[port]; p; p = p->next) {
+        if ((!p->inb || p->inb == io_trap_readb) && (!p->outb || p->outb == io_trap_writeb))
+            continue;
+        if (++handlers == 2)
+            return 1;
+    }
+    return 0;
+}
+
+static void
+io_check_conflict(void)
+{
+    for (uint16_t i = 0; i < conflict_size; i++) {
+        if (!io_port_shared(conflict_base + i))
+            continue;
+        void (*notify)(uint16_t) = atomic_exchange(&conflict_notify, NULL);
+        if (notify)
+            notify(conflict_base);
+        return;
+    }
+}
+
+void
+io_watch_conflict(uint16_t base, uint16_t size, void (*notify)(uint16_t))
+{
+    conflict_base   = base;
+    conflict_size   = size;
+    conflict_notify = notify;
+    io_check_conflict();
 }
 
 void *

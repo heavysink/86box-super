@@ -3116,6 +3116,7 @@ MainWindow::refreshMidiOutMenu()
     QAction   *first      = ui->menuMIDI->actions().value(0);
     const bool systemMidi = !strcmp(midi_out_device_get_internal_name(midi_output_device_current),
                                     SYSTEM_MIDI_INTERNAL_NAME);
+    const bool scc1       = midi_out_device_is_scc1(midi_output_device_current);
     QAction   *none       = nullptr;
     bool       listed     = false;
 
@@ -3124,6 +3125,8 @@ MainWindow::refreshMidiOutMenu()
         ui->menuMIDI->insertAction(first, action);
         action->setCheckable(true);
         action->setChecked(current);
+        // Changing the SCC-1 ISA interface requires a reset through Sound settings.
+        action->setEnabled(scc1 == midi_out_device_is_scc1(device));
         midiOutGroup->addAction(action);
         connect(action, &QAction::triggered, this, [this, device, port, current] {
             if (!current)

@@ -30,9 +30,9 @@
 #define MPU401_TIMECONSTANT (60000000.0 / 1000.0)
 
 /*helpers*/
-#define M_GETKEY key[key / 32] & (1 << (key % 32))
-#define M_SETKEY key[key / 32] |= (1 << (key % 32))
-#define M_DELKEY key[key / 32] &= ~(1 << (key % 32))
+#define M_GETKEY key[key / 32] & (1u << (key % 32))
+#define M_SETKEY key[key / 32] |= (1u << (key % 32))
+#define M_DELKEY key[key / 32] &= ~(1u << (key % 32))
 
 typedef enum MpuMode {
     M_UART,
@@ -78,8 +78,9 @@ typedef struct mpu_t {
     int      queue_used;
     uint8_t  rx_data;
     uint8_t  is_mca;
+    uint8_t  is_scc1;
     uint8_t  status;
-    uint8_t  queue[MPU401_QUEUE];
+    uint16_t queue[MPU401_QUEUE];
     uint8_t  pos_regs[8];
     MpuMode  mode;
     uint8_t  rec_queue[MPU401_INPUT_QUEUE];
@@ -121,6 +122,7 @@ typedef struct mpu_t {
         uint8_t  amask;
         uint8_t  queued_eois;
         uint8_t  last_rtcmd;
+        uint8_t  input_status;
         uint16_t midi_mask;
         uint16_t req_mask;
         uint32_t command_byte;
@@ -192,6 +194,7 @@ extern int mpu401_standalone_enable;
 extern int mpu401_already_loaded;
 
 extern const device_t mpu401_device;
+extern const device_t scc1_mpu401_device;
 extern const device_t mpu401_mca_device;
 extern const device_t mpu401_pc98_device;
 

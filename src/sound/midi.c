@@ -104,6 +104,9 @@ typedef struct
 static const MIDI_OUT_DEVICE midi_out_devices[] = {
     // clang-format off
     { &device_none          },
+#ifdef USE_SCC1
+    { &scc1_device          },
+#endif
 #ifdef USE_FLUIDSYNTH
     { &fluidsynth_device    },
 #endif /* USE_FLUIDSYNTH */
@@ -148,6 +151,17 @@ const device_t *
 midi_out_device_getdevice(int card)
 {
     return midi_out_devices[card].device;
+}
+
+int
+midi_out_device_is_scc1(int card)
+{
+#ifdef USE_SCC1
+    return midi_out_devices[card].device == &scc1_device;
+#else
+    (void) card;
+    return 0;
+#endif
 }
 
 int

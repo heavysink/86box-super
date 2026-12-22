@@ -17,6 +17,21 @@ Try to match your code's filename and append the type of test it is.
 
 ## Summary of current tests
 
+# Roland SCC-1
+
+Build `scc1_tests` with `BUILD_TESTING=ON` and `SCC1=ON`, then run
+`ctest --test-dir build -R '^SCC1\.' --output-on-failure`.
+Tests use synthetic H8 firmware to exercise the ROM loader, PCM output,
+raw MIDI path and all 24 independent MPU-401 jumper combinations.
+Set `SCC1_ROM_DIR` to a directory containing a complete `cm300_*.bin` set
+for the optional firmware boot, MIDI playback and GS reset test.
+See [SCC-1 setup and validation notes](../doc/hardware/roland-scc1.md)
+for required ROMs and firmware compatibility limits.
+
+With either value of `SCC1`, build `io_conflict_tests` and `mpu401_config_tests`
+to check port registration order, remapping and standalone MPU preference
+migration. Run `ctest --test-dir build -R '^(io_conflict|mpu401_config)$' --output-on-failure`.
+
 # IBM EGA secondary display
 
 With GCC and `BUILD_TESTING=ON`, build `ega_secondary_tests` and run

@@ -1369,6 +1369,10 @@ load_sound(void)
         midi_input_device_current = 0;
 
     mpu401_standalone_enable = !!ini_section_get_int(cat, "mpu401_standalone", 0);
+    /* Older SCC-1 configurations stored a forced check as a user preference. */
+    if (ini_section_get_int(cat, "mpu401_standalone_forced", 0))
+        mpu401_standalone_enable = 0;
+    ini_section_delete_var(cat, "mpu401_standalone_forced");
 
     /* Backwards compatibility for standalone SSI-2001, CMS and GUS from v3.11 and older. */
     const char *legacy_cards[][2] = {

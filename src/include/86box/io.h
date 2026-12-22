@@ -19,6 +19,8 @@
 #define EMU_IO_H
 
 extern void io_init(void);
+/* Watch one mapped range until the first byte-handler conflict or io_init(). */
+extern void io_watch_conflict(uint16_t base, uint16_t size, void (*notify)(uint16_t base));
 
 extern void io_sethandler_common(uint16_t base, uint16_t size,
                                  uint8_t (*inb)(uint16_t port, void *priv),

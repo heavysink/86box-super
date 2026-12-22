@@ -142,6 +142,7 @@ option(DYNAREC      "Dynamic recompiler"                                        
 option(RTMIDI       "RtMidi"                                                     ON)
 option(FLUIDSYNTH   "FluidSynth"                                                 ON)
 option(MUNT         "MUNT"                                                       ON)
+option(SCC1         "Roland SCC-1 (Nuked-SC55, requires C++23)"                  ON)
 option(SOUNDCANVAS  "Sound Canvas (CLAP)"                                        ON)
 option(VNC          "VNC renderer"                                               OFF)
 option(MINITRACE    "Enable Chrome tracing using the modified minitrace library" OFF)
@@ -182,6 +183,10 @@ option(BUILD_BENCHMARKS "Build performance benchmarks"                          
 
 option(POWERVR_PCX_DEV "PowerVR PCX: developer/test settings in the device" OFF)
 option(ENABLE_VORTEX2_LOG "Enable Aureal Vortex 2 logging"                  OFF)
+
+if(SCC1 AND CMAKE_VERSION VERSION_LESS 3.20)
+    message(FATAL_ERROR "SCC-1 needs CMake 3.20. Use -DSCC1=OFF.")
+endif()
 
 if(BUILD_TESTING)
     enable_testing()

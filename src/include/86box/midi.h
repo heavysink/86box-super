@@ -24,6 +24,7 @@ extern int midi_in_device_available(int card);
 const device_t *midi_out_device_getdevice(int card);
 const device_t *midi_in_device_getdevice(int card);
 #endif
+extern int         midi_out_device_is_scc1(int card);
 extern int         midi_out_device_has_config(int card);
 extern int         midi_in_device_has_config(int card);
 extern const char *midi_out_device_get_internal_name(int card);
@@ -152,6 +153,9 @@ extern void midi_in_sysex(uint8_t *buffer, uint32_t len);
 #define MIDI_INPUT_INTERNAL_NAME "midi_in"
 
 #ifdef EMU_DEVICE_H
+#    ifdef USE_SCC1
+extern const device_t scc1_device;
+#    endif
 extern const device_t rtmidi_output_device;
 extern const device_t rtmidi_input_device;
 extern const device_t opl4_midi_device;

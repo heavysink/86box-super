@@ -31,7 +31,6 @@
 #include <QFrame>
 #include <QIcon>
 #include <QLineEdit>
-#include <QMessageBox>
 #include <QLabel>
 #include <QDir>
 #include <QRegularExpression>
@@ -65,7 +64,7 @@ extern "C" {
 }
 
 #include "qt_filefield.hpp"
-#include "qt_rolandroms.hpp"
+#include "qt_devicecontrols.hpp"
 #include "qt_elidingcombobox.hpp"
 #include "qt_deviceconfig_pc98_118.hpp"
 #include "qt_models_common.hpp"
@@ -160,19 +159,6 @@ const _device_config_ *cfg_bios           = nullptr;
 const _device_config_ *cfg_in530_bootlogo = nullptr;
 
 int bios_rows = 0;
-
-static QString
-selectionText(const char *description)
-{
-    /* The stored value can be a switch setting, so keep both numbers from the label. */
-    if (!strncmp(description, "INT", 3)) {
-        static const QRegularExpression intIrq(QStringLiteral("^INT([0-9]+) \\(IRQ ([0-9]+)\\)$"));
-        const auto match = intIrq.match(QString::fromLatin1(description));
-        if (match.hasMatch())
-            return DeviceConfig::tr("INT%1 (IRQ %2)").arg(match.captured(1), match.captured(2));
-    }
-    return DeviceConfig::tr(description);
-}
 
 /* The slot another EISA card is set to, read the way that card's init
    will read it: from its own section of the configuration, or from its
@@ -346,9 +332,7 @@ DeviceConfig::ProcessConfig(void *dc, const void *c, const bool is_dep)
                 break;
             case CONFIG_BINARY:
                 {
-                    auto *cbox = new QCheckBox();
-                    cbox->setObjectName(config->name);
-                    cbox->setChecked(value > 0);
+                    auto *cbox = DeviceControls::checkbox(config, value);
                     if (config->type & CONFIG_WARN_PERFORMANCE) {
                         const QIcon icon(QStringLiteral(":/misc/qt/icons/warning.ico"));
                         const QString warning = QCoreApplication::translate(
@@ -426,25 +410,8 @@ DeviceConfig::ProcessConfig(void *dc, const void *c, const bool is_dep)
                     } else {
                         cbox = new QComboBox();
                     }
-                    cbox->setObjectName(config->name);
-                    cbox->setMaxVisibleItems(30);
-                    auto *model        = cbox->model();
-                    int   currentIndex = -1;
-                    int   rows         = 0;
-
-                    for (auto *sel = config->selection; (sel != nullptr) && (sel->description != nullptr) &&
-                                                        (strlen(sel->description) > 0); ++sel) {
-                        int row = Models::AddEntry(model, selectionText(sel->description), sel->value);
-
-                        if (sel->value == value)
-                            currentIndex = row;
-
-                        rows++;
-                    }
+                    DeviceControls::populate(cbox, config, value);
                     formLayout->addRow(tr(config->description).append(colon), cbox);
-                    cbox->setCurrentIndex(currentIndex);
-                    if (rows < 2)
-                        cbox->setEnabled(false);
                     if (!strcmp(config->name, "slot") && (cfg_dev != nullptr) && (cfg_dev->flags & DEVICE_EISA))
                         GreyOutTakenEisaSlots(cbox, device_context->instance);
                     if (!strcmp(config->name, "memory") || !strcmp(config->name, "framebuffer_memory")) {
@@ -518,13 +485,7 @@ DeviceConfig::ProcessConfig(void *dc, const void *c, const bool is_dep)
                 }
             case CONFIG_SPINNER:
                 {
-                    auto *spinBox = new QSpinBox();
-                    spinBox->setObjectName(config->name);
-                    spinBox->setMaximum(config->spinner.max);
-                    spinBox->setMinimum(config->spinner.min);
-                    if (config->spinner.step > 0)
-                        spinBox->setSingleStep(config->spinner.step);
-                    spinBox->setValue(value);
+                    auto *spinBox = DeviceControls::spinner(config, value);
                     formLayout->addRow(tr(config->description).append(colon), spinBox);
                     break;
                 }
@@ -685,7 +646,7 @@ DeviceConfig::ProcessConfig(void *dc, const void *c, const bool is_dep)
 }
 
 int
-DeviceConfig::ConfigureDevice(const _device_ *device, int instance, Settings *settings, RolandRoms::Match *pendingRom)
+DeviceConfig::ConfigureDevice(const _device_ *device, int instance, Settings *settings)
 {
     const QString blank          = "";
 
@@ -813,36 +774,7 @@ DeviceConfig::ConfigureDevice(const _device_ *device, int instance, Settings *se
         }
     }
 
-    auto *romPath = dc.findChild<FileField *>("rom_path");
-    const bool emu88 = romPath && !qstrcmp(device->internal_name, "88emu");
-    if (romPath && pendingRom && pendingRom->device == device->internal_name) {
-        romPath->setFileName(pendingRom->folder);
-        if (emu88) {
-            auto *model = dc.findChild<QComboBox *>("model");
-            model->setCurrentIndex(model->findData(pendingRom->model));
-            if (pendingRom->gain >= 0)
-                dc.findChild<QSpinBox *>("output_gain")->setValue(pendingRom->gain);
-        }
-    }
-
-    while (dc.exec() == QDialog::Accepted) {
-        if (romPath) {
-            const auto error = RolandRoms::pathError(romPath->fileName(), emu88);
-            if (!error.isEmpty()) {
-                QMessageBox::warning(&dc, tr("ROM folder"), error);
-                continue;
-            }
-            // Commit these together only when the outer Settings dialog is saved.
-            if (pendingRom) {
-                pendingRom->device = device->internal_name;
-                pendingRom->folder = romPath->fileName();
-                if (emu88) {
-                    pendingRom->model = dc.findChild<QComboBox *>("model")->currentData().toInt();
-                    pendingRom->gain = dc.findChild<QSpinBox *>("output_gain")->value();
-                }
-                return 0;
-            }
-        }
+    if (dc.exec() == QDialog::Accepted) {
         if (config == NULL)
             return 0;
 

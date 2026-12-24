@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Host-side MC-80EX transport. The VE-GS Pro plugin owns synthesis.
 #include "midi_mc80.h"
+#include "mc80_firmware.h"
 #include <algorithm>
 
 namespace MC80 {
@@ -16,9 +17,19 @@ Sequencer::setBpm(int value)
 }
 
 void
+Sequencer::setFirmware(std::shared_ptr<Firmware> engine)
+{
+    stop();
+    // Live input may still be held on either port, outside the song's channel mask.
+    silence = 0xffffffff;
+    reset = 0;
+    firmware = std::move(engine);
+}
+
+void
 Sequencer::stop()
 {
-    silence |= sounding;
+    silence |= sounding | sustain;
     playing = recording = false;
 }
 
@@ -26,7 +37,7 @@ void
 Sequencer::silenceMuted()
 {
     // Each track key covers the corresponding channel on both ports.
-    silence |= sounding & (muted() * 0x10001u);
+    silence |= (sounding | sustain) & (muted() * 0x10001u);
 }
 
 void
@@ -44,7 +55,7 @@ Sequencer::rewind()
 void
 Sequencer::seek(int position)
 {
-    silence |= sounding;
+    silence |= sounding | sustain;
     tick = std::clamp(position, 0, song.end);
     phase = 0;
     tempo = 500000;
@@ -103,18 +114,24 @@ capture(Sequencer &s, const uint8_t *data, unsigned length, int port)
 }
 
 static void
-silenceChannels(Sequencer &s, clap_event_list_t *events, int offset)
+silenceChannels(Sequencer &s, clap_event_list_t *events, int offset, bool prepend = false)
 {
+    const auto first = events->event_count;
     for (int i = 0; s.silence && i < 32; ++i) {
         if (!(s.silence & (1u << i)))
             continue;
         uint8_t cc[] = {uint8_t(0xb0 | (i & 15)), 64, 0};
         clap_event_list_add_midi(events, cc, 3, offset, i / 16);
-        cc[1] = 123;
-        clap_event_list_add_midi(events, cc, 3, offset, i / 16);
+        if (s.silence == 0xffffffff || (s.sounding & (1u << i))) {
+            cc[1] = 123;
+            clap_event_list_add_midi(events, cc, 3, offset, i / 16);
+        }
     }
     s.sounding &= ~s.silence;
+    s.sustain &= ~s.silence;
     s.silence = 0;
+    if (prepend && first && first != events->event_count)
+        std::rotate(events->event_offsets, events->event_offsets + first, events->event_offsets + events->event_count);
 }
 
 static void
@@ -130,19 +147,21 @@ send(Sequencer &s, clap_event_list_t *out, const Event &e, int offset)
         return;
     }
     const int channel = data[0] & 15;
+    if (s.muted() & (1 << channel))
+        return;
+    const auto bit = 1u << (channel + 16 * e.port);
     uint8_t msg[] = {data[0], data[1], data.size() == 3 ? data[2] : uint8_t(0)};
     if (msg[0] < 0xb0) {
-        if (s.muted() & (1 << channel))
-            return;
         if (channel != 9) {
             const int key = msg[1] + s.transpose;
             if (key < 0 || key > 127)
                 return;
             msg[1] = key;
         }
-        s.sounding |= 1u << (channel + 16 * e.port);
+        s.sounding |= bit;
         s.activity[channel] = 12;
-    }
+    } else if ((msg[0] & 0xf0) == 0xb0 && msg[1] == 64)
+        s.sustain = msg[2] >= 64 ? s.sustain | bit : s.sustain & ~bit;
     clap_event_list_add_midi(out, msg, data.size(), offset, e.port);
 }
 } // namespace MC80
@@ -151,7 +170,9 @@ void
 mc80_init(const char *folder)
 {
     std::lock_guard lock(MC80::mutex);
+    const int volume = MC80::seq.volume; // The panel dial survives a VM reset.
     MC80::seq = {};
+    MC80::seq.volume = volume;
     if (folder)
         MC80::seq.folder = folder;
 }
@@ -162,6 +183,15 @@ mc80_process(clap_event_list_t *events, int frames)
     using namespace MC80;
     std::lock_guard lock(mutex);
     auto &s = seq;
+    if (s.firmware) {
+        const bool release = s.firmware->process(events, frames);
+        silenceChannels(s, events, 0, true);
+        if (release) {
+            s.silence = 0xffffffff;
+            silenceChannels(s, events, std::max(0, frames - 1));
+        }
+        return s.volume / 100.0f;
+    }
     for (auto &level : s.activity)
         level = std::max(0, level - 1);
 
@@ -177,7 +207,7 @@ mc80_process(clap_event_list_t *events, int frames)
                 capture(s, m->buffer, m->size, m->port_index);
         }
     }
-    silenceChannels(s, events, 0);
+    silenceChannels(s, events, 0, true);
     if (s.reset) {
         static const uint8_t gm[] = {0xf0, 0x7e, 0x7f, 9, 1, 0xf7};
         static const uint8_t gs[] = {0xf0, 0x41, 0x10, 0x42, 0x12, 0x40, 0, 0x7f, 0, 0x41, 0xf7};
@@ -187,6 +217,7 @@ mc80_process(clap_event_list_t *events, int frames)
 
     // At 48 kHz and 480 PPQN one sample advances 10,000 / tempo ticks.
     // Carry fractional ticks across render blocks and tempo changes.
+    int eventsLeft = 1024, transitionsLeft = 100;
     for (int frame = 0; frame < frames && (s.playing || s.recording);) {
         if (s.recording) {
             if (s.tick == maxTick) {
@@ -196,9 +227,13 @@ mc80_process(clap_event_list_t *events, int frames)
                 break;
             }
         } else {
-            while (s.next < s.song.events.size() && s.song.events[s.next].tick <= s.tick)
+            while (s.next < s.song.events.size() && s.song.events[s.next].tick <= s.tick) {
+                if (!eventsLeft--)
+                    return s.volume / 100.0f;
                 send(s, events, s.song.events[s.next++], frame);
+            }
             if (s.tick >= s.song.end) {
+                const int remainder = s.phase;
                 s.stop();
                 if (s.step < s.chain.size()) {
                     // Songs are decoded on the UI thread. Swap without allocating here.
@@ -211,10 +246,11 @@ mc80_process(clap_event_list_t *events, int frames)
                 else
                     break;
                 s.playing = true;
-                // Prevent a sub-block song from multiplying its event load.
-                if (s.song.end < 48)
-                    break;
+                s.phase = remainder;
                 silenceChannels(s, events, frame);
+                // Bound zero-length repeating chains without delaying ordinary transitions.
+                if (!--transitionsLeft)
+                    break;
                 continue;
             }
         }

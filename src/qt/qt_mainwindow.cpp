@@ -31,6 +31,7 @@
 #include "qt_softkeyboard.hpp"
 #include "qt_preferences.hpp"
 #include "qt_models_common.hpp"
+#include "qt_rolandconfig.hpp"
 #include "qt_busdevicelist.hpp"
 #include "qt_memoryviewer.hpp"
 
@@ -3131,6 +3132,9 @@ MainWindow::refreshMidiOutMenu()
     for (QAction *action : midiOutGroup->actions())
         delete action;
 
+    delete rolandMenu;
+    rolandMenu = nullptr;
+
     /* The devices go above the separator and "Restart device" from the .ui. */
     QAction   *first      = ui->menuMIDI->actions().value(0);
     const bool systemMidi = !strcmp(midi_out_device_get_internal_name(midi_output_device_current),
@@ -3141,7 +3145,14 @@ MainWindow::refreshMidiOutMenu()
 
     const auto addEntry = [&](const QString &name, int device, int port, bool current) {
         auto *action = new QAction(name, ui->menuMIDI);
-        ui->menuMIDI->insertAction(first, action);
+        if (Models::IsRolandOutput(device)) {
+            if (!rolandMenu) {
+                rolandMenu = new QMenu(tr("Roland"), ui->menuMIDI);
+                ui->menuMIDI->insertMenu(first, rolandMenu);
+            }
+            rolandMenu->addAction(action);
+        } else
+            ui->menuMIDI->insertAction(first, action);
         action->setCheckable(true);
         action->setChecked(current);
         // Changing the SCC-1 ISA interface requires a reset through Sound settings.
@@ -3185,7 +3196,12 @@ MainWindow::refreshMidiOutMenu()
             continue;
         }
 #endif
-        QAction *action = addEntry(midi.name, midi.id, -1, current);
+        QString name = midi.name;
+        if (Models::IsRolandOutput(midi.id)) {
+            const auto match = Roland::configured(midi.dev);
+            name = Roland::displayName(midi.dev, match.model, match.revision);
+        }
+        QAction *action = addEntry(name, midi.id, -1, current);
         if (midi.id == 0)
             none = action;
     }

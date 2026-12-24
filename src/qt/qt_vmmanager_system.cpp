@@ -25,6 +25,8 @@
 #include <QMessageBox>
 #include <QWindow>
 #include "qt_util.hpp"
+#include "qt_models_common.hpp"
+#include "qt_rolandconfig.hpp"
 #include "qt_vmmanager_system.hpp"
 // #include "qt_vmmanager_details_section.hpp"
 #include "qt_vmmanager_detailsection.hpp"
@@ -1066,7 +1068,11 @@ VMManagerSystem::setupVars()
         auto midi_out_device = QString(audio_config["midi_device"]);
         auto midi_device_int = midi_out_device_get_from_internal_name(midi_out_device.toUtf8().data());
         auto midi_out        = midi_out_device_getdevice(midi_device_int);
-        if (auto midiDevName = QString(midi_out->name); !midiDevName.isEmpty())
+        if (Models::IsRolandOutput(midi_device_int)) {
+            const auto section = getCategory(midi_out->name);
+            midiOutDev = "Roland " + Roland::displayName(midi_out, section.value("model").toInt(),
+                                                       section.value("rom_revision"));
+        } else if (auto midiDevName = QString(midi_out->name); !midiDevName.isEmpty())
             midiOutDev = midiDevName;
     }
     display_table[VMManager::Display::Name::MidiOut] = midiOutDev;

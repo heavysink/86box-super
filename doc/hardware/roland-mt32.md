@@ -6,8 +6,9 @@ Use the sound card's MIDI interface or enable a standalone MPU-401 for the guest
 
 ## Munt
 
-Select **Roland MT-32 Emulation** or **Roland MT-32 (New) Emulation**.
-Put your matching `MT32_CONTROL.ROM` and `MT32_PCM.ROM` files in
+Choose **Roland → Configure → Synthesizer / sound module**. Scan your ROM
+library and select **MT-32 (Old)** or **MT-32 (New)** with **Munt**.
+For the default sets, put your matching `MT32_CONTROL.ROM` and `MT32_PCM.ROM` files in
 `roms/sound/mt32/` or `roms/sound/mt32_new/`, respectively.
 Munt is enabled by default and needs no plugin.
 
@@ -21,8 +22,8 @@ Firmware service modes require 88emu.
 
 ## 88emu
 
-With `SOUNDCANVAS=ON`, select **Roland synthesizers (88emu CLAP)** and choose
-**MT-32 1.x (experimental)** or **MT-32 2.x**. Set **ROM folder** to the parent
+With `SOUNDCANVAS=ON`, open **Roland → Configure**, show manual options and choose
+**MT-32 (Old, experimental)** or **MT-32 (New)** with **88emu**. Set **ROM folder** to the parent
 of `mt32old` or `mt32new`. The tested 1.07 set in `mt32old` contains
 `mt32_1.0.7.ic27.bin`, `mt32_1.0.7.ic26.bin`, `r15179857.ic13.bin` and
 `r15449121.ic37.bin`.

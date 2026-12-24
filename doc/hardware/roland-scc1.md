@@ -1,6 +1,6 @@
 # Roland SCC-1
 
-Select **Roland SCC-1** as the MIDI output device on an ISA machine. This
+On an ISA machine choose **Roland → Configure → MIDI card → SCC-1**. This
 uses the ROM-backed Nuked-SC55 CM-300/SCC-1 core, independently of the
 Sound Canvas CLAP backend. It also supports a complete SCC-1A ROM set.
 
@@ -36,8 +36,7 @@ SCC-1.
 Use the [Roland ROM Manager](roland-modules.md#roland-rom-manager) to scan
 for SCC-1 v1.10, SCC-1 v1.20 or SCC-1A v1.30. Choose **Native** for ISA emulation.
 
-For manual setup, select **Roland SCC-1** in **Sound** and click Configure next to
-MIDI output. Set **ROM folder** to the directory containing all five files.
+For manual setup, show manual options and select the native **SCC-1** model. Set **ROM folder** to the directory containing all five files.
 This saves `rom_path` in `[Roland SCC-1]` for that machine. Leave it blank
 to search `sound/roland/scc1/` under the usual 86Box ROM roots.
 

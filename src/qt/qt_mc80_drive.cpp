@@ -245,7 +245,7 @@ Mc80Drive::saveTake()
     do {
         name = QString("TAKE%1.MID").arg(n++, 4, 10, QChar('0'));
     } while (disk.songs().contains(name));
-    add(MC80::writeMidi(take), name, true);
+    add(MC80::writeMidi(take, true), name, true);
 }
 
 void

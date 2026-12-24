@@ -166,6 +166,7 @@ extern const device_t opl4_midi_device;
 extern const device_t fluidsynth_device;
 #    endif /* USE_FLUIDSYNTH */
 #    ifdef USE_MUNT
+extern int mt32_packaged_available(const device_t *info);
 extern const device_t mt32_old_device;
 extern const device_t mt32_new_device;
 extern const device_t cm32l_device;

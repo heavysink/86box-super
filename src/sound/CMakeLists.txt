@@ -237,6 +237,7 @@ if(SOUNDCANVAS)
         midi_soundcanvas.c
         midi_88emu.c
         midi_mc80.cpp
+        mc80_firmware.cpp
         clap/clap_event_list.c
         clap/clap_host.c
     )

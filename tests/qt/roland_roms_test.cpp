@@ -70,6 +70,22 @@ TEST(RolandRoms, NativeUsesTheFilesystemsCaseRules)
     }
 }
 
+TEST(RolandRoms, ScanRootMustBeAnAbsoluteReadableDirectoryThatFitsTheIni)
+{
+    using RolandRoms::scanRootError;
+    QTemporaryDir root;
+    ASSERT_TRUE(root.isValid());
+    EXPECT_TRUE(scanRootError(root.path()).isEmpty());
+    EXPECT_FALSE(scanRootError({}).isEmpty());
+    EXPECT_FALSE(scanRootError(".").isEmpty());
+    EXPECT_FALSE(scanRootError(root.filePath("missing")).isEmpty());
+    QFile file(root.filePath("rom.bin"));
+    ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+    EXPECT_FALSE(scanRootError(file.fileName()).isEmpty());
+    const auto invalid = root.path() + "\n";
+    EXPECT_EQ(scanRootError(invalid), RolandRoms::pathError(invalid, false));
+}
+
 TEST(RolandRoms, PathsFitTheIniAndRoundTripAsOneFolder)
 {
     using RolandRoms::pathError;
@@ -84,6 +100,51 @@ TEST(RolandRoms, PathsFitTheIniAndRoundTripAsOneFolder)
     EXPECT_FALSE(pathError(list, true).isEmpty());
     EXPECT_TRUE(pathError(list, false).isEmpty());
 }
+
+TEST(RolandRoms, MuntStoresOnlyCompleteSetsAndCanRestorePackagedRoms)
+{
+    const auto section = "Test Munt";
+    RolandRoms::Match match{ "mt32" };
+    match.control = "/test/control-a";
+    match.save(section);
+    EXPECT_FALSE(config_find_section(section));
+    match.revision = "v1.07";
+    match.controlB = "/test/control-b";
+    match.pcm = "/shared/pcm";
+    match.save(section);
+    EXPECT_FALSE(match.changed(section));
+    EXPECT_STREQ(config_get_string(section, "control_rom_b", nullptr), "/test/control-b");
+    EXPECT_STREQ(config_get_string(section, "rom_revision", nullptr), "v1.07");
+    RolandRoms::Match packaged{ "mt32" };
+    EXPECT_TRUE(packaged.changed(section));
+    packaged.save(section);
+    EXPECT_FALSE(packaged.changed(section));
+}
+
+#ifdef USE_MUNT
+TEST(RolandRoms, MuntRecognizesLocalGenerationsAndSharedPcm)
+{
+    const auto root = qEnvironmentVariable("ROLAND_ROM_DIR");
+    if (root.isEmpty() || !QDir(root).exists("mt32old") || !QDir(root).exists("mt32new"))
+        GTEST_SKIP();
+    QSet<QString> found;
+    for (const auto &match : RolandRoms::scan(root, {}, {})) {
+        ASSERT_TRUE(match.isMunt());
+        EXPECT_TRUE(match.verifyMunt());
+        auto stale = match;
+        stale.revision = "replaced";
+        EXPECT_FALSE(stale.verifyMunt());
+        EXPECT_TRUE(QFile::exists(match.control));
+        EXPECT_TRUE(QFile::exists(match.pcm));
+        if (!match.controlB.isEmpty()) {
+            EXPECT_TRUE(QFile::exists(match.controlB));
+        }
+        found.insert(match.device);
+    }
+    EXPECT_TRUE(found.contains("mt32"));
+    EXPECT_TRUE(found.contains("mt32_new"));
+}
+#endif
 
 TEST(RolandRoms, PluginRecognizesLocalLibrary)
 {
@@ -102,7 +163,7 @@ TEST(RolandRoms, PluginRecognizesLocalLibrary)
         { "scc1a", 3 }, { "cm300", 4 }, { "scb55", 5 }, { "rlp3237", 6 },
         { "sc155", 7 }, { "sc55mk2", 8 }, { "sc155mk2", 8 }, { "sc88", 9 },
         { "sc88vl", 10 }, { "xpgs", 11 }, { "sc88pro", 12 }, { "sk88pro", 13 },
-        { "vegspro", 14 }, { "vegspro", 29 }, { "sc880", 15 }, { "sc8820", 16 }, { "sc8850", 17 },
+        { "vegspro", 29 }, { "sc880", 15 }, { "sc8820", 16 }, { "sc8850", 17 },
         { "cm32p", 22 }, { "mv30", 25 }, { "nu10b", 26 }, { "nu20b", 27 }, { "miig5", 28 }
     };
     for (const auto &entry : expected) {
@@ -136,10 +197,8 @@ TEST(RolandRoms, PluginUsesSmallestReachableUnambiguousFolder)
     const auto conflict = dir.filePath("VEGSPRO_WAVE1.BIN");
     ASSERT_TRUE(QFile::copy(set.filePath("vegspro_wave0.bin"), conflict));
     auto found = scan();
-    ASSERT_EQ(found.size(), 2);
-    EXPECT_EQ(found.first().model, 14);
-    EXPECT_EQ(found.last().model, 29);
-    EXPECT_EQ(found.last().folder, set.path());
+    ASSERT_EQ(found.size(), 1);
+    EXPECT_EQ(found.first().model, 29);
     EXPECT_EQ(found.first().folder, set.path());
 
     const auto control = set.filePath("vegspro_control.bin");
@@ -148,7 +207,7 @@ TEST(RolandRoms, PluginUsesSmallestReachableUnambiguousFolder)
     EXPECT_TRUE(scan().isEmpty()); // Waves lie beyond the plugin's sixth level.
     ASSERT_TRUE(QFile::rename(dir.filePath("control.bin"), dir.filePath("a/control.bin")));
     found = scan();
-    ASSERT_EQ(found.size(), 2);
+    ASSERT_EQ(found.size(), 1);
     EXPECT_EQ(found.first().folder, dir.filePath("a"));
     ASSERT_TRUE(QFile::copy(set.filePath("vegspro_wave0.bin"), dir.filePath("a/VEGSPRO_WAVE1.BIN")));
     EXPECT_TRUE(scan().isEmpty());
@@ -165,6 +224,7 @@ TEST(RolandRoms, PluginCatalogHasUniqueVerifiedChips)
         seen.insert(chip.sha256);
         QSet<int> models;
         for (const auto &slot : chip.names) {
+            EXPECT_NE(slot.model, 14); // VE-GS Pro belongs to MC-80EX.
             EXPECT_FALSE(models.contains(slot.model));
             models.insert(slot.model);
             cm300 += !qstrcmp(slot.filename, "cm300_program.bin");
@@ -213,6 +273,7 @@ TEST(RolandRoms, PluginRequiresCompatibleFirmwareAndHonorsNamedOverrides)
     ASSERT_EQ(found.size(), 1);
     EXPECT_TRUE(RolandRoms::scan(root.path(), {}, {}).isEmpty());
     EXPECT_EQ(found.first().model, 0);
+    EXPECT_EQ(found.first().revision, "v1.21");
     EXPECT_EQ(found.first().folder, dir.filePath("set"));
     write("set/pcm/SC55MK1_PROGRAM.BIN", program[0]);
     EXPECT_TRUE(scan().isEmpty());

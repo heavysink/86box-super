@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "qt_mc80.hpp"
+#include "../sound/mc80_firmware.h"
 #include "qt_mc80_drive.hpp"
 #include "qt_mc80_song.hpp"
 #include "qt_midipanel.hpp"
@@ -10,6 +11,8 @@
 #include <QPainter>
 #include <QSaveFile>
 #include <algorithm>
+#include <tuple>
+#include <type_traits>
 
 using MC80::seq;
 
@@ -21,6 +24,9 @@ const QColor white("#eff0f5"), cyan("#8ee7e4"), ink("#102e25");
 class Key final : public QAbstractButton {
 public:
     bool slot = false;
+    static constexpr int hostOnly = -1, local = -2;
+    int scan = hostOnly;
+    bool firmwareOnly = false;
     Key(QWidget *parent, const QColor &color)
         : QAbstractButton(parent)
         , color(color)
@@ -88,7 +94,19 @@ Mc80Panel::Mc80Panel(QWidget *parent, bool compact)
         if (shortcut)
             button->setShortcut(QKeySequence(shortcut));
         button->setToolTip(shortcut ? name + "  " + QKeySequence(shortcut).toString() : name);
-        connect(button, &QAbstractButton::clicked, this, action);
+        connect(button, &QAbstractButton::clicked, this, [this, button, action](bool checked) {
+            if (button->scan != Key::local) {
+                std::lock_guard lock(MC80::mutex);
+                if (seq.firmware) {
+                    seq.firmware->key(button->scan, shift);
+                    return;
+                }
+            }
+            if constexpr (std::is_invocable_v<decltype(action), bool>)
+                action(checked);
+            else
+                action();
+        });
         return button;
     };
     auto setField = [this](Field f) {
@@ -108,6 +126,14 @@ Mc80Panel::Mc80Panel(QWidget *parent, bool compact)
         std::lock_guard lock(MC80::mutex);
         seq.volume = n;
     });
+    // Switch matrix from IC5 offset 0x9bd8, indexed by logical key.
+    const int tracks[] = {0x2f, 0x27, 0x1d, 0x2d, 0x25, 0x1b, 0x2b, 0x23,
+                          0x2e, 0x26, 0x1c, 0x2c, 0x24, 0x1a, 0x2a, 0x22};
+    const int functions[] = {1, 0x18, 0x19, 0x10, 0x11, 8};
+    const int marks[] = {0x17, 0x0d, 0x0e, 0x0f};
+    const int seek[] = {4, 5, 0x13, 0x14};
+    const int arrows[] = {0x31, 0x38, 0x30, 0x39};
+    const int digits[] = {0x0c, 0x3f, 0x3e, 0x36, 0x3d, 0x3c, 0x35, 0x3b, 0x33, 0x34};
     for (int i = 0; i < 16; ++i) {
         int col = i % 8;
         key(tr("Track %1").arg(i + 1), {240 + col * 43 + (col >= 4 ? 13 : 0), i >= 8 ? 104 : 159, 32, 28}, rubber,
@@ -122,46 +148,54 @@ Mc80Panel::Mc80Panel(QWidget *parent, bool compact)
                 else
                     seq.mute ^= 1 << i;
                 seq.silenceMuted();
-            });
+            })->scan = tracks[i];
     }
-    key("Tempo / Beat", {158, 104, 45, 28}, rubber, [=] { setField(Tempo); });
+    key("Tempo / Beat", {158, 104, 45, 28}, rubber, [=] { setField(Tempo); })->scan = 0x1e;
     key("Solo", {623, 104, 46, 28}, rubber, [] {
         std::lock_guard lock(MC80::mutex);
         seq.solo = seq.solo ? 0 : 1 << seq.selected;
         seq.silenceMuted();
-    });
+    })->scan = 0x29;
     key("Minus One", {623, 159, 46, 28}, rubber, [] {
         std::lock_guard lock(MC80::mutex);
         seq.solo = 0;
         seq.mute = seq.mute == (1 << seq.selected) ? 0 : 1 << seq.selected;
         seq.silenceMuted();
-    });
-    auto inactive = [&](QString name, QRect r, QColor color) {
+    })->scan = 0x21;
+    auto firmwareKey = [&](QString name, QRect r, QColor color, int scan) {
         auto *button = key(name, r, color, [] { });
-        button->setToolTip(name + tr(" (unavailable)"));
+        button->scan = scan;
+        button->firmwareOnly = true;
         button->setEnabled(false);
     };
-    inactive("Pattern", {158, 159, 45, 28}, rubber);
-    inactive("Arpeggiator", {704, 104, 46, 28}, rubber);
-    inactive("Phrase sequence", {704, 159, 46, 28}, rubber);
-    key("Tools", {97, 470, 52, 30}, dark, [this] { page = Tools; }, Qt::Key_T);
+    firmwareKey("Pattern", {158, 159, 45, 28}, rubber, 0x1f);
+    firmwareKey("Arpeggiator", {704, 104, 46, 28}, rubber, 0x28);
+    firmwareKey("Phrase sequence", {704, 159, 46, 28}, rubber, 0x20);
+    key("Tools", {97, 470, 52, 30}, dark, [this] { page = Tools; }, Qt::Key_T)->scan = 0;
     for (int n = 1; n <= 6; ++n)
         key(
             QString("F%1").arg(n), {204 + (n - 1) * 75, 470, 52, 30}, dark, [this, n] { function(n); },
-            Qt::Key_F1 + n - 1);
+            Qt::Key_F1 + n - 1)->scan = functions[n - 1];
     key(
         "Exit", {687, 470, 52, 30}, dark,
         [this] {
             page = SongPlay;
             entry = -1;
         },
-        Qt::Key_Escape);
-    key("Sequencer", {97, 595, 57, 30}, grey, [this] { page = SongPlay; });
-    key("Chain Play", {169, 595, 57, 30}, grey, [this] { drive->open(); });
-    key("Disk Utility", {89, 858, 308, 32}, dark, [this] { drive->open(); }, Qt::Key_D)->slot = true;
-    key("Transpose", {365, 595, 57, 30}, grey, [=] { setField(Transpose); });
-    key("Tempo", {437, 595, 57, 30}, grey, [=] { setField(Tempo); });
-    key("Select", {509, 595, 57, 30}, grey, [this] { chooseFile(false); });
+        Qt::Key_Escape)->scan = 9;
+    key("Sequencer", {97, 595, 57, 30}, grey, [this] { page = SongPlay; })->scan = 2;
+    key("Chain Play", {169, 595, 57, 30}, grey, [this] { drive->open(); })->scan = 3;
+    auto *slot = key("Disk Utility", {89, 858, 308, 32}, dark, [this] {
+        if (firmwareMode)
+            firmwareDisk(false);
+        else
+            drive->open();
+    }, Qt::Key_D);
+    slot->slot = true;
+    slot->scan = Key::local;
+    key("Transpose", {365, 595, 57, 30}, grey, [=] { setField(Transpose); })->scan = 0x12;
+    key("Tempo", {437, 595, 57, 30}, grey, [=] { setField(Tempo); })->scan = 0x0a;
+    key("Select", {509, 595, 57, 30}, grey, [this] { chooseFile(false); })->scan = 11;
     const char *seekNames[] = {"Top", "Bwd", "Fwd", "End"};
     const int nav[] = {Qt::Key_Home, Qt::Key_Left, Qt::Key_Right, Qt::Key_End};
     for (int i = 0; i < 4; ++i)
@@ -176,14 +210,14 @@ Mc80Panel::Mc80Panel(QWidget *parent, bool compact)
                 else
                     seq.seek(i == 3 ? seq.song.end : seq.tick + (i == 1 ? -measure : measure));
             },
-            nav[i]);
+            nav[i])->scan = seek[i];
     key(
         "Stop", {96, 765, 80, 44}, white,
         [] {
             std::lock_guard lock(MC80::mutex);
             seq.stop();
         },
-        Qt::Key_S, "■");
+        Qt::Key_S, "■")->scan = 6;
     key(
         "Play", {190, 765, 80, 44}, white,
         [this] {
@@ -199,7 +233,7 @@ Mc80Panel::Mc80Panel(QWidget *parent, bool compact)
                 seq.rewind();
             seq.playing = true;
         },
-        Qt::Key_P, "▶");
+        Qt::Key_P, "▶")->scan = 7;
     key(
         "Rec", {284, 765, 80, 44}, QColor("#df455b"),
         [this] {
@@ -209,12 +243,14 @@ Mc80Panel::Mc80Panel(QWidget *parent, bool compact)
                 seq.record();
             }
         },
-        Qt::Key_R, "●");
+        Qt::Key_R, "●")->scan = 0x16;
     key("Repeat", {365, 674, 57, 30}, grey, [] {
         std::lock_guard lock(MC80::mutex);
         seq.repeat = !seq.repeat;
-    });
-    key("Shift", {509, 674, 57, 30}, grey, [this](bool on) { shift = on; })->setCheckable(true);
+    })->scan = 0x15;
+    auto *modifier = key("Shift", {509, 674, 57, 30}, grey, [this](bool on) { shift = on; });
+    modifier->setCheckable(true);
+    modifier->scan = Key::local;
     for (int i = 0; i < 4; ++i)
         key(tr("Mark %1").arg(i + 1), {388 + i * 68, 773, 56, 30}, grey, [this, i] {
             std::lock_guard lock(MC80::mutex);
@@ -222,7 +258,7 @@ Mc80Panel::Mc80Panel(QWidget *parent, bool compact)
                 seq.marks[i] = seq.tick;
             else if (!seq.recording)
                 seq.seek(seq.marks[i]);
-        });
+        })->scan = marks[i];
     key("Tap", {680, 765, 69, 44}, grey, [this, setField] {
         setField(Tempo);
         if (tap.isValid() && tap.elapsed() >= 200 && tap.elapsed() <= 3000)
@@ -237,28 +273,53 @@ Mc80Panel::Mc80Panel(QWidget *parent, bool compact)
     value->setAccessibleName(tr("Value"));
     value->setToolTip(value->accessibleName());
     connect(value, &QDial::valueChanged, this, [this, prev = 0](int n) mutable {
-        adjust((n - prev + 150) % 100 - 50, true);
+        int delta = (n - prev + 150) % 100 - 50;
         prev = n;
+        if (firmwareMode) {
+            std::lock_guard lock(MC80::mutex);
+            if (seq.firmware)
+                seq.firmware->turn(delta);
+        } else
+            adjust(delta, true);
     });
     const QRect cursor[] = {{889, 305, 54, 29}, {889, 396, 54, 29}, {819, 351, 54, 29}, {959, 351, 54, 29}};
     for (int i = 0; i < 4; ++i)
         key(
             QStringList{"Up", "Down", "Left", "Right"}[i], cursor[i], dark,
-            [=] { setField(Field((field + (i % 2 ? 1 : 3)) % 4)); }, 0, QStringList{"▲", "▼", "◀", "▶"}[i]);
-    key("Dec", {850, 470, 56, 30}, dark, [this] { adjust(-1, true); }, Qt::Key_Down);
-    key("Inc", {926, 470, 56, 30}, dark, [this] { adjust(1, true); }, Qt::Key_Up);
+            [=] { setField(Field((field + (i % 2 ? 1 : 3)) % 4)); }, 0, QStringList{"▲", "▼", "◀", "▶"}[i])->scan = arrows[i];
+    key("Dec", {850, 470, 56, 30}, dark, [this] { adjust(-1, true); }, Qt::Key_Down)->scan = 0x32;
+    key("Inc", {926, 470, 56, 30}, dark, [this] { adjust(1, true); }, Qt::Key_Up)->scan = 0x3a;
     for (int n = 0; n <= 9; ++n)
         key(
             QString::number(n), {819 + (n ? (n - 1) % 3 : 0) * 70, n ? 707 - (n - 1) / 3 * 66 : 773, 54, 30}, dark,
-            [this, n] { entry = (std::max(0, entry) * 10 + n) % 10000; }, Qt::Key_0 + n);
+            [this, n] { entry = (std::max(0, entry) * 10 + n) % 10000; }, Qt::Key_0 + n)->scan = digits[n];
     key(
         "Enter", {959, 773, 54, 30}, dark,
         [this] {
             if (entry >= 0)
                 adjust(shift ? -entry : entry, false);
         },
-        Qt::Key_Return);
+        Qt::Key_Return)->scan = 0x37;
+    modeButton = key(tr("Switch sequencer"), {833, 245, 180, 37}, dark, [this] { toggleFirmware(); });
+    midiTestButton = key(tr("MIDI test"), {695, 245, 128, 37}, dark, [this] {
+        std::shared_ptr<MC80::Firmware> engine;
+        {
+            std::lock_guard lock(MC80::mutex);
+            engine = seq.firmware;
+        }
+        if (!engine)
+            return;
+        const auto error = engine->midiTest();
+        message(error.empty() ? tr("IC5 TEST 3 passed with simulated MIDI cables on both ports.")
+                              : tr("IC5 TEST 3 failed. %1").arg(QString::fromStdString(error)));
+    }, 0, tr("MIDI test"));
+    static_cast<Key *>(midiTestButton)->scan = Key::local;
+    midiTestButton->setToolTip(tr("Run IC5 TEST 3 with simulated MIDI cables in a separate session"));
+    exportButton = key(tr("Export floppy"), {797, 857, 218, 34}, dark, [this] { firmwareDisk(true); },
+        0, tr("Export floppy…"));
+    static_cast<Key *>(modeButton)->scan = static_cast<Key *>(exportButton)->scan = Key::local;
     setCompact(compact);
+    syncMode(false);
 }
 
 void
@@ -266,7 +327,139 @@ Mc80Panel::setCompact(bool value)
 {
     compact = value;
     for (const auto &control : controls)
-        control.first->setVisible(!compact);
+        control.first->setVisible(!compact && (firmwareMode || (control.first != exportButton && control.first != midiTestButton)));
+}
+
+void
+Mc80Panel::syncMode(bool enabled)
+{
+    firmwareMode = enabled;
+    modeButton->setText(enabled ? tr("Use host") : tr("Boot IC5"));
+    modeButton->setToolTip(enabled ? tr("Leave the experimental firmware sequencer")
+                                   : tr("Run MC-80 v1.15 with reconstructed IC3 services"));
+    exportButton->setVisible(enabled && !compact);
+    midiTestButton->setVisible(enabled && !compact);
+    for (const auto &control : controls) {
+        if (auto *button = dynamic_cast<Key *>(control.first))
+            button->setEnabled(enabled ? button->scan != Key::hostOnly : !button->firmwareOnly);
+    }
+}
+
+void
+Mc80Panel::toggleFirmware()
+{
+    std::shared_ptr<MC80::Firmware> engine;
+    {
+        std::lock_guard lock(MC80::mutex);
+        engine = seq.firmware;
+    }
+    if (!engine) {
+        flash(Source::Firmware);
+        return;
+    }
+    auto *box = new QMessageBox(QMessageBox::Question, "MC-80EX",
+        tr("Return to the host sequencer? This discards the firmware song and any unexported floppy changes."),
+        QMessageBox::Discard | QMessageBox::Cancel, this);
+    box->setDefaultButton(QMessageBox::Cancel);
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    connect(box, &QMessageBox::finished, this, [this, engine](int choice) {
+        if (choice != QMessageBox::Discard)
+            return;
+        {
+            std::lock_guard lock(MC80::mutex);
+            if (seq.firmware != engine)
+                return;
+            seq.setFirmware(nullptr);
+        }
+        page = SongPlay;
+        syncMode(false);
+    });
+    box->open();
+}
+
+void
+Mc80Panel::firmwareDisk(bool save)
+{
+    std::shared_ptr<MC80::Firmware> engine;
+    {
+        std::unique_lock lock(MC80::mutex);
+        engine = seq.firmware;
+        if (!engine)
+            return;
+        if (!save && !engine->disk().empty()) {
+            if (engine->writes) {
+                lock.unlock();
+                message(tr("Export the modified floppy before ejecting it."));
+            } else
+                engine->mount({});
+            return;
+        }
+        if (save && engine->disk().empty()) {
+            lock.unlock();
+            message(tr("Insert a floppy image first."));
+            return;
+        }
+    }
+    auto *dialog = new QFileDialog(this, save ? tr("Export floppy to a new file") : tr("Insert MC-80 floppy"),
+        {}, tr("Floppy images (*.img *.ima *.IMG *.IMA);;All files (*)"));
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setAcceptMode(save ? QFileDialog::AcceptSave : QFileDialog::AcceptOpen);
+    dialog->setFileMode(save ? QFileDialog::AnyFile : QFileDialog::ExistingFile);
+    if (save) {
+        dialog->setDefaultSuffix("img");
+        dialog->setOption(QFileDialog::DontConfirmOverwrite);
+    }
+    connect(dialog, &QFileDialog::fileSelected, this, [this, engine, save](const QString &path) {
+        if (!save) {
+            QFile file(path);
+            if (!QFileInfo(path).isFile() || !file.open(QIODevice::ReadOnly)) {
+                message(tr("Cannot open this floppy image."));
+                return;
+            }
+            const auto bytes = file.read(MC80::Floppy::hd + 1);
+            if (file.error() != QFile::NoError || (bytes.size() != MC80::Floppy::dd && bytes.size() != MC80::Floppy::hd)) {
+                message(tr("Choose a raw 720 or 1440 KiB image."));
+                return;
+            }
+            auto insert = [engine, bytes](int choice) {
+                if (choice != QMessageBox::Yes)
+                    return;
+                std::vector<uint8_t> disk(bytes.begin(), bytes.end());
+                std::lock_guard lock(MC80::mutex);
+                if (seq.firmware == engine && engine->disk().empty())
+                    engine->mount(std::move(disk));
+            };
+            if (MC80::Floppy::validImage(bytes))
+                return insert(QMessageBox::Yes);
+            auto *box = new QMessageBox(QMessageBox::Warning, "MC-80EX",
+                tr("This floppy may be damaged or use an unfamiliar format. Loading it could stop IC5 and lose your unsaved song. Insert anyway?"),
+                QMessageBox::Yes | QMessageBox::Cancel, this);
+            box->setDefaultButton(QMessageBox::Cancel);
+            box->setAttribute(Qt::WA_DeleteOnClose);
+            connect(box, &QMessageBox::finished, this, insert);
+            box->open();
+            return;
+        }
+        QByteArray copy;
+        uint64_t writes;
+        {
+            std::lock_guard lock(MC80::mutex);
+            if (seq.firmware != engine || engine->disk().empty())
+                return;
+            const auto &disk = engine->disk();
+            copy = QByteArray(reinterpret_cast<const char *>(disk.data()), disk.size());
+            writes = engine->writes;
+        }
+        const auto problem = MC80::Floppy::writeNew(path, copy);
+        if (!problem.isEmpty()) {
+            message(problem);
+            return;
+        }
+        std::lock_guard lock(MC80::mutex);
+        if (engine->writes == writes)
+            engine->writes = 0;
+    });
+    dialog->open();
 }
 
 void
@@ -337,7 +530,7 @@ Mc80Panel::function(int n)
     else if (page == Midi && n == 6)
         page = Board;
     else if (page == Board && n == 6)
-        demo();
+        flash(Source::Demo);
     else if (page == Board && (n == 2 || n == 3 || n == 5)) {
         std::lock_guard lock(MC80::mutex);
         seq.stop();
@@ -354,24 +547,40 @@ Mc80Panel::function(int n)
         } else if (n == 5)
             page = Board;
         else if (n == 6)
-            demo();
+            flash(Source::Demo);
     }
 }
 
-static bool
-loadSong(const QString &path, bool flash)
+bool
+Mc80Panel::loadSong(const QString &path, Source source)
 {
+    const bool flash = source != Source::MidiFile;
     QFile file(path);
     if (!QFileInfo(path).isFile() || !file.open(QIODevice::ReadOnly))
         return false;
     MC80::Song song;
     const auto data = file.read((flash ? 1048576 : MC80::maxBytes) + 1);
-    if (file.error() != QFile::NoError || !(flash ? MC80::readDemo(data, song) : MC80::readMidi(data, song)))
+    if (file.error() != QFile::NoError)
+        return false;
+    if (source == Source::Firmware) {
+        if (!MC80::validFlash(data))
+            return false;
+        auto engine = std::make_shared<MC80::Firmware>(std::vector<uint8_t>(data.begin(), data.end()));
+        {
+            std::lock_guard lock(MC80::mutex);
+            if (seq.dirty || seq.recording || seq.firmware)
+                return false;
+            seq.setFirmware(std::move(engine));
+        }
+        syncMode(true);
+        return true;
+    }
+    if (!(flash ? MC80::readDemo(data, song) : MC80::readMidi(data, song)))
         return false;
     if (!flash)
         song.title = QFileInfo(path).completeBaseName().toStdString();
     std::lock_guard lock(MC80::mutex);
-    if (seq.dirty || seq.recording)
+    if (seq.dirty || seq.recording || seq.firmware)
         return false;
     seq.load(std::move(song));
     seq.playing = flash;
@@ -379,7 +588,7 @@ loadSong(const QString &path, bool flash)
 }
 
 void
-Mc80Panel::demo()
+Mc80Panel::flash(Source source)
 {
     if (!canReplace())
         return;
@@ -390,15 +599,16 @@ Mc80Panel::demo()
     }
     if (!folder.isEmpty()) {
         for (const auto *name : {"MITK1.ROM", "mc80/MITK1.ROM", "../mc80/MITK1.ROM"})
-            if (loadSong(QDir(folder).filePath(name), true))
+            if (loadSong(QDir(folder).filePath(name), source))
                 return;
     }
-    chooseFile(false, true);
+    chooseFile(false, source);
 }
 
 void
-Mc80Panel::chooseFile(bool save, bool flash)
+Mc80Panel::chooseFile(bool save, Source source)
 {
+    const bool flash = source != Source::MidiFile;
     if (!save && !canReplace())
         return;
     if (save) {
@@ -419,9 +629,9 @@ Mc80Panel::chooseFile(bool save, bool flash)
     dialog->setFileMode(save ? QFileDialog::AnyFile : QFileDialog::ExistingFile);
     if (save)
         dialog->setDefaultSuffix("mid");
-    connect(dialog, &QFileDialog::fileSelected, this, [this, save, flash](const QString &path) {
+    connect(dialog, &QFileDialog::fileSelected, this, [this, save, flash, source](const QString &path) {
         if (!save) {
-            if (!loadSong(path, flash))
+            if (!loadSong(path, source))
                 message(flash ? tr("Expected the 1 MiB MC-80 v1.15 MITK1.ROM image.")
                               : tr("Cannot read this song. Choose a supported format 0 or 1 MIDI file."));
             return;
@@ -458,20 +668,67 @@ Mc80Panel::resizeEvent(QResizeEvent *)
         control.first->setGeometry(transform.mapRect(control.second));
 }
 
+Mc80Panel::Snapshot
+Mc80Panel::snapshot() const
+{
+    Snapshot view;
+    view.page = page;
+    view.field = field;
+    view.entry = entry;
+    view.shift = shift;
+    {
+        std::lock_guard lock(MC80::mutex);
+        if (const auto &fw = seq.firmware) {
+            view.firmware = true;
+            view.lcd = fw->lcd;
+            for (unsigned i = 0; i < view.leds.size(); ++i)
+                view.leds[i] = fw->lamp(i);
+            view.display.playing = view.leds[1];
+            view.display.recording = view.leds[2];
+            view.display.repeat = view.leds[3];
+            view.error = QString::fromStdString(fw->error);
+            view.diskLight = !fw->disk().empty();
+            view.disk = fw->writes ? tr("FD • UNSAVED COPY") : view.diskLight ? tr("FD • EJECT") : tr("FD • INSERT");
+        } else {
+            view.display = seq;
+            view.name = QString::fromStdString(seq.song.title);
+            view.chained = !seq.chain.empty();
+            if (view.chained)
+                view.name.prepend(QString("%1/%2   ").arg(seq.step + 1).arg(seq.chain.size() + 1));
+        }
+    }
+    if (!view.firmware) {
+        view.disk = drive->status();
+        view.diskLight = drive->active();
+    }
+    return view;
+}
+
+bool
+Mc80Panel::needsUpdate() const
+{
+    const auto next = snapshot();
+    auto fields = [](const Snapshot &v) {
+        const auto &s = v.display;
+        return std::tie(v.name, v.error, v.disk, v.chained, v.firmware, v.diskLight, v.leds, v.lcd,
+            v.page, v.field, v.entry, v.shift, s.playing, s.recording, s.repeat, s.dirty, s.full,
+            s.tick, s.tempo, s.bpm, s.transpose, s.mute, s.solo, s.selected);
+    };
+    const auto &s = next.display;
+    return fields(next) != fields(painted)
+        || !std::equal(std::begin(s.marks), std::end(s.marks), painted.display.marks)
+        || !std::equal(std::begin(s.activity), std::end(s.activity), painted.display.activity);
+}
+
 void
 Mc80Panel::paintEvent(QPaintEvent *)
 {
-    MC80::Display s;
-    QString name;
-    bool chained;
-    {
-        std::lock_guard lock(MC80::mutex);
-        s = seq;
-        name = QString::fromStdString(seq.song.title);
-        chained = !seq.chain.empty();
-        if (chained)
-            name.prepend(QString("%1/%2   ").arg(seq.step + 1).arg(seq.chain.size() + 1));
-    }
+    painted = snapshot();
+    const auto &s = painted.display;
+    const auto &leds = painted.leds;
+    const bool firmware = painted.firmware;
+    if (firmware != firmwareMode)
+        syncMode(firmware);
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
     auto label = [&](int x, int y, QString text, int size = 14, QColor color = white, int w = 175) {
@@ -520,7 +777,7 @@ Mc80Panel::paintEvent(QPaintEvent *)
             for (int j : {0, 8}) {
                 int k = i + j, y = j ? 94 : 149;
                 label(x, y, QString::number(k + 1), 15, s.muted() & (1 << k) ? QColor("#a5a4af") : white);
-                if (s.activity[k] || (s.solo & (1 << k)))
+                if (firmware ? leds[15 + k] : s.activity[k] || (s.solo & (1 << k)))
                     p.fillRect(x - 11, y - 12, 22, 3, QColor("#67f3bd"));
             }
         }
@@ -531,6 +788,14 @@ Mc80Panel::paintEvent(QPaintEvent *)
         label(727, 93, "ARPEGGIATOR", 11);
         label(727, 142, "PHRASE", 11);
         label(727, 153, "SEQUENCE", 11);
+        if (firmware) {
+            lamp(215, 118, leds[13]);
+            lamp(215, 173, leds[14]);
+            lamp(610, 118, leds[31]);
+            lamp(610, 173, leds[32]);
+            lamp(691, 118, leds[33]);
+            lamp(691, 173, leds[34]);
+        }
         label(921, 98, "Roland", 38);
         label(921, 143, "MC-80", 55, white, 252);
         label(921, 179, "M I C R O   C O M P O S E R", 13, cyan, 230);
@@ -544,7 +809,7 @@ Mc80Panel::paintEvent(QPaintEvent *)
                 p.fillRect(x - 12, 429 + j * 4, 24, 2, QColor("#20212c"));
             label(x, 459, "F" + QString::number(i + 1), 15);
         }
-        lamp(123, 440, page != SongPlay);
+        lamp(123, 440, firmware ? leds[0] : page != SongPlay);
         label(123, 459, "TOOLS");
         label(713, 459, "EXIT");
         label(916, 365, "CURSOR", 13);
@@ -555,16 +820,17 @@ Mc80Panel::paintEvent(QPaintEvent *)
         p.fillRect(359, 536, 212, 22, QColor("#242632"));
         label(161, 547, "MODE", 16, cyan);
         label(466, 547, "SONG", 16, cyan);
-        lamp(125, 568, page == SongPlay && !chained);
-        lamp(197, 568, chained);
-        lamp(415, 873, drive->active(), true);
-        label(562, 874, drive->status(), 16, cyan, 265);
-        label(906, 874, "3.5\"   FLOPPY DISK", 15);
+        lamp(125, 568, firmware ? leds[8] : page == SongPlay && !painted.chained);
+        lamp(197, 568, firmware ? leds[9] : painted.chained);
+        lamp(415, 873, painted.diskLight, true);
+        label(562, 874, painted.disk, 16, cyan, 265);
+        if (!firmware)
+            label(906, 874, "3.5\"   FLOPPY DISK", 15);
         label(125, 584, "SEQUENCER", 11);
         label(197, 584, "CHAIN PLAY", 11);
-        lamp(393, 568, field == Transpose);
-        lamp(465, 568, field == Tempo);
-        lamp(537, 568, field == Position);
+        lamp(393, 568, firmware ? leds[10] : field == Transpose);
+        lamp(465, 568, firmware ? leds[11] : field == Tempo);
+        lamp(537, 568, firmware ? leds[12] : field == Position);
         label(393, 584, "TRANSPOSE", 11);
         label(465, 584, "TEMPO", 12);
         label(537, 584, "SELECT", 12);
@@ -574,7 +840,7 @@ Mc80Panel::paintEvent(QPaintEvent *)
         label(261, 663, "▶▶ FWD", 12);
         label(329, 663, "▶| END", 12);
         label(290, 639, "BEAT", 13);
-        lamp(328, 639, (s.playing || s.recording) && s.tick % MC80::quarter < 90, true);
+        lamp(328, 639, firmware ? leds[35] : (s.playing || s.recording) && s.tick % MC80::quarter < 90, true);
         lamp(230, 729, s.playing, true);
         lamp(324, 729, s.recording);
         label(136, 751, "STOP", 16);
@@ -587,7 +853,7 @@ Mc80Panel::paintEvent(QPaintEvent *)
         label(518, 725, "MARK JUMP", 16, cyan);
         for (int i = 0; i < 4; ++i) {
             int x = 416 + i * 68;
-            lamp(x, 746, s.marks[i] >= 0);
+            lamp(x, 746, firmware ? leds[4 + i] : s.marks[i] >= 0);
             label(x, 763, QString::number(i + 1));
             label(x, 813, QStringList{"VERSE", "CHORUS", "BRIDGE", "ENDING"}[i], 11);
         }
@@ -603,6 +869,23 @@ Mc80Panel::paintEvent(QPaintEvent *)
         return;
     p.translate(lcdRect.topLeft());
     p.setClipRect(0, 0, 448, 124);
+    if (firmware) {
+        if (!painted.error.isEmpty()) {
+            label(224, 36, tr("IC5 stopped"), 20, ink);
+            label(224, 66, painted.error, 17, ink, 440);
+            label(224, 96, tr("Use host to exit"), 16, ink);
+            return;
+        }
+        // SED1335 graphics DMA stores six pixels per byte with 54 bytes per row.
+        QImage image(320, 80, QImage::Format_RGB32);
+        for (int y = 0; y < 80; ++y) {
+            auto *row = reinterpret_cast<QRgb *>(image.scanLine(y));
+            for (int x = 0; x < 320; ++x)
+                row[x] = painted.lcd[y * 54 + x / 6] & (128 >> (x % 6)) ? ink.rgb() : qRgb(128, 213, 153);
+        }
+        p.drawImage(QRect(0, 6, 448, 112), image);
+        return;
+    }
     const QStringList pages{"SONG PLAY", "TOOLS", "MIDI", "EXPANSION BOARD"};
     const QStringList fields{"TEMPO", "MEAS", "TRANS", "TRACK"};
     const QStringList keys[]
@@ -612,7 +895,7 @@ Mc80Panel::paintEvent(QPaintEvent *)
     label(95, 16, pages[page], 16, QColor("#92df9d"), 186);
     label(315, 16, s.full ? "MEMORY FULL" : s.recording ? "● REC" : s.playing ? "▶ PLAY" : "■ STOP", 16, ink);
     label(414, 16, s.repeat ? "LOOP" : "A+B", 14, ink);
-    label(224, 44, name.isEmpty() ? "VE-GS Pro   /   MIDI THRU" : (s.dirty ? "* " : "") + name.left(31), 20, ink, 445);
+    label(224, 44, painted.name.isEmpty() ? "VE-GS Pro   /   MIDI THRU" : (s.dirty ? "* " : "") + painted.name.left(31), 20, ink, 445);
     label(224, 67,
         QString("M %1 : %2      ♩ %3      TR %4      KEY %5")
             .arg(s.tick / measure + 1, 3, 10, QChar('0'))

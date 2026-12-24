@@ -197,15 +197,36 @@ Models::NameLess(const QString &a, const QString &b)
     return collator.compare(a, b) < 0;
 }
 
+bool
+Models::IsRolandOutput(int id)
+{
+    const auto *device = midi_out_device_getdevice(id);
+    if (!device)
+        return false;
+#ifdef USE_MUNT
+    if (device == &mt32_old_device || device == &mt32_new_device || device == &cm32l_device || device == &cm32ln_device)
+        return true;
+#endif
+#ifdef USE_SCC1
+    if (device == &scc1_device || device == &sc55_device || device == &sc155mk2_device || device == &jv880_device)
+        return true;
+#endif
+#ifdef USE_SOUNDCANVAS
+    if (device == &soundcanvas_device || device == &emu88_device)
+        return true;
+#endif
+    return false;
+}
+
 static std::optional<uint64_t> emu88Models;
 
 const QVector<Models::Device> &
-Models::MidiOutDevices(uint64_t *installed88)
+Models::MidiOutDevices(uint64_t *installed88, int *soundCanvas)
 {
+    static int soundcanvas;
     // Both MIDI outputs use the same CLAP search paths.
     const auto available = [](int id) {
 #ifdef USE_SOUNDCANVAS
-        static int soundcanvas;
         const auto *device = midi_out_device_getdevice(id);
         if (device == &soundcanvas_device || device == &emu88_device) {
             if (!emu88Models)
@@ -216,6 +237,8 @@ Models::MidiOutDevices(uint64_t *installed88)
         return midi_out_device_available(id);
     };
     const auto &devices = Devices(midi_out_device_getdevice, midi_out_device_get_internal_name, available, 0);
+    if (soundCanvas)
+        *soundCanvas = soundcanvas;
     if (installed88)
         *installed88 = emu88Models.value_or(0);
     return devices;

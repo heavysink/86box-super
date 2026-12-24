@@ -36,9 +36,21 @@ parameter(unsigned bank, unsigned offset)
 int
 main(int argc, char **argv)
 {
+    if (argc == 2 && !strcmp(argv[1], "--split")) {
+        const char *a = getenv("MT32_CONTROL_A");
+        const char *b = getenv("MT32_CONTROL_B");
+        const char *pcm = getenv("MT32_PCM");
+        if (!a || !b || !pcm)
+            return 77;
+        CHECK(mt32_open((mt32_roms_t) { a, pcm, b }, 1));
+        CHECK(panel.active);
+        mt32emu_close_synth(context);
+        mt32emu_free_context(context);
+        return 0;
+    }
     if (argc == 2) {
         /* An existing non-ROM file exercises rejection without private ROMs. */
-        CHECK(!mt32_open(argv[1], argv[1]));
+        CHECK(!mt32_open((mt32_roms_t) { argv[1], argv[1], NULL }, 1));
         CHECK(!context);
         return 0;
     }
@@ -48,9 +60,9 @@ main(int argc, char **argv)
     char control[512], pcm[512];
     snprintf(control, sizeof(control), "%s/MT32_CONTROL.ROM", dir);
     snprintf(pcm, sizeof(pcm), "%s/MT32_PCM.ROM", dir);
-    CHECK(!mt32_open(control, control)); /* Wrong PCM after accepting the control ROM. */
+    CHECK(!mt32_open((mt32_roms_t) { control, control, NULL }, 1)); /* Wrong PCM after accepting the control ROM. */
     CHECK(!context);
-    CHECK(mt32_open(control, pcm));
+    CHECK(mt32_open((mt32_roms_t) { control, pcm, NULL }, 1));
     midi_lcd_set_type(MIDI_LCD_MT32_PANEL);
 
     CHECK(!edit(0, 75).led);

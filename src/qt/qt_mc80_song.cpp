@@ -134,12 +134,15 @@ readMidi(const QByteArray &file, Song &song)
     return finishSong(result, song);
 }
 
-QByteArray
-writeMidi(const Song &song)
+static void
+writeTrack(QByteArray &out, const Song &song, int track)
 {
-    QByteArray out = QByteArray::fromHex("4d546864000000060000000101e04d54726b00000000");
+    out.append("MTrk\0\0\0\0", 8);
+    const auto start = out.size();
     int last = 0, port = 0;
     for (const auto &e : song.events) {
+        if (track >= 0 && track != (e.tempo ? 0 : e.port + 1))
+            continue;
         variable(out, e.tick - last);
         last = e.tick;
         if (e.tempo) {
@@ -159,19 +162,35 @@ writeMidi(const Song &song)
     }
     variable(out, std::max(0, song.end - last));
     out.append("\xff\x2f\0", 3);
-    qToBigEndian<quint32>(out.size() - 22, reinterpret_cast<uchar *>(out.data()) + 18);
+    qToBigEndian<quint32>(out.size() - start, reinterpret_cast<uchar *>(out.data()) + start - 4);
+}
+
+QByteArray
+writeMidi(const Song &song, bool floppy)
+{
+    // IC5 assigns outputs by track. Format 0 puts both ports on the same track.
+    const bool split = floppy && std::any_of(song.events.begin(), song.events.end(), [](const Event &e) { return e.port == 1; });
+    QByteArray out = QByteArray::fromHex(split ? "4d546864000000060001000301e0" : "4d546864000000060000000101e0");
+    if (split) {
+        for (int track = 0; track < 3; ++track)
+            writeTrack(out, song, track);
+    } else
+        writeTrack(out, song, -1);
     return out;
+}
+
+bool
+validFlash(const QByteArray &flash)
+{
+    return flash.size() == 1048576
+        && QCryptographicHash::hash(flash, QCryptographicHash::Sha256).toHex()
+            == "53616368fc9c2dd907fa1920a315845c608a473b33bd5bfb2b07ebf60472a8e8";
 }
 
 bool
 readDemo(const QByteArray &flash, Song &song)
 {
-    // Only the verified IC5 v1.15 image has this embedded DEMOVEGS.SVQ layout.
-    if (flash.size() != 1048576
-        || QCryptographicHash::hash(flash, QCryptographicHash::Sha256).toHex()
-            != "53616368fc9c2dd907fa1920a315845c608a473b33bd5bfb2b07ebf60472a8e8")
-        return false;
-    return readSvq(flash.mid(0x3a4c4, 185 + 9260 * 12), song);
+    return validFlash(flash) && readSvq(flash.mid(0x3a4c4, 185 + 9260 * 12), song);
 }
 
 bool
@@ -186,12 +205,29 @@ readSvq(const QByteArray &file, Song &song)
         return false;
     const auto length = qFromBigEndian<quint32>(p + 181);
     const int available = file.size() - prefix - 185;
-    if (length > unsigned(available) || length % 12 || length < 24
-        || (length != unsigned(available)
-            && (length + 6 != unsigned(available) || !file.endsWith(QByteArray::fromHex("000400000000")))))
+    if (length > unsigned(available) || length % 12 || length < 24)
+        return false;
+    // Save Song on v1.15 writes a length-prefixed two-byte footer.
+    const auto tail = available - length;
+    if (tail && !(prefix && tail == 4 && file.endsWith(QByteArray::fromHex("00020000")))
+        && !(tail == 6 && file.endsWith(QByteArray::fromHex("000400000000"))))
         return false;
     Song result;
     result.title = file.mid(prefix + 32, 16).trimmed().toStdString();
+    const auto enabled = qFromBigEndian<quint16>(p + 82);
+    const auto *outputs = p + 88;
+    int track = 0;
+    auto append = [&](Event event) {
+        if (!(enabled & (1 << track)))
+            return;
+        const auto route = outputs[track];
+        if (route == 0x81)
+            result.events.push_back(event);
+        if (route) {
+            event.port = route & 1;
+            result.events.push_back(std::move(event));
+        }
+    };
     p += 185;
     if (p[2] != 0x88 || p[length - 10] != 0x8f)
         return false;
@@ -203,15 +239,23 @@ readSvq(const QByteArray &file, Song &song)
         const auto value = qFromBigEndian<quint32>(p + 8);
         if (result.events.size() > maxEvents || (remaining && kind != 0x92))
             return false;
+        const bool channelMessage = kind >= 0x9a && kind <= 0x9e;
+        if (kind < 128 || channelMessage || kind == 0x91) {
+            // SV02 stores the MIDI channel in byte 3 and the Track Info index in byte 4.
+            track = p[4];
+            if (track >= 16 || (outputs[track] & ~0x81))
+                return false;
+        }
         if (kind < 128) {
-            if (p[4] >= 16 || p[5] >= 128 || p[6] >= 128 || value > unsigned(maxTick - tick))
+            if (p[3] >= 16 || p[5] >= 128 || p[6] >= 128 || value > unsigned(maxTick - tick))
                 return false;
-            result.events.push_back({tick, {uchar(0x90 | p[4]), p[2], p[5]}});
-            result.events.push_back({tick + int(value), {uchar(0x80 | p[4]), p[2], p[6]}});
-        } else if (kind == 0x9b || kind == 0x9c || kind == 0x9e) {
-            if (p[4] >= 16 || p[5] != ((kind & 15) << 4) + p[4] || p[6] >= 128 || (kind != 0x9c && p[7] >= 128))
+            append({tick, {uchar(0x90 | p[3]), p[2], p[5]}});
+            append({tick + int(value), {uchar(0x80 | p[3]), p[2], p[6]}});
+        } else if (channelMessage) {
+            const bool two = kind == 0x9c || kind == 0x9d;
+            if (p[3] >= 16 || p[5] != ((kind & 15) << 4) + p[3] || p[6] >= 128 || (!two && p[7] >= 128))
                 return false;
-            result.events.push_back({tick, {p + 5, p + (kind == 0x9c ? 7 : 8)}});
+            append({tick, {p + 5, p + (two ? 7 : 8)}});
         } else if (kind == 0x91) {
             if (value < 2 || value > CLAP_EVT_MAX_SYSEX_BYTES)
                 return false;
@@ -225,7 +269,7 @@ readSvq(const QByteArray &file, Song &song)
                 if (sysex.front() != 0xf0 || sysex.back() != 0xf7
                     || std::any_of(sysex.begin() + 1, sysex.end() - 1, [](uchar c) { return c >= 128; }))
                     return false;
-                result.events.push_back({tick, sysex});
+                append({tick, std::move(sysex)});
             }
         } else if (kind == 0x83)
             numerator = value;

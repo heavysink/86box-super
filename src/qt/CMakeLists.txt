@@ -194,6 +194,7 @@ add_library(ui STATIC
     qt_settingsinput.hpp
     qt_settingsinput.ui
     qt_rolandroms.cpp qt_rolandroms.hpp
+    qt_rolandconfig.cpp qt_rolandconfig.hpp qt_devicecontrols.hpp
     qt_settingssound.cpp
     qt_settingssound.hpp
     qt_settingssound.ui
@@ -424,6 +425,9 @@ if(DISCORD)
     )
 endif()
 
+if(MUNT)
+    target_compile_definitions(ui PRIVATE USE_MUNT)
+endif()
 if(SCC1)
     target_compile_definitions(ui PRIVATE USE_SCC1)
 endif()
@@ -797,14 +801,26 @@ if(BUILD_TESTING)
     add_executable(sc55_panel_tests
         ../../tests/qt/sc55_panel_test.cpp
         ../../tests/qt/roland_roms_test.cpp qt_rolandroms.cpp
+        ../../tests/qt/roland_config_test.cpp
+        qt_rolandconfig.cpp qt_rolandconfig.hpp qt_filefield.cpp qt_filefield.hpp qt_filefield.ui
         qt_midipanel.cpp qt_midilcd.cpp qt_midilcd.hpp
         ../sound/midi_lcd.c ../sound/midi_lcd_mt32.c ../sound/midi_lcd_sc55.c
         ../video/char_lcd.c
     )
+    if(MUNT)
+        target_compile_definitions(sc55_panel_tests PRIVATE USE_MUNT)
+        if(MUNT_EXTERNAL)
+            pkg_check_modules(MT32EMU REQUIRED IMPORTED_TARGET mt32emu)
+            target_link_libraries(sc55_panel_tests PRIVATE PkgConfig::MT32EMU)
+        else()
+            target_link_libraries(sc55_panel_tests PRIVATE mt32emu)
+        endif()
+    endif()
     if(SOUNDCANVAS)
         target_compile_definitions(sc55_panel_tests PRIVATE USE_SOUNDCANVAS)
         target_sources(sc55_panel_tests PRIVATE qt_mc80.cpp qt_mc80_song.cpp qt_mc80_drive.cpp qt_mc80_floppy.cpp
-            ../sound/midi_mc80.cpp ../sound/clap/clap_event_list.c ../../tests/qt/mc80_test.cpp)
+            ../sound/midi_mc80.cpp ../sound/mc80_firmware.cpp
+            ../sound/clap/clap_event_list.c ../../tests/qt/mc80_test.cpp)
     endif()
     target_include_directories(sc55_panel_tests PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}

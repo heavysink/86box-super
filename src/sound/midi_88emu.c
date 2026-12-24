@@ -154,22 +154,45 @@ emu88_match(const clap_plugin_info_t *info, void *priv)
     return 1;
 }
 
-static void
-emu88_set_rom_path(const char *path)
+/* The plugin reads its search path in init. Restore the caller's environment
+   before returning, including on failure and when switching to defaults. */
+static clap_host_instance_t *
+emu88_load(const char *library, const char *id, const char *path)
 {
-    if (!path || !path[0])
-        return;
+    if (!path || !*path)
+        return clap_host_load_plugin(library, id);
 
-    /* The plugin carries its own C runtime, which copies the environment
-       when the library loads, so this has to happen before that. */
 #ifdef _WIN32
+    const wchar_t *key = L"EMU88_ROM_PATH";
     wchar_t wpath[1024];
-
-    if (MultiByteToWideChar(CP_UTF8, 0, path, -1, wpath, sizeof(wpath) / sizeof(wpath[0])) > 0)
-        SetEnvironmentVariableW(L"EMU88_ROM_PATH", wpath);
+    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wpath, 1024))
+        return NULL;
+    DWORD size = GetEnvironmentVariableW(key, NULL, 0);
+    wchar_t *saved = size ? calloc(size, sizeof(wchar_t)) : NULL;
+    if ((size && (!saved || GetEnvironmentVariableW(key, saved, size) >= size)) ||
+        !SetEnvironmentVariableW(key, wpath)) {
+        free(saved);
+        return NULL;
+    }
 #else
-    setenv("EMU88_ROM_PATH", path, 1);
+    const char *key = "EMU88_ROM_PATH";
+    const char *original = getenv(key);
+    char *saved = original ? strdup(original) : NULL;
+    if ((original && !saved) || setenv(key, path, 1)) {
+        free(saved);
+        return NULL;
+    }
 #endif
+    clap_host_instance_t *instance = clap_host_load_plugin(library, id);
+#ifdef _WIN32
+    int restored = SetEnvironmentVariableW(key, saved);
+#else
+    int restored = (saved ? setenv(key, saved, 1) : unsetenv(key)) == 0;
+#endif
+    free(saved);
+    if (!restored)
+        always_log("88emu: Could not restore EMU88_ROM_PATH.\n");
+    return instance;
 }
 
 void
@@ -319,9 +342,7 @@ emu88_init(UNUSED(const device_t *info))
         return NULL;
     }
 
-    emu88_set_rom_path(device_get_config_string("rom_path"));
-
-    data->clap_inst = clap_host_load_plugin(find.lib_path, id);
+    data->clap_inst = emu88_load(find.lib_path, id, device_get_config_string("rom_path"));
     const int mt32 = !strcmp(emu88_models[model].id, "mt321x") || !strcmp(emu88_models[model].id, "mt322x");
     if (mt32) {
         data->mt32 = clap_host_get_extension(data->clap_inst, EMU88_EXT_MT32_BOOT, &data->plugin);

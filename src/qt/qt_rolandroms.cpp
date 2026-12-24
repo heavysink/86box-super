@@ -12,12 +12,15 @@
 #include <QVector>
 #include <86box/ini.h>
 #include <86box/config.h>
+#ifdef USE_MUNT
+#    include <mt32emu/c_interface/c_interface.h>
+#endif
 
 namespace RolandRoms {
 // Standard raw images from 88emu's checksum.txt. Shared chips count once
 // per model. Model indices follow the append-only table in midi_88emu.c.
 enum Sc55Firmware : unsigned {
-    V100 = 1, V110 = 2, V120_121 = 4, V200 = 8
+    V100 = 1, V110 = 2, V120 = 4, V121 = 8, V200 = 16
 };
 
 const std::vector<PluginChip> emu88Chips = {
@@ -47,11 +50,11 @@ const std::vector<PluginChip> emu88Chips = {
     {  1048576, "64747d3d5163ddb788abd0ca2550be1329b878dbe8e00a8f3844d56e1e730667", { { 12, "sc88pro_control.bin" }, { 13, "sc88pro_control.bin" } } },
     {  1048576, "07ef4e8e3862678a7bbd5ae433221bb29d5d0dcff9c9aed96e112c1c5f1355a5", { { 12, "sc88pro_control.bin" } } },
     {  1048576, "3ec2debff349db12c5c49e7176b5ba9c91ecab6573cdfcf4b9ec6e5c78523c80", { { 12, "sc88pro_control.bin" } } },
-    {  8388608, "3c6a96298e0de126c885f7111c62c8cce6afe8e446d86f5d57624c9540506212", { { 12, "sc88pro_wave0.bin" }, { 13, "sc88pro_wave0.bin" }, { 14, "vegspro_wave0.bin" }, { 15, "sc88pro_wave0.bin" } } },
-    {  8388608, "42bcbba9506a667c26bed3ed02afb1f0c1d2c1a132af3f11ab439fd28aa16ae6", { { 12, "sc88pro_wave1.bin" }, { 13, "sc88pro_wave1.bin" }, { 14, "vegspro_wave1.bin" }, { 15, "sc88pro_wave1.bin" } } },
-    {  4194304, "db40d8624fceec5af4883dd2ff93c9a47acfdb3b7aed677a2eddb046db3a2a03", { { 12, "sc88pro_wave2.bin" }, { 13, "sc88pro_wave2.bin" }, { 14, "vegspro_wave2.bin" }, { 15, "sc88pro_wave2.bin" } } },
-    {  1048576, "ce02abff103b7226d748a5a12e3d81bfc7723cf9819b650dadca7c3583e3e3b7", { { 14, "vegspro_control.bin" } } },
-    {  1048576, "8922dfa3262f70fbe05a29c6ddd3740b8d26212b1b51e809d8c7546969fa69b6", { { 14, "vegspro_control.bin" } } },
+    {  8388608, "3c6a96298e0de126c885f7111c62c8cce6afe8e446d86f5d57624c9540506212", { { 12, "sc88pro_wave0.bin" }, { 13, "sc88pro_wave0.bin" }, { 29, "vegspro_wave0.bin" }, { 15, "sc88pro_wave0.bin" } } },
+    {  8388608, "42bcbba9506a667c26bed3ed02afb1f0c1d2c1a132af3f11ab439fd28aa16ae6", { { 12, "sc88pro_wave1.bin" }, { 13, "sc88pro_wave1.bin" }, { 29, "vegspro_wave1.bin" }, { 15, "sc88pro_wave1.bin" } } },
+    {  4194304, "db40d8624fceec5af4883dd2ff93c9a47acfdb3b7aed677a2eddb046db3a2a03", { { 12, "sc88pro_wave2.bin" }, { 13, "sc88pro_wave2.bin" }, { 29, "vegspro_wave2.bin" }, { 15, "sc88pro_wave2.bin" } } },
+    {  1048576, "ce02abff103b7226d748a5a12e3d81bfc7723cf9819b650dadca7c3583e3e3b7", { { 29, "vegspro_control.bin" } } },
+    {  1048576, "8922dfa3262f70fbe05a29c6ddd3740b8d26212b1b51e809d8c7546969fa69b6", { { 29, "vegspro_control.bin" } } },
     {   524288, "4c3d528b6d6a878a49563f669a480ecf48cd7d69446dac1a8f35601427788624", { { 13, "sk88pro_program.bin" } } },
     {   524288, "aac4315b20182efcd68a619cdc26394c5e8242a1b2e00f6ca4471d04c8a365da", { { 13, "sk88pro_program.bin" } } },
     {  2097152, "e5e9f788ad3e33b7e54b785df101705b0db7a2305c8f022713c3505657b03515", { { 15, "sc880_control.bin" } } },
@@ -77,9 +80,9 @@ const std::vector<PluginChip> emu88Chips = {
     {   262144, "03517ac0a3b1ad8b69a1a4ee045e0c21da0170027bd1ba1bd3cf72cd017bbe6a", { { 2, "sc55st_program.bin" } } },
     {  2097152, "c6429e21b9b3a02fbd68ef0b2053668433bee0bccd537a71841bc70b8874243b", { { 1, "sc55mk2_wave0.bin" }, { 2, "sc55st_wave0.bin" }, { 5, "scb55_wave0.bin" }, { 8, "sc155mk2_wave0.bin" } } },
     {  1048576, "5b753f6cef4cfc7fcafe1430fecbb94a739b874e55356246a46abe24097ee491", { { 1, "sc55mk2_wave1.bin" }, { 2, "sc55st_wave1.bin" }, { 3, "scc1a_wave2.bin" }, { 4, "cm300_wave2.bin" }, { 5, "scb55_wave1.bin" }, { 8, "sc155mk2_wave1.bin" } } },
-    {    32768, "7e1bacd1d7c62ed66e465ba05597dcd60dfc13fc23de0287fdbce6cf906c6544", { { 0, "sc55mk1_internal.bin", V120_121 } } },
-    {   262144, "effc6132d68f7e300aaef915ccdd08aba93606c22d23e580daf9ea6617913af1", { { 0, "sc55mk1_program.bin", V120_121 } } },
-    {   262144, "22ce6ca59e6332143b335525e81fab501ea6fccce4b7e2f3bfc2cc8bf6612ff6", { { 0, "sc55mk1_program.bin", V120_121 } } },
+    {    32768, "7e1bacd1d7c62ed66e465ba05597dcd60dfc13fc23de0287fdbce6cf906c6544", { { 0, "sc55mk1_internal.bin", V120 | V121 } } },
+    {   262144, "effc6132d68f7e300aaef915ccdd08aba93606c22d23e580daf9ea6617913af1", { { 0, "sc55mk1_program.bin", V121 } } },
+    {   262144, "22ce6ca59e6332143b335525e81fab501ea6fccce4b7e2f3bfc2cc8bf6612ff6", { { 0, "sc55mk1_program.bin", V120 } } },
     {    32768, "24a65c97cdbaa847d6f59193523ce63c73394b4b693a6517ee79441f2fb8a3ee", { { 0, "sc55mk1_internal.bin", V200 }, { 7, "sc155_internal.bin" } } },
     {   262144, "f5dac35d450ab986570a209dff3816eec75cee669e161f54b51224b467dd0bcc", { { 0, "sc55mk1_program.bin", V200 } } },
     {    32768, "2fe88ec39f3ef4b1de8cdf74527419467975c47f7aacfcd07605e01d54bd89b5", { { 0, "sc55mk1_internal.bin", V110 } } },
@@ -132,9 +135,85 @@ pathError(const QString &folder, bool emu88)
     return {};
 }
 
+QString
+scanRootError(const QString &folder)
+{
+    const auto error = pathError(folder, false);
+    if (!error.isEmpty())
+        return error;
+    const QFileInfo dir(folder);
+    if (!dir.isAbsolute() || !dir.isDir() || !dir.isReadable())
+        return QCoreApplication::translate("RolandRoms", "Choose a readable folder using an absolute path.");
+    return {};
+}
+
+QString
+Match::pathError() const
+{
+    for (const auto &path : { folder, control, pcm, controlB }) {
+        const auto error = RolandRoms::pathError(path, device == "88emu");
+        if (!error.isEmpty())
+            return error;
+    }
+    if (control.isEmpty() != pcm.isEmpty() || (control.isEmpty() && !controlB.isEmpty()))
+        return QCoreApplication::translate("RolandRoms", "Incomplete Munt ROM set");
+    return {};
+}
+
+#ifdef USE_MUNT
+static QString
+muntDevice(const QByteArray &id)
+{
+    if (id.startsWith("ctrl_mt32_2_"))
+        return "mt32_new";
+    if (id.startsWith("ctrl_mt32_"))
+        return "mt32";
+    if (id.startsWith("ctrl_cm32ln_"))
+        return "cm32ln";
+    return id.startsWith("ctrl_cm32l_") ? "cm32l" : QString();
+}
+
+static QByteArray
+identifyMunt(const QFileInfo &file, QString *revision = nullptr)
+{
+    const auto size = file.size();
+    if (!file.isFile() || file.isSymLink() || size < 32768 || size > 1048576 || (size & (size - 1)))
+        return {};
+    mt32emu_rom_info rom{};
+    if (mt32emu_identify_rom_file(&rom, file.absoluteFilePath().toUtf8().constData(), nullptr) != MT32EMU_RC_OK)
+        return {};
+    if (revision && rom.control_rom_id)
+        *revision = QString::fromUtf8(rom.control_rom_description).section(' ', -1);
+    return rom.control_rom_id ? rom.control_rom_id : rom.pcm_rom_id;
+}
+#endif
+
+bool
+Match::verifyMunt() const
+{
+#ifdef USE_MUNT
+    QString actual;
+    const auto id = identifyMunt(QFileInfo(control), &actual);
+    if (muntDevice(id) != device || actual != revision || id.endsWith("_b"))
+        return false;
+    if (id.endsWith("_a") ? controlB.isEmpty() || identifyMunt(QFileInfo(controlB)) != id.left(id.size() - 1) + "b"
+                          : !controlB.isEmpty())
+        return false;
+    return identifyMunt(QFileInfo(pcm)) == (device.startsWith("mt32") ? "pcm_mt32" : "pcm_cm32l");
+#else
+    return false;
+#endif
+}
+
 bool
 Match::changed(const char *section) const
 {
+    if (storesRevision() && revision != QString::fromUtf8(config_get_string(section, "rom_revision", nullptr)))
+        return true;
+    if (isMunt())
+        return control != QString::fromUtf8(config_get_string(section, "control_rom", nullptr)) ||
+               controlB != QString::fromUtf8(config_get_string(section, "control_rom_b", nullptr)) ||
+               pcm != QString::fromUtf8(config_get_string(section, "pcm_rom", nullptr));
     return folder != QString::fromUtf8(config_get_string(section, "rom_path", nullptr)) ||
            (model >= 0 && model != config_get_int(section, "model", 0)) ||
            (gain >= 0 && gain != config_get_int(section, "output_gain", 100));
@@ -143,9 +222,16 @@ Match::changed(const char *section) const
 void
 Match::save(const char *section) const
 {
-    if (!changed(section) || !pathError(folder, model >= 0).isEmpty())
+    if (!changed(section) || !pathError().isEmpty())
         return;
-    config_set_string(section, "rom_path", folder.toUtf8().constData());
+    if (storesRevision())
+        config_set_string(section, "rom_revision", revision.toUtf8().constData());
+    if (isMunt()) {
+        config_set_string(section, "control_rom_b", controlB.toUtf8().constData());
+        config_set_string(section, "control_rom", control.toUtf8().constData());
+        config_set_string(section, "pcm_rom", pcm.toUtf8().constData());
+    } else if (device != "soundcanvas")
+        config_set_string(section, "rom_path", folder.toUtf8().constData());
     if (model >= 0)
         config_set_int(section, "model", model);
     if (gain >= 0)
@@ -170,7 +256,7 @@ struct Inventory {
             it.value().clear(); // Conflicting names would make selection depend on path order.
     }
 
-    bool supports(const Requirements &chips) const
+    unsigned supportedRevisions(const Requirements &chips) const
     {
         unsigned compatible = ~0u;
         for (auto slot = chips.cbegin(); slot != chips.cend(); ++slot) {
@@ -187,7 +273,7 @@ struct Inventory {
             if (!compatible)
                 return false;
         }
-        return true;
+        return compatible;
     }
 };
 
@@ -237,6 +323,10 @@ scan(const QString &root, const std::vector<RolandRomSet> &native, const std::ve
     constexpr int maxDepth = 6;
     constexpr int maxEntries = 50000;
     QList<Match> results;
+#ifdef USE_MUNT
+    QMap<QByteArray, QString> muntFiles;
+    QMap<QByteArray, QString> revisions;
+#endif
     QVector<Folder> folders{ { QDir(root).absolutePath(), -1, {}, {} } };
     for (int i = 0; i < folders.size(); ++i) {
         if (QThread::currentThread()->isInterruptionRequested())
@@ -259,6 +349,18 @@ scan(const QString &root, const std::vector<RolandRomSet> &native, const std::ve
                     local.entries = maxEntries + 1; // 88emu follows directory links we cannot verify.
                 continue;
             }
+#ifdef USE_MUNT
+            // Munt identifies chips by content. Old and new MT-32 controls share the same PCM.
+            QString revision;
+            const auto id = identifyMunt(info, &revision);
+            if (!id.isEmpty()) {
+                const auto file = info.absoluteFilePath();
+                if (!muntFiles.contains(id) || file.size() < muntFiles.value(id).size())
+                    muntFiles.insert(id, file);
+                if (!revision.isEmpty())
+                    revisions.insert(id, revision);
+            }
+#endif
             if (!info.isFile() || !known.contains(info.size()))
                 continue;
 
@@ -308,6 +410,26 @@ scan(const QString &root, const std::vector<RolandRomSet> &native, const std::ve
         }
     }
 
+#ifdef USE_MUNT
+    for (auto it = revisions.cbegin(); it != revisions.cend(); ++it) {
+        const auto id = it.key();
+        if (id.endsWith("_b"))
+            continue;
+        QString second;
+        if (id.endsWith("_a")) {
+            const auto base = id.left(id.size() - 2);
+            second = muntFiles.value(base + "_b");
+            if (second.isEmpty() || muntFiles.contains(base))
+                continue;
+        }
+        const auto device = muntDevice(id);
+        if (device.isEmpty())
+            continue;
+        const auto pcm = muntFiles.value(device.startsWith("mt32") ? "pcm_mt32" : "pcm_cm32l");
+        if (!pcm.isEmpty())
+            results.append({ device, it.value(), {}, -1, -1, muntFiles.value(id), pcm, second });
+    }
+#endif
     if (plugin.empty())
         return results;
 
@@ -317,12 +439,22 @@ scan(const QString &root, const std::vector<RolandRomSet> &native, const std::ve
         const auto &inventory = folder.reachable;
         if (inventory.entries <= maxEntries && !inventory.hashes.isEmpty()) {
             for (auto model = required.cbegin(); model != required.cend(); ++model) {
-                if (folder.completeBelow.contains(model.key()) || !inventory.supports(model.value()))
+                if (folder.completeBelow.contains(model.key()))
                     continue;
-                results.append({ "88emu", {}, folder.path, model.key() });
-                // MC-80EX uses the same four chips as the standalone VE-GS Pro.
-                if (model.key() == 14)
-                    results.append({ "88emu", {}, folder.path, 29 });
+                const unsigned revisions = inventory.supportedRevisions(model.value());
+                if (!revisions)
+                    continue;
+                QString revision;
+                if (model.key() == 0) {
+                    switch (revisions) {
+                        case V100: revision = "v1.00"; break;
+                        case V110: revision = "v1.10"; break;
+                        case V120: revision = "v1.20"; break;
+                        case V121: revision = "v1.21"; break;
+                        case V200: revision = "v2.00"; break;
+                    }
+                }
+                results.append({ "88emu", revision, folder.path, model.key() });
                 folder.completeBelow.insert(model.key());
             }
         }

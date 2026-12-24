@@ -10,11 +10,22 @@ struct Match {
     QString device;
     QString revision;
     QString folder;
-    int model = -1; // 88emu config index, or -1 for a native output
+    int model = -1; // Plugin model index, or -1 for a built-in output
     int gain = -1;  // Keep the configured output gain until edited.
+
+    QString control, pcm, controlB; // Older MT-32 control ROMs can be split across two chips.
+    bool isMunt() const { return device.startsWith("mt32") || device.startsWith("cm32"); }
+    bool storesRevision() const { return isMunt() || device == "scc1" || device == "88emu"; }
+    QString pathError() const;
+    bool verifyMunt() const;
 
     bool changed(const char *section) const;
     void save(const char *section) const;
+};
+
+struct ScanCache {
+    QString root;
+    QList<Match> matches;
 };
 
 struct PluginChip {
@@ -31,6 +42,7 @@ struct PluginChip {
 extern const std::vector<PluginChip> emu88Chips;
 
 QString pathError(const QString &folder, bool emu88);
+QString scanRootError(const QString &folder);
 QList<Match> scan(const QString &root, const std::vector<RolandRomSet> &native,
                   const std::vector<PluginChip> &plugin = emu88Chips);
 }

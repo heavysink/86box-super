@@ -13,8 +13,6 @@ extern "C" {
 struct _device_;
 }
 
-namespace RolandRoms { struct Match; }
-
 namespace Ui {
 class DeviceConfig;
 }
@@ -31,8 +29,7 @@ public:
     ~DeviceConfig() override;
 
     static int     ConfigureDevice(const _device_ *device, int instance = 0,
-                                   Settings *settings = qobject_cast<Settings *>(Settings::settings),
-                                   RolandRoms::Match *pendingRom = nullptr);
+                                   Settings *settings = qobject_cast<Settings *>(Settings::settings));
     static QString DeviceName(const _device_ *device, const char *internalName = nullptr, int bus = 0);
     static QString MouseName(int mouseId, int machineId);
 

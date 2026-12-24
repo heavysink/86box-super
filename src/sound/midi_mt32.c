@@ -8,6 +8,8 @@
 
 #include <86box/86box.h>
 #include <86box/device.h>
+#include <86box/ini.h>
+#include <86box/config.h>
 #include <86box/mem.h>
 #include <86box/midi.h>
 #include <86box/midi_lcd.h>
@@ -121,7 +123,39 @@ static const mt32emu_report_handler_i handler_mt32  = { .v1 = &handler_mt32_v1 }
 static const mt32emu_report_handler_i handler_cm32l = { .v1 = &handler_cm32l_v1 };
 
 static mt32emu_context context         = NULL;
-static int             roms_present[4] = { -1, -1, -1, -1 };
+typedef struct {
+    const char *control, *pcm, *second;
+} mt32_roms_t;
+
+static const mt32_roms_t packaged[] = {
+    { MT32_OLD_CTRL_ROM, MT32_OLD_PCM_ROM, NULL },
+    { MT32_NEW_CTRL_ROM, MT32_NEW_PCM_ROM, NULL },
+    { CM32L_CTRL_ROM, CM32L_PCM_ROM, NULL },
+    { CM32LN_CTRL_ROM, CM32LN_PCM_ROM, NULL }
+};
+
+static mt32_roms_t
+mt32_roms(const device_t *info)
+{
+    const char *control = config_get_string(info->name, "control_rom", NULL);
+    if (!control || !*control)
+        return packaged[info->local];
+    return (mt32_roms_t) { control, config_get_string(info->name, "pcm_rom", NULL),
+                          config_get_string(info->name, "control_rom_b", NULL) };
+}
+
+static int
+mt32_present(mt32_roms_t roms)
+{
+    return rom_present(roms.control) && rom_present(roms.pcm) &&
+           (!roms.second || !*roms.second || rom_present(roms.second));
+}
+
+int
+mt32_packaged_available(const device_t *info)
+{
+    return mt32_present(packaged[info->local]);
+}
 
 mt32emu_return_code
 mt32_check(UNUSED(const char *func), mt32emu_return_code ret, mt32emu_return_code expected)
@@ -132,36 +166,30 @@ mt32_check(UNUSED(const char *func), mt32emu_return_code ret, mt32emu_return_cod
     return 1;
 }
 
-int
+extern const device_t mt32_old_device, mt32_new_device, cm32l_device, cm32ln_device;
+
+static int
 mt32_old_available(void)
 {
-    if (roms_present[0] < 0)
-        roms_present[0] = (rom_present(MT32_OLD_CTRL_ROM) && rom_present(MT32_OLD_PCM_ROM));
-    return roms_present[0];
+    return mt32_present(mt32_roms(&mt32_old_device));
 }
 
-int
+static int
 mt32_new_available(void)
 {
-    if (roms_present[1] < 0)
-        roms_present[1] = (rom_present(MT32_NEW_CTRL_ROM) && rom_present(MT32_NEW_PCM_ROM));
-    return roms_present[1];
+    return mt32_present(mt32_roms(&mt32_new_device));
 }
 
-int
+static int
 cm32l_available(void)
 {
-    if (roms_present[2] < 0)
-        roms_present[2] = (rom_present(CM32L_CTRL_ROM) && rom_present(CM32L_PCM_ROM));
-    return roms_present[2];
+    return mt32_present(mt32_roms(&cm32l_device));
 }
 
-int
+static int
 cm32ln_available(void)
 {
-    if (roms_present[3] < 0)
-        roms_present[3] = (rom_present(CM32LN_CTRL_ROM) && rom_present(CM32LN_PCM_ROM));
-    return roms_present[3];
+    return mt32_present(mt32_roms(&cm32ln_device));
 }
 
 static thread_t   *thread_h    = NULL;
@@ -481,11 +509,11 @@ mt32_sysex(uint8_t *data, unsigned int len)
 }
 
 static int
-mt32_open(const char *control_rom, const char *pcm_rom)
+mt32_open(mt32_roms_t roms, int mt32)
 {
     char fn[512];
 
-    panel.active = strstr(control_rom, "MT32_CONTROL.ROM") != NULL;
+    panel.active = mt32;
     panel.held = 0;
     panel.knob = 100;
     panel.adc = 255;
@@ -494,9 +522,12 @@ mt32_open(const char *control_rom, const char *pcm_rom)
     if (!context)
         return 0;
 
-    if (rom_getfile(control_rom, fn, sizeof(fn)) &&
-        mt32emu_add_rom_file(context, fn) == MT32EMU_RC_ADDED_CONTROL_ROM &&
-        rom_getfile(pcm_rom, fn, sizeof(fn)) &&
+    mt32emu_return_code rc = MT32EMU_RC_ROM_NOT_IDENTIFIED;
+    if (roms.second && *roms.second)
+        rc = mt32emu_merge_and_add_rom_files(context, roms.control, roms.second);
+    else if (rom_getfile(roms.control, fn, sizeof(fn)))
+        rc = mt32emu_add_rom_file(context, fn);
+    if (rc == MT32EMU_RC_ADDED_CONTROL_ROM && roms.pcm && rom_getfile(roms.pcm, fn, sizeof(fn)) &&
         mt32emu_add_rom_file(context, fn) == MT32EMU_RC_ADDED_PCM_ROM &&
         mt32emu_open_synth(context) == MT32EMU_RC_OK)
         return 1;
@@ -506,12 +537,12 @@ mt32_open(const char *control_rom, const char *pcm_rom)
     return 0;
 }
 
-void *
-mt32emu_init(char *control_rom, char *pcm_rom)
+static void *
+mt32emu_init(const device_t *info)
 {
     midi_device_t *dev;
 
-    if (!mt32_open(control_rom, pcm_rom))
+    if (!mt32_open(mt32_roms(info), info == &mt32_old_device || info == &mt32_new_device))
         return NULL;
 
     /* Keep the timing of the guest's MIDI events. Serialising a burst of
@@ -560,30 +591,6 @@ mt32emu_init(char *control_rom, char *pcm_rom)
     thread_reset_event(start_event);
 
     return dev;
-}
-
-void *
-mt32_old_init(UNUSED(const device_t *info))
-{
-    return mt32emu_init(MT32_OLD_CTRL_ROM, MT32_OLD_PCM_ROM);
-}
-
-void *
-mt32_new_init(UNUSED(const device_t *info))
-{
-    return mt32emu_init(MT32_NEW_CTRL_ROM, MT32_NEW_PCM_ROM);
-}
-
-void *
-cm32l_init(UNUSED(const device_t *info))
-{
-    return mt32emu_init(CM32L_CTRL_ROM, CM32L_PCM_ROM);
-}
-
-void *
-cm32ln_init(UNUSED(const device_t *info))
-{
-    return mt32emu_init(CM32LN_CTRL_ROM, CM32LN_PCM_ROM);
 }
 
 void
@@ -693,7 +700,7 @@ const device_t mt32_old_device = {
     .internal_name = "mt32",
     .flags         = 0,
     .local         = 0,
-    .init          = mt32_old_init,
+    .init          = mt32emu_init,
     .close         = mt32_close,
     .reset         = NULL,
     .available     = mt32_old_available,
@@ -706,8 +713,8 @@ const device_t mt32_new_device = {
     .name          = "Roland MT-32 (New) Emulation",
     .internal_name = "mt32_new",
     .flags         = 0,
-    .local         = 0,
-    .init          = mt32_new_init,
+    .local         = 1,
+    .init          = mt32emu_init,
     .close         = mt32_close,
     .reset         = NULL,
     .available     = mt32_new_available,
@@ -720,8 +727,8 @@ const device_t cm32l_device = {
     .name          = "Roland CM-32L Emulation",
     .internal_name = "cm32l",
     .flags         = 0,
-    .local         = 0,
-    .init          = cm32l_init,
+    .local         = 2,
+    .init          = mt32emu_init,
     .close         = mt32_close,
     .reset         = NULL,
     .available     = cm32l_available,
@@ -734,8 +741,8 @@ const device_t cm32ln_device = {
     .name          = "Roland CM-32LN Emulation",
     .internal_name = "cm32ln",
     .flags         = 0,
-    .local         = 0,
-    .init          = cm32ln_init,
+    .local         = 3,
+    .init          = mt32emu_init,
     .close         = mt32_close,
     .reset         = NULL,
     .available     = cm32ln_available,

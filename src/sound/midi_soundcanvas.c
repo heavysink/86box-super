@@ -187,6 +187,22 @@ midi_clap_scan(int (*fn)(const clap_plugin_info_t *info, void *priv), void *priv
     return ret;
 }
 
+/* Bit zero is automatic detection. Other bits use the saved model numbers. */
+static int
+sc_model_mask(const clap_plugin_info_t *info)
+{
+    if (!is_sc_plugin(info))
+        return 0;
+    int mask = 1;
+    for (unsigned i = 0; i < NUM_MODELS; i++) {
+        const sc_model_t *model = &sc_models[i];
+        if (str_icontains(info->name, "mk2") == str_icontains(model->label, "mk2") &&
+            str_icontains(info->name, model->version))
+            mask |= 1 << (i + 1);
+    }
+    return mask;
+}
+
 typedef struct {
     int      soundcanvas;
     uint64_t models;
@@ -196,7 +212,7 @@ static int
 collect_outputs(const clap_plugin_info_t *info, void *priv)
 {
     clap_outputs_t *outputs = priv;
-    outputs->soundcanvas |= is_sc_plugin(info);
+    outputs->soundcanvas |= sc_model_mask(info);
     outputs->models |= emu88_model_mask(info->id);
     return 0;
 }
@@ -219,19 +235,10 @@ static int
 find_sc_plugin(const clap_plugin_info_t *info, void *priv)
 {
     sc_find_t *find = priv;
-    if (!is_sc_plugin(info))
+    if (!(sc_model_mask(info) & (1 << (find ? find->model + 1 : 0))))
         return 0;
     if (!find)
         return 1;
-
-    scanvas_log(scdev.log, "CLAP plugin name: %s, version: %s\n", info->name, info->version);
-    if (find->model >= 0 && find->model < (int) NUM_MODELS) {
-        const sc_model_t *m = &sc_models[find->model];
-        scanvas_log(scdev.log, "CLAP plugin check: label: %s, version: %s\n", m->label, m->version);
-        if (str_icontains(info->name, "mk2") != str_icontains(m->label, "mk2") ||
-            !str_icontains(info->name, m->version))
-            return 0;
-    }
     find->plugin = *info;
     return 1;
 }

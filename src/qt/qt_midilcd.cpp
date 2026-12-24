@@ -102,8 +102,10 @@ MidiLcdWindow::poll()
         placePanel();
 
     if (lcd.type == type && lcd.serial == serial) {
-        if (type == MIDI_LCD_MC80EX)
+#ifdef USE_SOUNDCANVAS
+        if (type == MIDI_LCD_MC80EX && static_cast<Mc80Panel *>(panel)->needsUpdate())
             panel->update();
+#endif
         return;
     }
     type   = lcd.type;

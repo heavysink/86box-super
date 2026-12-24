@@ -49,6 +49,12 @@ opt in with local files.
 
 - For bundled Munt, build `mt32_panel_tests` and set `MT32_ROM_DIR` to the
   directory containing [the 1.07 ROM pair](../doc/hardware/roland-mt32.md#munt).
+- For `MT32.SplitROM`, set `MT32_CONTROL_A` and `MT32_CONTROL_B` to the two
+  matching control chips and `MT32_PCM` to the complete PCM image.
+- Run `sc55_panel_tests --gtest_filter='RolandConfig.*:RolandRoms.*'` with
+  `QT_QPA_PLATFORM=offscreen` for the selector and scanner. On Linux with
+  Sound Canvas enabled, `roland_plugin_tests` checks revision matching and
+  the temporary ROM search path without requiring a plugin.
 - On Linux, build `mt32_88emu_tests`, set `EMU88_MT32_PLUGIN` to the absolute
   path of your [patched .clap file](../doc/hardware/roland-mt32.md#88emu)
   and `EMU88_ROM_PATH` to the parent of the 1.07 `mt32old` folder. This

@@ -32,6 +32,11 @@ int ini_section_get_int(ini_section_t section, const char *name, int def)
     const char *value = ini_section_get_string(section, name, nullptr);
     return value ? QByteArray(value).toInt() : def;
 }
+int ini_section_get_hex16(ini_section_t section, const char *name, int def)
+{
+    const char *value = ini_section_get_string(section, name, nullptr);
+    return value ? QByteArray(value).toInt(nullptr, 16) : def;
+}
 void ini_section_set_string(ini_section_t section, const char *name, const char *value)
 {
     (*static_cast<Section *>(section))[name] = value;

@@ -23,6 +23,7 @@ public:
     ~SettingsSound();
 
     int  changed();
+    bool validateMidiOutput();
 
     void restore();
     void save(int soft);
@@ -59,7 +60,6 @@ private slots:
 
     void on_comboBoxMidiOut_currentIndexChanged(int index);
     void on_pushButtonConfigureMidiOut_clicked();
-    void on_pushButtonRolandRoms_clicked();
 
     void on_comboBoxMidiIn_currentIndexChanged(int index);
     void on_pushButtonConfigureMidiIn_clicked();
@@ -86,7 +86,12 @@ private:
     bool standaloneMpuEnabled() const;
     void updateMpu401Enabled();
     int mpu401Enabled;
-    uint64_t installed88 = 0;
+    bool needsRolandModel() const;
+    void configureRoland();
+    int rolandRow = -1;
+    int rolandOutput = 0;
+    QMap<int, QMap<QByteArray, int>> rolandOptions;
+    RolandRoms::ScanCache scanCache;
     QMap<int, RolandRoms::Match> pendingRoms;
     int midiOutCurrent;
     int midiInCurrent;

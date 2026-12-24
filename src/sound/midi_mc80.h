@@ -6,6 +6,7 @@
 #define EMU88_MC80EX 29
 
 #ifdef __cplusplus
+#include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -38,7 +39,9 @@ struct Display {
     int speed() const { return bpm ? 60000000 / bpm : tempo; }
 };
 
+class Firmware;
 struct Sequencer : Display {
+    std::shared_ptr<Firmware> firmware;
     std::string folder;
     Song song;
     std::vector<Song> chain;
@@ -47,9 +50,10 @@ struct Sequencer : Display {
     unsigned recordedBytes = 0;
     size_t next = 0;
     int phase = 0;
-    uint32_t sounding = 0, silence = 0;
+    uint32_t sounding = 0, sustain = 0, silence = 0;
 
     void setBpm(int bpm);
+    void setFirmware(std::shared_ptr<Firmware> engine);
     void stop();
     void rewind();
     void silenceMuted();

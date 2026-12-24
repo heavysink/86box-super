@@ -18,17 +18,11 @@
 #include <cstdio>
 #include <cstring>
 #include <vector>
-#include <memory>
-#include <QDialogButtonBox>
 #include <QDir>
-#include <QHeaderView>
-#include <QLineEdit>
 #include <QSettings>
 #include <QSignalBlocker>
 #include <QStandardPaths>
-#include <QThread>
-#include <QTreeWidget>
-#include "qt_filefield.hpp"
+#include "qt_rolandconfig.hpp"
 
 extern "C" {
 #include <86box/86box.h>
@@ -63,9 +57,8 @@ SettingsSound::SettingsSound(QWidget *parent)
 {
     inMachineChange = true;
     ui->setupUi(this);
-#if !defined(USE_SCC1) && !defined(USE_SOUNDCANVAS)
-    ui->pushButtonRolandRoms->hide();
-#endif
+    ui->labelRolandModel->setTextFormat(Qt::PlainText);
+    ui->labelRolandModel->hide();
     connect(ui->comboBoxAudioInputDevice, &QComboBox::currentTextChanged,
             ui->comboBoxAudioInputDevice, &QComboBox::setToolTip);
 
@@ -81,6 +74,8 @@ SettingsSound::SettingsSound(QWidget *parent)
     midi_input_device_cfg_changed  = 0;
 
     midiOutCurrent = midi_output_device_current;
+    if (Models::IsRolandOutput(midiOutCurrent))
+        rolandOutput = midiOutCurrent;
     midiInCurrent  = midi_input_device_current;
     mpu401Enabled  = mpu401_standalone_enable;
 
@@ -261,6 +256,12 @@ SettingsSound::changed()
         device_context_t ctx{};
         device_set_context(&ctx, midi_out_device_getdevice(output), 0);
         soft_changed |= pending->changed(ctx.name);
+        if (!rolandOptions.value(output).isEmpty()) {
+            if (midi_out_device_is_scc1(output))
+                has_changed = 1;
+            else
+                soft_changed = 1;
+        }
     }
     soft_changed |= (midi_input_device_current  != ui->comboBoxMidiIn->currentData().toInt());
     soft_changed |= midi_input_device_cfg_changed;
@@ -290,6 +291,15 @@ SettingsSound::save(int soft)
         device_context_t ctx{};
         device_set_context(&ctx, midi_out_device_getdevice(midi_output_device_current), 0);
         pendingRoms.take(midi_output_device_current).save(ctx.name);
+        const auto edits = rolandOptions.take(midi_output_device_current);
+        if (midi_out_device_is_scc1(midi_output_device_current))
+            device_set_context(&ctx, &scc1_mpu401_device, 0);
+        for (auto it = edits.cbegin(); it != edits.cend(); ++it) {
+            if (it.key() == "base")
+                config_set_hex16(ctx.name, it.key().constData(), it.value());
+            else
+                config_set_int(ctx.name, it.key().constData(), it.value());
+        }
     }
     midi_input_device_current = ui->comboBoxMidiIn->currentData().toInt();
 
@@ -471,7 +481,20 @@ SettingsSound::onCurrentMachineChanged(const int machineId)
         int selectedRow      = 0;
 
         Models::Batch midiOutRows(model);
-        for (const auto &midi : Models::MidiOutDevices(&installed88)) {
+        const bool pendingRoland = needsRolandModel();
+        rolandRow = -1;
+        if (rolandOutput && !device_is_valid(midi_out_device_getdevice(rolandOutput), machineId))
+            rolandOutput = 0;
+        for (const auto &midi : Models::MidiOutDevices()) {
+            if (Models::IsRolandOutput(midi.id)) {
+                if (rolandRow < 0) {
+                    rolandRow = midiOutRows.add(tr("Roland"), rolandOutput) - removeRows;
+                    scMidiOut->addDevice(nullptr, tr("Roland"));
+                    if (pendingRoland || (rolandOutput && rolandOutput == midiOutCurrent))
+                        selectedRow = rolandRow;
+                }
+                continue;
+            }
             if (midi.available && device_is_valid(midi.dev, machineId)) {
                 int row = midiOutRows.add(midi.name, midi.id);
                 scMidiOut->addDevice(nullptr, midi.name);
@@ -659,7 +682,23 @@ SettingsSound::updateMpu401Enabled()
     const QSignalBlocker blocker(ui->checkBoxMPU401);
     ui->checkBoxMPU401->setChecked(required || (allowed && mpu401Enabled));
     ui->checkBoxMPU401->setEnabled(allowed && !required);
-    ui->pushButtonConfigureMPU401->setEnabled(allowed && ui->checkBoxMPU401->isChecked());
+    ui->pushButtonConfigureMPU401->setEnabled(!required && allowed && ui->checkBoxMPU401->isChecked());
+}
+
+bool
+SettingsSound::needsRolandModel() const
+{
+    return rolandRow >= 0 && ui->comboBoxMidiOut->currentIndex() == rolandRow && !rolandOutput;
+}
+
+bool
+SettingsSound::validateMidiOutput()
+{
+    if (!needsRolandModel())
+        return true;
+    ui->tabWidgetSound->setCurrentWidget(ui->tabMIDI);
+    ui->pushButtonConfigureMidiOut->setFocus();
+    return false;
 }
 
 void
@@ -668,7 +707,16 @@ SettingsSound::on_comboBoxMidiOut_currentIndexChanged(int index)
     if (index < 0)
         return;
 
-    ui->pushButtonConfigureMidiOut->setEnabled(midi_out_device_has_config(ui->comboBoxMidiOut->currentData().toInt()));
+    const bool roland = index == rolandRow;
+    ui->labelRolandModel->setVisible(roland);
+    if (needsRolandModel())
+        ui->labelRolandModel->setText(tr("No model selected. Click Configure."));
+    else if (roland) {
+        const auto *dev = midi_out_device_getdevice(rolandOutput);
+        const auto match = pendingRoms.value(rolandOutput, Roland::configured(dev));
+        ui->labelRolandModel->setText(Roland::displayName(dev, match.model, match.revision));
+    }
+    ui->pushButtonConfigureMidiOut->setEnabled(roland || midi_out_device_has_config(ui->comboBoxMidiOut->currentData().toInt()));
     updateMpu401Enabled();
 
     if (!inMachineChange)
@@ -678,14 +726,10 @@ SettingsSound::on_comboBoxMidiOut_currentIndexChanged(int index)
 void
 SettingsSound::on_pushButtonConfigureMidiOut_clicked()
 {
-    const int id = ui->comboBoxMidiOut->currentData().toInt();
-    const auto *device = midi_out_device_getdevice(id);
-    auto pending = pendingRoms.value(id);
-    const bool stage = !pending.device.isEmpty() || !strcmp(device->internal_name, "88emu");
-    midi_output_device_cfg_changed |= DeviceConfig::ConfigureDevice(device, 0, qobject_cast<Settings *>(Settings::settings),
-                                                                   stage ? &pending : nullptr);
-    if (!pending.device.isEmpty())
-        pendingRoms.insert(id, pending);
+    if (ui->comboBoxMidiOut->currentIndex() == rolandRow)
+        configureRoland();
+    else
+        midi_output_device_cfg_changed |= DeviceConfig::ConfigureDevice(midi_out_device_getdevice(midiOutCurrent));
 }
 
 void
@@ -717,9 +761,7 @@ SettingsSound::on_checkBoxMPU401_stateChanged(int state)
 void
 SettingsSound::on_pushButtonConfigureMPU401_clicked()
 {
-    if (midi_out_device_is_scc1(ui->comboBoxMidiOut->currentData().toInt()))
-        mpu401_cfg_changed |= DeviceConfig::ConfigureDevice(&scc1_mpu401_device);
-    else if (machine_has_bus(machineId, MACHINE_PC98) > 0)
+    if (machine_has_bus(machineId, MACHINE_PC98) > 0)
         mpu401_cfg_changed |= DeviceConfig::ConfigureDevice(&mpu401_pc98_device);
     else if (machine_has_bus(machineId, MACHINE_BUS_MCA) > 0)
         mpu401_cfg_changed |= DeviceConfig::ConfigureDevice(&mpu401_mca_device);
@@ -759,140 +801,51 @@ rolandScanRoot()
     if (root.isEmpty() && !portable_mode && QFileInfo(global_cfg_path) == QFileInfo(configDir, GLOBAL_CONFIG_FILE))
         root = QSettings("86Box", "86Box").value("Roland/ROMRoot").toString();
 
-    const QFileInfo saved(root);
-    if (saved.isAbsolute() && saved.isDir() && saved.isReadable())
+    if (RolandRoms::scanRootError(root).isEmpty())
         return root;
     for (auto *rom = &rom_paths; rom; rom = rom->next) {
         const QFileInfo candidate(QDir(QString::fromUtf8(rom->path)), "sound/roland");
-        if (candidate.isDir() && candidate.isReadable())
-            return candidate.absoluteFilePath();
+        const auto folder = candidate.absoluteFilePath();
+        if (RolandRoms::scanRootError(folder).isEmpty())
+            return folder;
     }
     return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/86Box/roms/sound/roland";
 }
 
 void
-SettingsSound::on_pushButtonRolandRoms_clicked()
+SettingsSound::configureRoland()
 {
-    QDialog dialog(this);
-    dialog.setWindowTitle(tr("Roland ROM Manager"));
-    dialog.resize(740, 430);
-    auto *layout = new QVBoxLayout(&dialog);
-    auto *pathRow = new QHBoxLayout;
-    auto *path = new FileField(&dialog);
-    path->setDirectory(true);
-    path->setMaximumWidth(QWIDGETSIZE_MAX);
-    path->setFileName(rolandScanRoot());
-    auto *label = new QLabel(tr("&Folder"), &dialog);
-    label->setBuddy(path->findChild<QLineEdit *>());
-    auto *scan = new QPushButton(tr("&Scan"), &dialog);
-    pathRow->addWidget(label);
-    pathRow->addWidget(path, 1);
-    pathRow->addWidget(scan);
-    layout->addLayout(pathRow);
-
-    auto *list = new QTreeWidget(&dialog);
-    list->setRootIsDecorated(false);
-    list->setHeaderLabels({ tr("Model"), tr("Engine"), tr("ROM folder"), tr("Status") });
-    list->header()->setStretchLastSection(false);
-    list->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
-    list->header()->setSectionResizeMode(2, QHeaderView::Stretch);
-    layout->addWidget(list);
-    auto *status = new QLabel(&dialog);
-    status->setWordWrap(true);
-    layout->addWidget(status);
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
-    auto *choose = buttons->button(QDialogButtonBox::Ok);
-    choose->setText(tr("Use selected ROMs"));
-    choose->setEnabled(false);
-    layout->addWidget(buttons);
-    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    connect(list, &QTreeWidget::itemSelectionChanged, &dialog, [=] {
-        choose->setEnabled(!list->selectedItems().isEmpty());
-    });
-    connect(path, &FileField::fileTextEntered, &dialog, [=] {
-        list->clear();
-        choose->setEnabled(false);
-        status->setText(tr("Scan this folder and its subfolders for raw ROM images."));
-    });
-
+    QMap<int, Roland::Output> outputs;
+    uint64_t installed88 = 0;
+    int soundCanvas = 0;
+    for (const auto &midi : Models::MidiOutDevices(&installed88, &soundCanvas)) {
+        if (!Models::IsRolandOutput(midi.id))
+            continue;
+        const auto match = pendingRoms.value(midi.id, Roland::configured(midi.dev));
+        bool packaged = false;
+#ifdef USE_MUNT
+        if (match.isMunt())
+            packaged = mt32_packaged_available(midi.dev);
+#endif
+        const auto *controls = midi_out_device_is_scc1(midi.id) ? &scc1_mpu401_device : midi.dev;
+        outputs.insert(midi.id, { midi.dev, controls, bool(device_is_valid(midi.dev, machineId)), packaged,
+                                  match.device == "88emu" ? installed88 : uint64_t(soundCanvas),
+                                  match, rolandOptions.value(midi.id) });
+    }
     std::vector<RolandRomSet> native;
 #ifdef USE_SCC1
     native = roland_rom_sets();
 #endif
-    QList<RolandRoms::Match> matches;
-    connect(scan, &QPushButton::clicked, &dialog, [&] {
-        list->clear();
-        choose->setEnabled(false);
-        const auto root = QDir::fromNativeSeparators(path->fileName());
-        if (root.isEmpty() || !QDir::isAbsolutePath(root) || !QFileInfo(root).isDir() || !QFileInfo(root).isReadable()) {
-            status->setText(tr("Choose a readable folder using an absolute path."));
-            return;
-        }
-        scan->setEnabled(false);
-        path->setEnabled(false);
-        status->setText(tr("Checking ROM sizes and SHA-256 hashes…"));
-        auto result = std::make_shared<QList<RolandRoms::Match>>();
-        auto *worker = QThread::create([result, root, native] {
-#ifdef USE_SOUNDCANVAS
-            *result = RolandRoms::scan(root, native);
-#else
-            *result = RolandRoms::scan(root, native, {});
-#endif
-        });
-        connect(&dialog, &QDialog::finished, worker, [worker] { worker->requestInterruption(); });
-        connect(worker, &QThread::finished, worker, &QObject::deleteLater);
-        connect(worker, &QThread::finished, &dialog, [&, result, root] {
-            matches = *result;
-            path->setEnabled(true);
-            scan->setEnabled(true);
-            for (int i = 0; i < matches.size(); ++i) {
-                const auto &match = matches[i];
-                const int id = midi_out_device_get_from_internal_name(match.device.toUtf8().data());
-                if (!id)
-                    continue;
-                QString name = midi_out_device_getdevice(id)->name;
-                QString reason;
-                if (ui->comboBoxMidiOut->findData(id) < 0)
-                    reason = tr("Unavailable on this machine");
-                if (match.model >= 0) {
-#ifdef USE_SOUNDCANVAS
-                    name = emu88_device.config[0].selection[match.model].description;
-                    if (!(installed88 & (UINT64_C(1) << match.model)))
-                        reason = tr("Needs 88emu plugin support");
-#endif
-                } else if (match.device == "scc1") {
-                    name = match.revision == "cm300-v1.30" ? "Roland SCC-1A" : "Roland SCC-1";
-                    name += " " + match.revision.section('-', 1);
-                }
-                const auto error = RolandRoms::pathError(match.folder, match.model >= 0);
-                if (!error.isEmpty())
-                    reason = error;
-                const auto relative = QDir(root).relativeFilePath(match.folder);
-                auto *row = new QTreeWidgetItem(list, { name, match.model >= 0 ? "88emu" : tr("Native"),
-                                                      relative == "." ? tr("Scan folder") : relative,
-                                                      reason.isEmpty() ? tr("Ready") : reason });
-                row->setToolTip(2, match.folder);
-                row->setData(0, Qt::UserRole, i);
-                row->setData(0, Qt::UserRole + 1, id);
-                row->setDisabled(!reason.isEmpty());
-            }
-            status->setText(list->topLevelItemCount() ? tr("Select a complete set. 88emu uses the smallest verified folder containing all required chips.")
-                                                       : tr("No usable sets found. Check for missing or conflicting chips, or scan a smaller folder."));
-        });
-        worker->start();
-    });
-    scan->click();
-    if (dialog.exec() != QDialog::Accepted || list->selectedItems().isEmpty())
+    Roland::Config dialog(this, outputs, rolandOutput, rolandScanRoot(), scanCache, native);
+    if (dialog.exec() != QDialog::Accepted)
         return;
 
-    const auto *row = list->selectedItems().first();
-    auto selected = matches.at(row->data(0, Qt::UserRole).toInt());
-    const int id = row->data(0, Qt::UserRole + 1).toInt();
-    selected.gain = pendingRoms.value(id).gain;
-    pendingRoms.insert(id, selected);
-    const auto root = QDir::fromNativeSeparators(path->fileName());
-    if (RolandRoms::pathError(root, false).isEmpty())
+    rolandOutput = dialog.output();
+    pendingRoms.insert(rolandOutput, dialog.match());
+    rolandOptions.insert(rolandOutput, dialog.edits());
+    const auto root = dialog.root();
+    if (RolandRoms::scanRootError(root).isEmpty())
         config_set_roland_rom_root(root.toUtf8().constData());
-    ui->comboBoxMidiOut->setCurrentIndex(ui->comboBoxMidiOut->findData(id));
+    ui->comboBoxMidiOut->setItemData(rolandRow, rolandOutput);
+    on_comboBoxMidiOut_currentIndexChanged(rolandRow);
 }

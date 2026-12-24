@@ -168,6 +168,14 @@ Floppy::parse()
     return true;
 }
 
+bool
+Floppy::validImage(const QByteArray &bytes)
+{
+    Floppy disk;
+    disk.image = bytes;
+    return disk.parse();
+}
+
 QString
 Floppy::insert(const QString &path)
 {
@@ -189,12 +197,28 @@ Floppy::create(const QString &path, int bytes)
     next.filename = QFileInfo(path).absoluteFilePath();
     next.image = blank(bytes);
     next.protectedDisk = false;
-    QTemporaryFile temp(next.filename + ".XXXXXX");
-    if (!next.parse() || !temp.open() || temp.write(next.image) != bytes || !temp.flush()
-        || !temp.rename(next.filename))
+    if (!next.parse())
+        return tr("Cannot validate the new disk.");
+    const auto problem = writeNew(next.filename, next.image);
+    if (!problem.isEmpty())
+        return problem;
+    *this = std::move(next);
+    return {};
+}
+
+QString
+Floppy::writeNew(const QString &path, const QByteArray &image)
+{
+    if (image.size() != dd && image.size() != hd)
+        return tr("Unsupported floppy size.");
+    QTemporaryFile temp(path + ".XXXXXX");
+    if (!temp.open())
+        return temp.errorString();
+    if (temp.write(image) != image.size() || !temp.flush())
+        return tr("Could not write the entire image. Check available space and try again.");
+    if (!temp.rename(path))
         return tr("Cannot create this image. Choose a new filename in a writable folder.");
     temp.setAutoRemove(false);
-    *this = std::move(next);
     return {};
 }
 

@@ -452,6 +452,12 @@ Settings::accept()
     int changed = 0;
 
     sound->listMidiDevices();
+    if (!sound->validateMidiOutput()) {
+        showPage(PAGE_SOUND);
+        QMessageBox::warning(this, tr("Roland MIDI output"),
+                             tr("Click Configure to choose a Roland model or select another MIDI output."));
+        return;
+    }
     /* A controller that cannot have the IDE channels it needs (two cards
        that can only use the legacy ports, say) will not work: ask. */
     ide_owner_t    owners[IDE_BUS_MAX];

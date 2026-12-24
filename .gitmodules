@@ -1,0 +1,4 @@
+[submodule "gearmulator"]
+	path = gearmulator
+	url = https://github.com/dsp56300/gearmulator.git
+	shallow = true

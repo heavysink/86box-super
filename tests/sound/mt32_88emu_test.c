@@ -1,4 +1,4 @@
-/* Optional integration test with a locally built plugin and local Roland ROMs. */
+/* Plugin discovery needs no ROMs. Firmware integration tests use local Roland ROMs. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -117,6 +117,17 @@ run_module(const char *path, const char *model)
 int
 main(int argc, char **argv)
 {
+    if (argc == 3 && !strcmp(argv[1], "--scan")) {
+        clap_plugin_info_t *infos = NULL;
+        int count = 0, found = 0;
+        clap_host_enumerate_plugins(argv[2], &infos, &count);
+        for (int i = 0; i < count; ++i)
+            found |= !strcmp(infos[i].id, "com.theusualsuspects.88emuclapheadless.sc8820");
+        free(infos);
+        if (!found)
+            fprintf(stderr, "SC-8820 missing from %s\n", argv[2]);
+        return !found;
+    }
     if (argc == 2) {
         const char *path = getenv("EMU88_MODULE_PLUGIN");
         return path && *path ? run_module(path, argv[1]) : 77;

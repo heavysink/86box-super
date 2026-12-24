@@ -47,38 +47,27 @@ It needs the VM to be running to respond.
 
 ## Building the plugin on Linux
 
-The stock headless plugin still plays MIDI. If the plugin lacks the optional
-`net.86box.88emu.sc55/1` extension, 86Box logs why the panel is unavailable.
-The panel uses the extension to read the LCD and lamps and send the button
-mask. Both calls run on the synth render thread.
-
-This build enables the SC-55mkII, [MT-32](roland-mt32.md) and
-[SC-88 family](roland-modules.md#sc-88-sc-88pro-sc-8820-and-sc-8850) panels. Start in the 86Box source directory with a fresh Gearmulator checkout
-alongside it.
+Native Linux builds from Git include the panel-enabled 88emu CLAP plugin
+when `SOUNDCANVAS` is enabled. Configure 86Box normally. The first configure
+uses Git to fetch the pinned Gearmulator submodule and the dependencies
+needed by its headless target. For an offline build, populate those submodules
+before configuring. The build applies the 86Box patches to a private copy
+under the build directory and leaves the submodule clean.
 
 ```sh
-box=$PWD
-git clone https://github.com/dsp56300/gearmulator.git ../gearmulator
-cd ../gearmulator
-git checkout ad02e303ac2a390243de8136ef15ba2b14eba2b9
-git submodule update --init --recursive --depth 1 \
-    source/cpu/dsp56300 source/cpu/mc68k source/3rdparty/cpp-terminal \
-    source/3rdparty/lunasvg source/3rdparty/freetype source/3rdparty/RmlUi \
-    source/3rdparty/clap-juce-extensions
-git apply "$box/tools/88emu-sc55mkii.diff"
-git apply "$box/tools/88emu-mt32.diff"
-git apply "$box/tools/88emu-sc88.diff"
-git apply "$box/tools/88emu-modules.diff"
-cp "$box/src/sound/clap/emu88_module.h" source/ronaldo/88emu/88lib/
-cp "$box/src/sound/clap/emu88_sc55.h" source/ronaldo/88emu/88emuClapHeadless/
-cp "$box/src/sound/clap/emu88_mt32.h" source/ronaldo/88emu/88emuClapHeadless/
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-    -Dgearmulator_BUILD_JUCEPLUGIN=OFF -Dgearmulator_COMPONENT_DSPBRIDGE=OFF \
-    -DCMAKE_POLICY_VERSION_MINIMUM=3.5
-cmake --build build --target 88emuClapHeadless
+cmake -S . -B build --preset development -DCMAKE_INSTALL_PREFIX=/usr
+cmake --build build --target 86Box
+DESTDIR="$PWD/package" cmake --install build
 ```
 
-Place `build/source/ronaldo/88emu/88emuClapHeadless/88emuClapHeadless.clap`
-in `roms/plugins/` beside the 86Box executable. Standard CLAP locations take
-precedence, so check for another copy there if audio works but the panel is
-unavailable. The standalone 88emuPlayer executable is separate from the plugin.
+The build places `88emuClapHeadless.clap` in `build/src/roms/plugins/`.
+The example stages the plugin in `package/usr/share/86Box/roms/plugins/`
+and the Gearmulator GPLv3 license in `package/usr/share/licenses/86Box/88emu/`.
+A normal installation under `/usr` or `/usr/local` needs no `CLAP_PATH`.
+With a custom install prefix, include its `share` directory in `XDG_DATA_DIRS`.
+Roland firmware and the standalone 88emuPlayer are separate.
+
+Use `-DBUNDLE_88EMU=OFF` to keep external CLAP support without fetching or
+building Gearmulator. Source archives without the submodule default to this
+mode. Standard CLAP locations and user ROM directories can take precedence
+over the system installation. Check for older copies if panels are missing.

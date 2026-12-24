@@ -75,10 +75,15 @@ Building
 ---------
 For instructions on how to build 86Box from source, see the [build guide](https://86box.readthedocs.io/en/latest/dev/buildguide.html).
 
+Native Linux builds from Git fetch and build the [88emu CLAP plugin](doc/hardware/roland-sc55mkii.md#building-the-plugin-on-linux)
+by default. Use `-DBUNDLE_88EMU=OFF` to skip it. Supply your own Roland ROMs.
+
 Licensing
 ---------
 
 86Box is released under the [GNU General Public License, version 2](https://www.gnu.org/licenses/old-licenses/gpl-2.0.html) or later. For more information, see the `COPYING` file in the root of the repository.
+
+The bundled 88emu CLAP plugin is part of [Gearmulator](https://github.com/dsp56300/gearmulator) and is distributed under the [GNU GPL version 3](gearmulator/LICENSE.md).
 
 The emulator can also optionally make use of [munt](https://github.com/munt/munt), [FluidSynth](https://www.fluidsynth.org/) and [Ghostscript](https://www.ghostscript.com/), which are distributed under their respective licenses.
 

@@ -35,8 +35,9 @@ private:
 
     const QImage &display;
     QDial *dial;
+    QDial *volume = nullptr;
     QList<QSlider *> sliders;
-    bool midiLed = false;
+    int leds = 0;
     class PanelButton;
     QList<PanelButton *> buttons;
 };

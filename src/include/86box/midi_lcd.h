@@ -28,8 +28,32 @@
 #define MIDI_LCD_JV880_PANEL 8
 #define MIDI_LCD_MC80EX 9
 #define MIDI_LCD_MC80EX_LCD 10
-#define MIDI_LCD_SC_PANEL(t) ((t) == MIDI_LCD_SC55MK2 || (t) == MIDI_LCD_SC55_PANEL || (t) == MIDI_LCD_SC155MK2)
-#define MIDI_LCD_HAS_PANEL(t) (MIDI_LCD_SC_PANEL(t) || (t) == MIDI_LCD_MT32_PANEL || (t) == MIDI_LCD_JV880_PANEL || (t) == MIDI_LCD_MC80EX)
+#define MIDI_LCD_SC88 11
+#define MIDI_LCD_SC88PRO 12
+#define MIDI_LCD_SC8820 13
+#define MIDI_LCD_SC8850 14
+#define MIDI_LCD_SC88VL 16
+#define MIDI_LCD_SC155 17
+#define MIDI_LCD_SK88PRO 18
+#define MIDI_LCD_SC55ST 19
+#define MIDI_LCD_CM32L 20
+#define MIDI_LCD_CM32LN 21
+#define MIDI_LCD_CM32P 22
+#define MIDI_LCD_CM64 23
+#define MIDI_LCD_SC880 24
+#define MIDI_LCD_PROE 25
+#define MIDI_LCD_MV30 26
+#define MIDI_LCD_JV1080 27
+#define MIDI_LCD_JV2080 28
+#define MIDI_LCD_XV3080 29
+#define MIDI_LCD_SIMPLE(t) ((t) >= MIDI_LCD_SC55ST && (t) <= MIDI_LCD_CM64)
+#define MIDI_LCD_MODULE(t) ((t) >= MIDI_LCD_SC880 && (t) <= MIDI_LCD_XV3080)
+#define MIDI_LCD_SC155_PANEL(t) ((t) == MIDI_LCD_SC155MK2 || (t) == MIDI_LCD_SC155)
+#define MIDI_LCD_SC88_PANEL(t) ((t) == MIDI_LCD_SC88 || (t) == MIDI_LCD_SC88PRO)
+#define MIDI_LCD_ENCODER(t) ((t) == MIDI_LCD_JV880_PANEL || (t) == MIDI_LCD_SC8850 || MIDI_LCD_MODULE(t))
+#define MIDI_LCD_SC_PANEL(t) ((t) == MIDI_LCD_SC55MK2 || (t) == MIDI_LCD_SC55_PANEL || MIDI_LCD_SC155_PANEL(t) || MIDI_LCD_SC88_PANEL(t) || (t) == MIDI_LCD_SC8820 || (t) == MIDI_LCD_SC88VL || (t) == MIDI_LCD_SK88PRO)
+#define MIDI_LCD_GAIN_KNOB(t) (MIDI_LCD_SC_PANEL(t) || MIDI_LCD_SIMPLE(t))
+#define MIDI_LCD_HAS_PANEL(t) (MIDI_LCD_GAIN_KNOB(t) || (t) == MIDI_LCD_MT32_PANEL || MIDI_LCD_ENCODER(t) || (t) == MIDI_LCD_MC80EX)
 
 #define SC155_SLIDERS 9
 
@@ -59,6 +83,8 @@ typedef struct midi_lcd_t {
     int      on;        /* LCD enabled */
     int      mt32_bootable; /* Firmware accepts power-on chords */
     int      knob;      /* physical position, 0-100 */
+    uint8_t  dots[324 * 80 / 8]; /* Packed pixels, low bit first */
+    uint8_t  segments[25]; /* SC-880 */
     uint8_t  ddram[80]; /* SC-55: LCD controller display data RAM */
     uint8_t  cgram[64]; /* SC-55: LCD controller character generator RAM */
 } midi_lcd_t;
@@ -75,14 +101,17 @@ extern void midi_lcd_set_type(int type);
 extern void midi_lcd_set_mt32_panel(int bootable);
 extern void midi_lcd_set_mt32(const char *text, int led, int on);
 extern void midi_lcd_set_chars(int on, const uint8_t *ddram, const uint8_t *cgram, int leds, int cursor);
+extern void midi_lcd_set_graphic(int on, const uint8_t *dots, unsigned bytes, const uint8_t *segments, int leds);
+extern void midi_lcd_set_encoder_volume(int volume);
+extern int  midi_lcd_encoder_volume(void);
 extern void midi_lcd_set_slider(unsigned index, int value);
 extern void midi_lcd_get_sliders(uint16_t *values);
 
 /* Ignore input from a previous device while the UI is catching up. */
-extern void     midi_lcd_set_controls(int type, uint32_t buttons, int knob);
-/* SC-155mkII supplies its current ADC positions, other panels pass NULL. */
-extern uint32_t midi_lcd_read_controls(int *knob, uint16_t *sliders);
-extern uint32_t midi_lcd_read_jv880(int *delta);
+extern void     midi_lcd_set_controls(int type, uint64_t buttons, int knob);
+/* The SC-155 series supplies its current ADC positions, other panels pass NULL. */
+extern uint64_t midi_lcd_read_controls(int *knob, uint16_t *sliders);
+extern uint64_t midi_lcd_read_encoder(int *delta);
 /* 88emu scans the switches and accepts relative motion in 32nds of travel. */
 extern uint32_t midi_lcd_read_mt32_firmware(int *delta);
 static inline int midi_mt32_detent(int knob) { return (knob * 32 + 50) / 100; }

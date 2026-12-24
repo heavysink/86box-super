@@ -6,6 +6,9 @@
 #define CHECK(e) do { if (!(e)) { fprintf(stderr, "%d: %s\n", __LINE__, #e); return 1; } } while (0)
 
 static char loaded_path[512];
+static int fast_forward, wakeups;
+int runctl_fast_forwarding(void) { return fast_forward; }
+void thread_set_event(event_t *event) { (void) event; wakeups++; }
 void always_log(const char *fmt, ...) {}
 
 clap_host_instance_t *
@@ -19,6 +22,32 @@ clap_host_load_plugin(const char *library, const char *id)
 int
 main(void)
 {
+    for (int i = 0; i < 3; ++i) {
+        soundcanvas_poll();
+        emu88_poll();
+    }
+    CHECK(atomic_load(&scdev.render_requests) == 3);
+    CHECK(atomic_load(&emu88dev.render_requests) == 3);
+
+    CHECK(wakeups == 2);
+    atomic_store(&scdev.render_requests, 0);
+    atomic_store(&emu88dev.render_requests, 0);
+
+    /* Stall both renderers until after fast-forward ends. */
+    fast_forward = 1;
+    for (int i = 0; i < 3000; ++i) {
+        soundcanvas_poll();
+        emu88_poll();
+    }
+    fast_forward = 0;
+    CHECK(atomic_load(&scdev.render_requests) == 1);
+    CHECK(atomic_load(&emu88dev.render_requests) == 1);
+    CHECK(wakeups == 4);
+    soundcanvas_poll();
+    emu88_poll();
+    CHECK(atomic_load(&scdev.render_requests) == 2);
+    CHECK(atomic_load(&emu88dev.render_requests) == 2);
+
     clap_plugin_info_t plugin = { .name = "SC-55 v1.21" };
     clap_outputs_t outputs = { 0 };
     collect_outputs(&plugin, &outputs);

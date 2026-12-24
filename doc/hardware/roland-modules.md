@@ -1,4 +1,4 @@
-# Roland SC-55, SC-155mkII, JV-880 and MC-80EX
+# Roland MIDI modules and front panels
 
 ## Roland ROM Manager
 
@@ -54,6 +54,34 @@ outside source checkouts and extract archives before scanning.
 A ROM folder must fit on one line in 511 UTF-8 bytes. For 88emu, avoid
 `:` on Linux and macOS or `;` on Windows. The plugin treats those characters
 as separators between search paths.
+
+## SC-88, SC-88Pro, SC-8820 and SC-8850
+
+Select the model under **Synthesizer / sound module** with the **88emu**
+engine. Use a Qt build with `SOUNDCANVAS=ON` and the
+[panel-enabled plugin](roland-sc55mkii.md#building-the-plugin-on-linux)
+built with `88emu-sc88.diff`. The SC-8850 panel also requires
+`88emu-modules.diff`. Update 86Box and the plugin together. With the earlier
+SC-88 preview plugin, the SC-8850 still plays MIDI but its panel is unavailable. Open **Tools → Sound → Show MIDI synthesizer panel**.
+
+Click a button or hover over it to see its keyboard shortcut. Hold keys
+to press several buttons together. VOLUME adjusts the host output gain.
+Right-click for **LCD only** on models with a display.
+
+- **SC-88 and SC-88Pro** share the character display and level meters.
+  R/T select the part, Y/U select the instrument, and L presses PREVIEW.
+  Use 1/2 for INST MAP and EQ on the SC-88 or SC-55 MAP and SC-88 MAP
+  on the Pro. Use 3 for USER INST and 4 for SELECT. Z/X, C/V and B/N
+  adjust the three parameters shown for the selected mode.
+- **SC-8820** has indicators only. I changes the instrument map and P
+  presses PREVIEW. The PART B lamps also indicate the selected map.
+- **SC-8850** uses its 160 × 64 graphic display. Left/Right select parts.
+  Turn VALUE by dragging, scrolling or pressing Up/Down. Use Space or
+  PUSH to press the encoder. F1–F4 follow the labels on the display.
+  Hold Shift for secondary functions. P presses PREVIEW.
+
+The panel reads the running firmware. Pausing the VM also pauses display
+and switch processing. The physical mains switches are omitted.
 
 ## MC-80EX with VE-GS Pro
 
@@ -335,7 +363,8 @@ ROMs and also runs the secondary MCU firmware.
 Both Sound Canvas panels use the [SC-55mkII controls](roland-sc55mkii.md#using-the-panel).
 Wait for the startup animation to finish. On the SC-155mkII, use **Part Sel**
 (C) to switch between parts 1–8 and 9–16. Keys 1–8 select a part in that bank.
-Use **Level** (V) or **Pan** (B) to change what the faders adjust. The ninth
+The faders start in **Level** mode. Press B for **Pan** or V to return to
+**Level**. Pressing the active mode again disables the faders. The ninth
 fader controls all parts. **User** and **Inst Call** use Z and X. The volume
 dial scales the host output independently of the faders.
 
@@ -396,3 +425,96 @@ before reopening.
 The running firmware drives the display. Right-click for **LCD only**,
 **Follow main window** and **Always on top**. Closing the panel keeps the
 synth running. Reopen it with **Tools → Sound → Show MIDI synthesizer panel**.
+
+## Additional interactive panels
+
+Build the [88emu plugin](roland-sc55mkii.md#building-the-plugin-on-linux)
+including `88emu-modules.diff`. Use **Tools → Sound → Show MIDI synthesizer panel**.
+For models absent from scan results, use the manual options in the ROM manager.
+
+- **SC-55, SC-88VL, SC-155 and SC-155mkII** use the SC-55 shortcuts.
+  The VL adds INST MAP and EQ. The SC-155 models have nine faders.
+  The faders start on LEVEL. Press B for PAN and V to return to LEVEL.
+  Pressing the active mode again disables the faders. Press it once more
+  to re-enable them. The panel has no fader mode indicator.
+- **CM-32L, CM-32LN, CM-32P and CM-64** have volume and a MIDI lamp.
+  The screens show service displays. CM-64 shows PCM above LA.
+  CM-32L and CM-32LN also support this panel with Munt.
+  **SC-55ST** shows incoming MIDI activity and volume without an LCD.
+- **JV-1080 and JV-2080** start in GM mode. Left and Right change parts.
+  Up and Down turn VALUE. P, A and R select Perform, Patch and Rhythm.
+  Use = or keypad + for INC and - for DEC. Shift accelerates changes.
+  Hold Shift and press P to return to GM mode. The panels expose a subset
+  of the hardware switches.
+- **SK-88Pro, SC-880, PRO-E, MV-30 and XV-3080** have experimental layouts.
+  The SK uses its own switch matrix. The SC-880 includes the digit strip.
+  The PRO-E exposes 35 arranger and setup switches. The MV-30 has eight
+  track faders. The XV-3080 exposes six switches and VALUE.
+  These five layouts still need validation against running firmware.
+
+### Panel fixes and verification
+
+The December 23, 2026 Linux build includes the following fixes. Update both
+86Box and the [88emu plugin](roland-sc55mkii.md#building-the-plugin-on-linux)
+to get the SC-155 switch and JV-1080 display fixes.
+
+| Panel | How to check it |
+| --- | --- |
+| SC-155 and SC-155mkII | Press **2**, then **8**. The display should show parts 02 and 08 in turn. Press **PART SEL** (C), then **2** to select part 10. The original SC-155 scans buttons 1–8 on bit 7 and the MkII uses bit 3. |
+| JV-1080 | In GM mode, press **MIDI** (M), then Right and Left. The underline moves between fields even when the text stays the same. |
+| JV-1080, JV-2080 and SC-880 | Use `=` or keypad `+` for a single increment. On the JV panels, Shift also operates the hardware SHIFT switch. Releasing Shift before `+` now releases INC correctly when you let go of the key. |
+| Keyboard focus | Tab to a button and press Space to activate it. With focus on a dial, Space retains the model’s shortcut, such as PREVIEW on the SC-880. On panels with two dials, focus VOLUME and press Down to lower the volume by one without turning VALUE. |
+| MV-30 | Move a track fader and restart the same model. The panel follows the reset value of 1023. |
+| LCD only | Check the dot matrix and the SC-880 digit strip. The SC-8850 now uses the same compact display sizing logic as the other graphic panels. |
+
+The 88emu and Sound Canvas render threads count pending audio blocks so
+multiple polls can share a wakeup. Fast-forward queues at most one additional
+block while the renderer is busy, so playback can resume without a backlog.
+Automation steps retain every request. Shutdown stops rendering without requesting
+an extra block. If Sound Canvas activation fails, 86Box releases the plugin
+and log before opening a panel. The 88emu plugin reuses display buffers and
+copies only the character data and LEDs needed by the SC-55 display interface.
+
+**Linux verification** covered 64 Qt tests, 44 SCC-1 suite tests and 15
+offscreen VM runs. The VM runs covered 11 models through 88emu, CM-32L and
+CM-32LN through Munt, and SC-55 and SC-55mkII through Nuked. A simulated
+activation failure also confirmed plugin and log cleanup.
+
+The SK-88Pro, SC-880, PRO-E, MV-30 and XV-3080 had Qt coverage only.
+Their ROMs were unavailable for end-to-end checks.
+
+To repeat the four panel firmware tests, use a Linux build with
+`BUILD_TESTING=ON`. Set `build` to the 86Box build directory and adjust the
+plugin and ROM paths below. Include the SC-55 directory for shared wave ROMs.
+
+```sh
+build=build
+export EMU88_MODULE_PLUGIN=/path/to/88emuClapHeadless.clap
+export EMU88_ROM_PATH=/roms/sc155:/roms/sc55:/roms/sc155mk2:/roms/nu10b:/roms/sc8850
+cmake --build "$build" --target mt32_88emu_tests
+ctest --test-dir "$build" -R '^Roland\.Firmware\.' --output-on-failure
+```
+
+The tests check part selection on both SC-155 revisions, cursor movement
+on the JV-1080 and PART and VALUE changes on the SC-8850.
+CTest skips them when `EMU88_MODULE_PLUGIN` is unset.
+
+## Sound Canvas CLAP
+
+The separate Nuked SC-55 plugin needs this patch for SC-55 and SC-55mkII
+controls. Older versions with the LCD extension retain their read-only display.
+On Linux with SpeexDSP development files installed, start in the 86Box checkout.
+
+```sh
+box=$PWD
+git clone https://github.com/johnnovak/Nuked-SC55-CLAP.git ../Nuked-SC55-CLAP
+cd ../Nuked-SC55-CLAP
+git checkout 9c9920e3830d5ec9bf7b9858804264fa8212c009
+git apply "$box/tools/nuked-sc55-panel.diff"
+cp "$box/src/sound/clap/emu88_sc55.h" include/
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+```
+
+Place `build/Nuked-SC55.clap` in `roms/plugins/` beside 86Box.
+Set `SOUNDCANVAS_ROM_PATH` to the parent of the plugin's versioned ROM folders.

@@ -1,0 +1,75 @@
+diff --git a/src/nuked_sc55.cpp b/src/nuked_sc55.cpp
+index c10e402..15202a4 100644
+--- a/src/nuked_sc55.cpp
++++ b/src/nuked_sc55.cpp
+@@ -468,6 +468,26 @@ bool NukedSc55::SaveState([[maybe_unused]] const clap_ostream_t* stream)
+ 	return 0;
+ }
+ 
++void NukedSc55::SetButtons(uint32_t buttons)
++{
++	if (emu)
++		emu->GetMCU().button_pressed = buttons;
++}
++
++int NukedSc55::GetPanel(uint8_t* dd, uint8_t* cg, uint32_t* leds)
++{
++	if (!emu)
++		return 0;
++	auto& mcu = emu->GetMCU();
++	auto& lcd = emu->GetLCD();
++	std::scoped_lock lock(lcd.mutex);
++	memcpy(dd, lcd.LCD_Data, sizeof(lcd.LCD_Data));
++	memcpy(cg, lcd.LCD_CG, sizeof(lcd.LCD_CG));
++	const auto pins = mcu.is_mk1 ? mcu.io_sd : mcu.p0_data;
++	*leds = lcd.enable ? ((pins & 0x40) ? 0 : 1) | ((pins & 0x20) ? 0 : 2) : 0;
++	return lcd.enable && lcd.LCD_D;
++}
++
+ bool NukedSc55::GetLcdState(nuked_sc55_lcd_state_t* state)
+ {
+ 	if (!emu || !state) {
+diff --git a/src/nuked_sc55.h b/src/nuked_sc55.h
+index ebea403..4a90162 100644
+--- a/src/nuked_sc55.h
++++ b/src/nuked_sc55.h
+@@ -7,6 +7,7 @@
+ #include <vector>
+ 
+ #include "clap/clap.h"
++#include "emu88_sc55.h"
+ #include "nuked-sc55-clap/lcd.h"
+ #include "nuked-sc55/backend/emu.h"
+ #include "speex/speex_resampler.h"
+@@ -50,6 +51,8 @@ public:
+ 	{
+ 		lcd_requested = true;
+ 	}
++	void SetButtons(uint32_t buttons);
++	int GetPanel(uint8_t* dd, uint8_t* cg, uint32_t* leds);
+ 	bool GetLcdState(nuked_sc55_lcd_state_t* state);
+ 
+ private:
+diff --git a/src/plugin.cpp b/src/plugin.cpp
+index ad1b059..6651b9d 100644
+--- a/src/plugin.cpp
++++ b/src/plugin.cpp
+@@ -175,6 +175,18 @@ static const void* get_extension(const clap_plugin* plugin, const char* id)
+ 	} else if (strcmp(id, CLAP_EXT_STATE) == 0) {
+ 		return &extension_state;
+ 
++	} else if (strcmp(id, EMU88_EXT_SC55) == 0) {
++		static const emu88_sc55_panel_t panel = {
++			[](const clap_plugin_t* p, uint32_t mask) {
++				static_cast<NukedSc55*>(p->plugin_data)->SetButtons(mask);
++			},
++			[](const clap_plugin_t* p, uint8_t* dd, uint8_t* cg, uint32_t* leds) {
++				return static_cast<NukedSc55*>(p->plugin_data)->GetPanel(dd, cg, leds);
++			}
++		};
++		static_cast<NukedSc55*>(plugin->plugin_data)->RequestLcd();
++		return &panel;
++
+ 	} else if (strcmp(id, NUKED_SC55_EXT_LCD) == 0) {
+ 		auto the_plugin = (NukedSc55*)plugin->plugin_data;
+ 		the_plugin->RequestLcd();

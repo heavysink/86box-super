@@ -1,0 +1,109 @@
+diff --git a/source/ronaldo/88emu/88emuClapHeadless/clapEntry.cpp b/source/ronaldo/88emu/88emuClapHeadless/clapEntry.cpp
+index 5b7ac68d..e55e043b 100644
+--- a/source/ronaldo/88emu/88emuClapHeadless/clapEntry.cpp
++++ b/source/ronaldo/88emu/88emuClapHeadless/clapEntry.cpp
+@@ -368,7 +368,10 @@ namespace emu88ClapHeadless
+ 
+ 			const void* getExtension(const char* _id) const
+ 			{
+-				if(m_descriptor.device == EMU88_DEVICE_SC55MK2 && !std::strcmp(_id, EMU88_EXT_SC55))
++				const auto device = m_descriptor.device;
++				if((device == EMU88_DEVICE_SC55MK2 && !std::strcmp(_id, EMU88_EXT_SC55)) ||
++				   ((device == EMU88_DEVICE_SC88 || device == EMU88_DEVICE_SC88PRO || device == EMU88_DEVICE_SC8820)
++				    && !std::strcmp(_id, EMU88_EXT_SC88)))
+ 				{
+ 					static const emu88_sc55_panel_t panel = {
+ 						[](const clap_plugin_t* p, uint32_t buttons)
+diff --git a/source/ronaldo/88emu/88lib/boards/sc8820.cpp b/source/ronaldo/88emu/88lib/boards/sc8820.cpp
+index bce6e72f..f19829c6 100644
+--- a/source/ronaldo/88emu/88lib/boards/sc8820.cpp
++++ b/source/ronaldo/88emu/88lib/boards/sc8820.cpp
+@@ -55,6 +55,7 @@ namespace emu88Lib
+ 		m_usb.reset();
+ 		m_lspReturn.fill(0);
+ 		m_lampRows.fill(0);
++		m_leds = m_scan = m_scanSamples = 0;
+ 		m_buttonPins = 0xffff;
+ 		m_midiOut = synthLib::MidiBufferParser{synthLib::MidiEventSource::Device};
+ 		for(uint8_t port = 0; port < m_midiIn.size(); ++port)
+@@ -110,7 +111,7 @@ namespace emu88Lib
+ 		m_lampRows[2] = (m_lampRows[2] & 0x0f) | ((e & 0x10) ? 0 : 0x10);
+ 	}
+ 
+-	uint16_t Sc8820::leds() const
++	uint16_t Sc8820::activeLamps() const
+ 	{
+ 		return m_lampRows[0] | (m_lampRows[1] << 4) | ((m_lampRows[2] & 2) << 7) |
+ 			((m_lampRows[2] & 8) << 6) | ((m_lampRows[2] & 0x10) << 6);
+@@ -124,6 +125,14 @@ namespace emu88Lib
+ 		m_cycleTarget += CpuClockHz / SampleRate;
+ 		while(m_machine.now() < m_cycleTarget) m_machine.run(m_cycleTarget - m_machine.now());
+ 
++		// The firmware blanks the multiplexed rows between strobes. Collect a full scan.
++		m_scan |= activeLamps();
++		if(++m_scanSamples == SampleRate / 50)
++		{
++			m_leds = m_scan;
++			m_scan = m_scanSamples = 0;
++		}
++
+ 		auto& dsp = m_xp.dsp();
+ 		// PE12 drives IC29, which gates the LSP serial return before XP SDIA5.
+ 		// Low mutes the link; the LSP continues processing while muted.
+diff --git a/source/ronaldo/88emu/88lib/boards/sc8820.h b/source/ronaldo/88emu/88lib/boards/sc8820.h
+index 57737485..c53503dc 100644
+--- a/source/ronaldo/88emu/88lib/boards/sc8820.h
++++ b/source/ronaldo/88emu/88lib/boards/sc8820.h
+@@ -37,7 +37,12 @@ namespace emu88Lib
+ 		void readMidiOut(std::vector<synthLib::SMidiEvent>& events);
+ 		void transportDiscontinuity(uint32_t generation);
+ 		void setButton(Button button, bool pressed);
+-		uint16_t leds() const;
++		void setButtons(uint32_t buttons)
++		{
++			setButton(Button::InstMap, buttons & 1);
++			setButton(Button::VolumePush, buttons & 2);
++		}
++		uint16_t leds() const { return m_leds; }
+ 
+ 	private:
+ 		struct XpHost final : emu::Device
+@@ -65,6 +70,9 @@ namespace emu88Lib
+ 		};
+ 
+ 		void updateLamps();
++		uint16_t activeLamps() const;
++		uint16_t m_leds = 0, m_scan = 0;
++		unsigned m_scanSamples = 0;
+ 
+ 		sh2::Machine m_machine{sh2::ChipModel::SH7016, 2};
+ 		std::array<std::vector<uint8_t>, 2> m_waves;
+diff --git a/source/ronaldo/88emu/88lib/hardwareDevice.cpp b/source/ronaldo/88emu/88lib/hardwareDevice.cpp
+index 057cbc8b..a6e74515 100644
+--- a/source/ronaldo/88emu/88lib/hardwareDevice.cpp
++++ b/source/ronaldo/88emu/88lib/hardwareDevice.cpp
+@@ -266,6 +266,7 @@ namespace emu88Lib
+ 			if(m_sc88Pro) m_sc88Pro->setButtons(buttons);
+ 			else if(m_sc88) m_sc88->setButtons(buttons);
+ 			else if(m_sc8850) m_sc8850->setButtons(buttons);
++			else if(m_sc8820) m_sc8820->setButtons(buttons);
+ 			else if(m_sc55) m_sc55->setButtons(buttons);
+ 			else if(m_la) m_la->setButtons(buttons);
+ 			else if(m_cm64) m_cm64->setButtons(buttons);
+@@ -572,6 +573,7 @@ namespace emu88Lib
+ 			if(m_sc88Pro) m_sc88Pro->setButtons(buttons);
+ 			else if(m_sc88) m_sc88->setButtons(buttons);
+ 			else if(m_sc8850) m_sc8850->setButtons(buttons);
++			else if(m_sc8820) m_sc8820->setButtons(buttons);
+ 			else if(m_sc55) m_sc55->setButtons(buttons);
+ 			else if(m_la) m_la->setButtons(buttons);
+ 			else if(m_cm64) m_cm64->setButtons(buttons);
+@@ -686,6 +688,8 @@ namespace emu88Lib
+ 			renderLaDisplay(next.screens[1], m_cm64->la().lcd());
+ 			next.leds = m_cm64->leds();
+ 		}
++		else if(m_sc8820)
++			next.leds = m_sc8820->leds();
+ 		else if(m_sc8850)
+ 		{
+ 			first.type = DisplaySnapshot::Type::Graphic;

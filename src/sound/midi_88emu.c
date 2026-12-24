@@ -21,6 +21,7 @@
  */
 #include <stdarg.h>
 #include <stdint.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -44,6 +45,7 @@
 #include "clap/clap_event_list.h"
 #include "clap/emu88_sc55.h"
 #include "clap/emu88_mt32.h"
+#include "clap/emu88_module.h"
 
 #define EMU88_SAMPLE_RATE  48000 /* The plugin resamples each model's own rate. */
 #define RENDER_RATE        100
@@ -100,6 +102,8 @@ typedef struct emu88_t {
     const clap_plugin_t      *plugin;
     const emu88_sc55_panel_t *panel;
     const emu88_mt32_panel_t *mt32;
+    const emu88_module_t     *module;
+    int                       panel_type;
 
     float   *buf_left;
     float   *buf_right;
@@ -112,7 +116,8 @@ typedef struct emu88_t {
     event_t  *start_event;
     mutex_t  *midi_mutex;
     int       mc80;
-    int       on;
+    atomic_int  on;
+    atomic_uint render_requests;
 } emu88_t;
 
 static emu88_t emu88dev;
@@ -198,7 +203,7 @@ emu88_load(const char *library, const char *id, const char *path)
 void
 emu88_poll(void)
 {
-    thread_set_event(emu88dev.event);
+    midi_clap_request_render(&emu88dev.render_requests, emu88dev.event);
 }
 
 static void
@@ -208,13 +213,20 @@ emu88_thread(void *param)
     int      buf_pos        = 0;
     int      seg_bytes      = data->buf_size / BUFFER_SEGMENTS;
     int      frames_per_seg = seg_bytes / (2 * (int) sizeof(int16_t));
-    uint32_t last_buttons   = 0;
+    uint64_t last_buttons   = 0;
+    uint16_t faders[SC155_SLIDERS] = { 0 };
+    int      activity = 0;
 
     thread_set_event(data->start_event);
 
-    while (data->on) {
-        thread_wait_event(data->event, -1);
-        thread_reset_event(data->event);
+    while (atomic_load(&data->on)) {
+        /* Multiple polls can share one event wakeup. */
+        if (!atomic_load(&data->render_requests)) {
+            thread_wait_event(data->event, -1);
+            thread_reset_event(data->event);
+            continue;
+        }
+        atomic_fetch_sub(&data->render_requests, 1);
 
         memset(data->buf_left, 0, (size_t) frames_per_seg * sizeof(float));
         memset(data->buf_right, 0, (size_t) frames_per_seg * sizeof(float));
@@ -226,6 +238,23 @@ emu88_thread(void *param)
             if (buttons != last_buttons || delta)
                 data->mt32->set_controls(data->plugin, buttons, delta);
             last_buttons = buttons;
+        } else if (data->module) {
+            int delta = 0, volume;
+            uint64_t buttons;
+            uint16_t previous[SC155_SLIDERS];
+            memcpy(previous, faders, sizeof(previous));
+            if (MIDI_LCD_ENCODER(data->panel_type)) {
+                buttons = midi_lcd_read_encoder(&delta);
+                volume = midi_lcd_encoder_volume();
+                if (data->panel_type == MIDI_LCD_MV30)
+                    midi_lcd_get_sliders(faders);
+            } else {
+                buttons = midi_lcd_read_controls(&volume, MIDI_LCD_SC155_PANEL(data->panel_type) ? faders : NULL);
+            }
+            if (buttons != last_buttons || delta || memcmp(previous, faders, sizeof(faders)))
+                data->module->set_controls(data->plugin, buttons, delta, faders);
+            last_buttons = buttons;
+            gain *= volume / 100.0f;
         } else if (data->panel) {
             int volume;
             uint32_t buttons = midi_lcd_read_controls(&volume, NULL);
@@ -236,6 +265,8 @@ emu88_thread(void *param)
         }
 
         thread_wait_mutex(data->midi_mutex);
+        if (data->panel_type == MIDI_LCD_SC55ST && data->events.event_count)
+            activity = 8; /* The ST has no LED output in 88emu. Show 80 ms of incoming MIDI. */
         if (data->mc80)
             gain *= mc80_process(&data->events, frames_per_seg);
         clap_host_process(data->clap_inst, data->buf_left, data->buf_right, frames_per_seg, &data->events);
@@ -246,6 +277,21 @@ emu88_thread(void *param)
             uint32_t leds = 0;
             int on = data->panel->get_display(data->plugin, dd, cg, &leds);
             midi_lcd_set_chars(on, dd, cg, leds, -1);
+        } else if (data->module) {
+            if (data->panel_type == MIDI_LCD_SC55ST) {
+                midi_lcd_set_mt32(NULL, activity != 0, 1);
+                if (activity)
+                    activity--;
+            } else {
+                emu88_screen_t screen = { 0 };
+                int on = data->module->get_display(data->plugin, &screen);
+                if (MIDI_LCD_SC155_PANEL(data->panel_type))
+                    midi_lcd_set_chars(on, screen.ddram, screen.cgram, screen.leds, -1);
+                else if (data->panel_type == MIDI_LCD_CM32L || data->panel_type == MIDI_LCD_CM32LN)
+                    midi_lcd_set_mt32(screen.text, screen.leds, on);
+                else
+                    midi_lcd_set_graphic(on, screen.dots, sizeof(screen.dots), screen.segments, screen.leds);
+            }
         } else if (data->mt32) {
             char text[21] = { 0 };
             int led = 0;
@@ -363,6 +409,15 @@ emu88_init(UNUSED(const device_t *info))
     data->port_count = clap_host_note_input_port_count(data->clap_inst);
     data->midi_port  = 0;
     data->vol_ctrl   = device_get_config_int("output_gain") / 100.0f;
+    static const int panels[NUM_MODELS] = {
+        [0] = MIDI_LCD_SC55_PANEL, [1] = MIDI_LCD_SC55MK2, [2] = MIDI_LCD_SC55ST,
+        [7] = MIDI_LCD_SC155, [8] = MIDI_LCD_SC155MK2, [9] = MIDI_LCD_SC88, [10] = MIDI_LCD_SC88VL,
+        [12] = MIDI_LCD_SC88PRO, [13] = MIDI_LCD_SK88PRO, [15] = MIDI_LCD_SC880,
+        [16] = MIDI_LCD_SC8820, [17] = MIDI_LCD_SC8850,
+        [20] = MIDI_LCD_CM32L, [21] = MIDI_LCD_CM32LN, [22] = MIDI_LCD_CM32P, [23] = MIDI_LCD_CM64,
+        [24] = MIDI_LCD_PROE, [25] = MIDI_LCD_MV30, [26] = MIDI_LCD_JV1080,
+        [27] = MIDI_LCD_JV2080, [28] = MIDI_LCD_XV3080
+    };
     if (model == EMU88_MC80EX) {
         if (data->port_count < 2) {
             emu88_error(emu88_models[model].name, "The VE-GS Pro plugin must provide both MIDI ports.");
@@ -372,13 +427,21 @@ emu88_init(UNUSED(const device_t *info))
         data->mc80 = 1;
         mc80_init(device_get_config_string("rom_path"));
         midi_lcd_set_type(MIDI_LCD_MC80EX);
-    } else if (!strcmp(emu88_models[model].id, "sc55mkii")) {
-        data->panel = clap_host_get_extension(data->clap_inst, EMU88_EXT_SC55, &data->plugin);
-        if (data->panel)
-            midi_lcd_set_type(MIDI_LCD_SC55MK2);
+    } else if (panels[model]) {
+        const int type = panels[model];
+        data->panel_type = type;
+        const int module = MIDI_LCD_SIMPLE(type) || MIDI_LCD_MODULE(type) ||
+                           MIDI_LCD_SC155_PANEL(type) || type == MIDI_LCD_SC8850;
+        const char *ext = module ? EMU88_EXT_MODULE : type == MIDI_LCD_SC55MK2 ? EMU88_EXT_SC55 : EMU88_EXT_SC88;
+        if (module)
+            data->module = clap_host_get_extension(data->clap_inst, ext, &data->plugin);
         else
-            always_log("88emu: SC-55mkII front panel unavailable. The plugin lacks " EMU88_EXT_SC55
-                       ". MIDI playback remains enabled.\n");
+            data->panel = clap_host_get_extension(data->clap_inst, ext, &data->plugin);
+        if (data->module || data->panel)
+            midi_lcd_set_type(type);
+        else
+            always_log("88emu: %s front panel unavailable. The plugin lacks %s. MIDI playback remains enabled.\n",
+                       emu88_models[model].name, ext);
     } else if (mt32) {
         const int bootable = data->mt32 != NULL;
         if (!data->mt32)
@@ -411,7 +474,8 @@ emu88_init(UNUSED(const device_t *info))
 
     midi_out_init(dev);
 
-    data->on          = 1;
+    atomic_init(&data->on, 1);
+    atomic_init(&data->render_requests, 0);
     data->midi_mutex  = thread_create_mutex();
     data->start_event = thread_create_event();
     data->event       = thread_create_event();
@@ -431,10 +495,10 @@ emu88_close(void *priv)
     if (!priv)
         return;
 
-    data->on = 0;
+    atomic_store(&data->on, 0);
     thread_set_event(data->event);
     thread_wait(data->thread_h);
-    if (data->panel || data->mt32 || data->mc80)
+    if (data->module || data->panel || data->mt32 || data->mc80)
         midi_lcd_set_type(MIDI_LCD_NONE);
     if (data->mc80)
         mc80_init(NULL);

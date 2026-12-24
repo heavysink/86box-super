@@ -289,7 +289,7 @@ roland_poll(void)
     auto &mcu = synth->emu.GetMCU();
     if (mcu.is_jv880) {
         int delta;
-        mcu.button_pressed = midi_lcd_read_jv880(&delta);
+        mcu.button_pressed = midi_lcd_read_encoder(&delta);
         if (delta)
             MCU_EncoderTrigger(mcu, delta > 0);
     } else if (!mcu.is_cm300) {

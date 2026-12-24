@@ -25,21 +25,21 @@ uint32_t midi_mt32_boot_buttons;
 
 static atomic_flag lcd_lock = ATOMIC_FLAG_INIT;
 static midi_lcd_t  lcd_state;
-static uint32_t    held, changed[2];
-static int         sc55_volume = 100;
+static uint64_t    held, changed[2];
+static int         sc55_volume = 100, encoder_volume = 100;
 static uint16_t    sliders[SC155_SLIDERS];
 
 /* A switch changes the meaning of the next turn. Only combine turns
    between switch edges, including while the VM is paused. */
 #define PANEL_QUEUE_SIZE 64
 static struct {
-    uint32_t buttons;
-    int      knob; /* JV-880 relative steps, MT-32 absolute position */
+    uint64_t buttons;
+    int      knob; /* JV-880/SC-8850 relative steps, MT-32 absolute position */
     uint16_t sliders[SC155_SLIDERS]; /* positions before this switch edge */
 } panel_queue[PANEL_QUEUE_SIZE];
 static unsigned panel_head, panel_count;
 static struct {
-    uint32_t buttons;
+    uint64_t buttons;
     int      position, target, wait, fader_wait;
 } firmware;
 
@@ -60,16 +60,21 @@ static void
 set_type(int type, int bootable)
 {
     lcd_acquire();
+    if (type == MIDI_LCD_MV30 || lcd_state.type == MIDI_LCD_MV30)
+        for (unsigned i = 0; i < SC155_SLIDERS; i++)
+            sliders[i] = type == MIDI_LCD_MV30 ? 1023 : 0;
     lcd_state.type = type;
     lcd_state.mt32_bootable = bootable;
     /* SC-55 volume is host gain. The MT-32 selector follows the freshly booted synth. */
-    lcd_state.knob = MIDI_LCD_SC_PANEL(type) ? sc55_volume : type == MIDI_LCD_JV880_PANEL ? 0 : 100;
+    lcd_state.knob = MIDI_LCD_GAIN_KNOB(type) ? sc55_volume : MIDI_LCD_ENCODER(type) ? 0 : 100;
     lcd_state.cursor = -1;
+    memset(lcd_state.segments, 0, sizeof(lcd_state.segments));
+    memset(lcd_state.dots, 0, sizeof(lcd_state.dots));
     held = 0;
     memset(changed, 0, sizeof(changed));
     panel_head = panel_count = 0;
     memset(&firmware, 0, sizeof(firmware));
-    firmware.position = firmware.target = type == MIDI_LCD_JV880_PANEL ? 0 : 32;
+    firmware.position = firmware.target = MIDI_LCD_ENCODER(type) ? 0 : 32;
     lcd_state.serial++;
     memset(lcd_state.text, 0, sizeof(lcd_state.text));
     lcd_state.led = 0;
@@ -125,10 +130,48 @@ midi_lcd_set_chars(int on, const uint8_t *ddram, const uint8_t *cgram, int leds,
 }
 
 void
+midi_lcd_set_graphic(int on, const uint8_t *dots, unsigned bytes, const uint8_t *segments, int leds)
+{
+    if (!dots || bytes > sizeof(lcd_state.dots))
+        return;
+    lcd_acquire();
+    if (lcd_state.on != on || lcd_state.led != leds || memcmp(lcd_state.dots, dots, bytes)
+        || (segments && memcmp(lcd_state.segments, segments, sizeof(lcd_state.segments)))) {
+        lcd_state.on = on;
+        lcd_state.led = leds;
+        memcpy(lcd_state.dots, dots, bytes);
+        if (segments)
+            memcpy(lcd_state.segments, segments, sizeof(lcd_state.segments));
+        lcd_state.serial++;
+    }
+    lcd_release();
+}
+
+/* Panels with a separate volume pot and VALUE encoder. */
+void
+midi_lcd_set_encoder_volume(int volume)
+{
+    lcd_acquire();
+    if (MIDI_LCD_ENCODER(lcd_state.type) && lcd_state.type != MIDI_LCD_JV880_PANEL)
+        encoder_volume = volume < 0 ? 0 : volume > 100 ? 100 : volume;
+    lcd_release();
+}
+
+int
+midi_lcd_encoder_volume(void)
+{
+    lcd_acquire();
+    int volume = encoder_volume;
+    lcd_release();
+    return volume;
+}
+
+void
 midi_lcd_set_slider(unsigned index, int value)
 {
     lcd_acquire();
-    if (lcd_state.type == MIDI_LCD_SC155MK2 && index < SC155_SLIDERS && value >= 0 && value <= 1023)
+    if (((MIDI_LCD_SC155_PANEL(lcd_state.type) && index < SC155_SLIDERS)
+         || (lcd_state.type == MIDI_LCD_MV30 && index < 8)) && value >= 0 && value <= 1023)
         sliders[index] = value;
     lcd_release();
 }
@@ -142,12 +185,12 @@ midi_lcd_get_sliders(uint16_t *values)
 }
 
 static void
-queue_controls(int type, uint32_t buttons, int knob)
+queue_controls(int type, uint64_t buttons, int knob)
 {
     unsigned tail = (panel_head + panel_count + PANEL_QUEUE_SIZE - 1) % PANEL_QUEUE_SIZE;
     int value = knob;
     int combine = panel_count && buttons == held;
-    if (type == MIDI_LCD_JV880_PANEL) {
+    if (MIDI_LCD_ENCODER(type)) {
         value = knob - lcd_state.knob;
         if (value > 50 || value < -50)
             value += value > 0 ? -100 : 100;
@@ -168,18 +211,18 @@ queue_controls(int type, uint32_t buttons, int knob)
     }
     panel_queue[tail].buttons = buttons;
     panel_queue[tail].knob = value;
-    if (type == MIDI_LCD_SC155MK2)
+    if (MIDI_LCD_SC155_PANEL(type))
         memcpy(panel_queue[tail].sliders, sliders, sizeof(sliders));
 }
 
 void
-midi_lcd_set_controls(int type, uint32_t buttons, int knob)
+midi_lcd_set_controls(int type, uint64_t buttons, int knob)
 {
     lcd_acquire();
     if (lcd_state.type == type && MIDI_LCD_HAS_PANEL(type)) {
-        int max = type == MIDI_LCD_JV880_PANEL ? 99 : 100;
+        int max = MIDI_LCD_ENCODER(type) ? 99 : 100;
         knob = knob < 0 ? 0 : knob > max ? max : knob;
-        int sc = MIDI_LCD_SC_PANEL(type);
+        int sc = MIDI_LCD_GAIN_KNOB(type);
         if (sc)
             sc55_volume = knob;
         if (buttons != held || (!sc && knob != lcd_state.knob))
@@ -190,11 +233,11 @@ midi_lcd_set_controls(int type, uint32_t buttons, int knob)
     lcd_release();
 }
 
-static uint32_t
+static uint64_t
 next_controls(int *knob)
 {
     if (panel_count) {
-        uint32_t buttons = panel_queue[panel_head].buttons;
+        uint64_t buttons = panel_queue[panel_head].buttons;
         *knob = panel_queue[panel_head].knob;
         panel_head = (panel_head + 1) % PANEL_QUEUE_SIZE;
         panel_count--;
@@ -207,10 +250,10 @@ next_controls(int *knob)
 /* SC-155mkII scans the switches and ADC separately. Leave 90 ms between them. */
 #define SC155_SETTLE_BLOCKS 9
 
-static uint32_t
+static uint64_t
 read_sound_canvas(int *volume, uint16_t *values)
 {
-    uint32_t edges = 0;
+    uint64_t edges = 0;
     for (;;) {
         const uint16_t *target = panel_count ? panel_queue[panel_head].sliders : sliders;
         if (values && memcmp(values, target, sizeof(sliders))) {
@@ -223,7 +266,7 @@ read_sound_canvas(int *volume, uint16_t *values)
         if (!panel_count || firmware.wait)
             break;
         /* Keep chords together, but hold each press and release for three scans. */
-        uint32_t diff = firmware.buttons ^ panel_queue[panel_head].buttons;
+        uint64_t diff = firmware.buttons ^ panel_queue[panel_head].buttons;
         if (diff & (edges | changed[0] | changed[1]))
             break;
         edges |= diff;
@@ -240,17 +283,17 @@ read_sound_canvas(int *volume, uint16_t *values)
     return firmware.buttons;
 }
 
-uint32_t
+uint64_t
 midi_lcd_read_controls(int *knob, uint16_t *values)
 {
     lcd_acquire();
-    uint32_t buttons = MIDI_LCD_SC_PANEL(lcd_state.type) ? read_sound_canvas(knob, values) : next_controls(knob);
+    uint64_t buttons = MIDI_LCD_GAIN_KNOB(lcd_state.type) ? read_sound_canvas(knob, values) : next_controls(knob);
     lcd_release();
     return buttons;
 }
 
-static uint32_t
-read_firmware(int *delta, int jv880)
+static uint64_t
+read_firmware(int *delta, int relative)
 {
     lcd_acquire();
     *delta = 0;
@@ -259,27 +302,27 @@ read_firmware(int *delta, int jv880)
     } else {
         if (firmware.position == firmware.target && panel_count) {
             int knob;
-            uint32_t buttons = next_controls(&knob);
-            if (jv880)
+            uint64_t buttons = next_controls(&knob);
+            if (relative)
                 firmware.position = 0;
-            firmware.target = jv880 ? knob : midi_mt32_detent(knob);
+            firmware.target = relative ? knob : midi_mt32_detent(knob);
             /* Allow each firmware to scan a switch before the next turn. */
             if (buttons != firmware.buttons)
-                firmware.wait = jv880 ? 5 : 2;
+                firmware.wait = relative ? 5 : 2;
             firmware.buttons = buttons;
         }
         if (!firmware.wait && firmware.position != firmware.target) {
             /* Finish the sweep and let the board sample the final position
                before a later button can redirect it to another part. */
-            int limit = jv880 ? 1 : 8;
+            int limit = relative ? 1 : 8;
             int step = firmware.target - firmware.position;
             *delta = step < -limit ? -limit : step > limit ? limit : step;
             firmware.position += *delta;
             if (firmware.position == firmware.target)
-                firmware.wait = jv880 ? 5 : 2;
+                firmware.wait = relative ? 5 : 2;
         }
     }
-    uint32_t buttons = firmware.buttons;
+    uint64_t buttons = firmware.buttons;
     lcd_release();
     return buttons;
 }
@@ -290,8 +333,8 @@ midi_lcd_read_mt32_firmware(int *delta)
     return read_firmware(delta, 0);
 }
 
-uint32_t
-midi_lcd_read_jv880(int *delta)
+uint64_t
+midi_lcd_read_encoder(int *delta)
 {
     return read_firmware(delta, 1);
 }

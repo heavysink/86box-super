@@ -52,8 +52,8 @@ The stock headless plugin still plays MIDI. If the plugin lacks the optional
 The panel uses the extension to read the LCD and lamps and send the button
 mask. Both calls run on the synth render thread.
 
-The following build enables both the SC-55mkII and [MT-32](roland-mt32.md)
-panels. Start in the 86Box source directory with a fresh Gearmulator checkout
+This build enables the SC-55mkII, [MT-32](roland-mt32.md) and
+[SC-88 family](roland-modules.md#sc-88-sc-88pro-sc-8820-and-sc-8850) panels. Start in the 86Box source directory with a fresh Gearmulator checkout
 alongside it.
 
 ```sh
@@ -67,6 +67,9 @@ git submodule update --init --recursive --depth 1 \
     source/3rdparty/clap-juce-extensions
 git apply "$box/tools/88emu-sc55mkii.diff"
 git apply "$box/tools/88emu-mt32.diff"
+git apply "$box/tools/88emu-sc88.diff"
+git apply "$box/tools/88emu-modules.diff"
+cp "$box/src/sound/clap/emu88_module.h" source/ronaldo/88emu/88lib/
 cp "$box/src/sound/clap/emu88_sc55.h" source/ronaldo/88emu/88emuClapHeadless/
 cp "$box/src/sound/clap/emu88_mt32.h" source/ronaldo/88emu/88emuClapHeadless/
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \

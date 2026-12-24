@@ -1,0 +1,650 @@
+diff --git a/source/ronaldo/88emu/88emuClapHeadless/clapEntry.cpp b/source/ronaldo/88emu/88emuClapHeadless/clapEntry.cpp
+index e55e043b..9733f803 100644
+--- a/source/ronaldo/88emu/88emuClapHeadless/clapEntry.cpp
++++ b/source/ronaldo/88emu/88emuClapHeadless/clapEntry.cpp
+@@ -369,8 +369,23 @@ namespace emu88ClapHeadless
+ 			const void* getExtension(const char* _id) const
+ 			{
+ 				const auto device = m_descriptor.device;
++				if(!std::strcmp(_id, EMU88_EXT_MODULE))
++				{
++					static const emu88_module_t panel = {
++						[](const clap_plugin_t* p, uint64_t buttons, int delta, const uint16_t* faders)
++						{
++							emu88_set_module_controls(self(p)->m_context, buttons, delta, faders);
++						},
++						[](const clap_plugin_t* p, emu88_screen_t* out)
++						{
++							return emu88_get_module_display(self(p)->m_context, out);
++						}
++					};
++					return &panel;
++				}
+ 				if((device == EMU88_DEVICE_SC55MK2 && !std::strcmp(_id, EMU88_EXT_SC55)) ||
+-				   ((device == EMU88_DEVICE_SC88 || device == EMU88_DEVICE_SC88PRO || device == EMU88_DEVICE_SC8820)
++				   ((device == EMU88_DEVICE_SC55 || device == EMU88_DEVICE_SC88VL || device == EMU88_DEVICE_SK88PRO ||
++				     device == EMU88_DEVICE_SC88 || device == EMU88_DEVICE_SC88PRO || device == EMU88_DEVICE_SC8820)
+ 				    && !std::strcmp(_id, EMU88_EXT_SC88)))
+ 				{
+ 					static const emu88_sc55_panel_t panel = {
+diff --git a/source/ronaldo/88emu/88lib/boards/miig5.cpp b/source/ronaldo/88emu/88lib/boards/miig5.cpp
+index f18bd66a..1e34c213 100644
+--- a/source/ronaldo/88emu/88lib/boards/miig5.cpp
++++ b/source/ronaldo/88emu/88lib/boards/miig5.cpp
+@@ -123,7 +123,9 @@ namespace emu88Lib
+ 		for(auto& xp : m_xp)
+ 			xp.reset();
+ 		m_pendingSources = 0;
++		m_lcd.reset();
+ 		m_keyEvents.clear();
++		m_heldKeys = 0;
+ 		m_keyBusy = false;
+ 		// The machine's state counter is monotonic across a reset: the sample pacing
+ 		// re-anchors to it.
+diff --git a/source/ronaldo/88emu/88lib/boards/miig5.h b/source/ronaldo/88emu/88lib/boards/miig5.h
+index fdca10e0..1dcebfee 100644
+--- a/source/ronaldo/88emu/88lib/boards/miig5.h
++++ b/source/ronaldo/88emu/88lib/boards/miig5.h
+@@ -1,5 +1,6 @@
+ #pragma once
+ 
++#include "hardwareLib/hd44780.h"
+ #include <array>
+ #include <cstdint>
+ #include <deque>
+@@ -21,9 +22,7 @@ namespace emu88Lib
+ 	// sh2::Machine, a 2 MiB program ROM, two linked XP tone generators on one
+ 	// 32 MiB wave image, and the TC160G22AF gate array - the SC-8850's - which
+ 	// scans the panel, paces the display and multiplexes its sources onto IRQ0.
+-	// The XPs interrupt on IRQ1 and IRQ2; MIDI in and out is SCI0. The display
+-	// itself is not modelled: what the firmware writes to it stops at the gate
+-	// array's registers.
++	// The XPs interrupt on IRQ1 and IRQ2; MIDI in and out is SCI0.
+ 	//
+ 	//   00000000  on-chip ROM                 006C0000  gate array
+ 	//   00200000  XP0 registers, repeating    00800000  battery SRAM, 512 KiB, repeating
+@@ -57,8 +56,23 @@ namespace emu88Lib
+ 		void addMidiEvent(const synthLib::SMidiEvent& _event);
+ 		void readMidiOut(std::vector<synthLib::SMidiEvent>& _events);
+ 		void transportDiscontinuity(uint32_t _generation);
++		void turnDial(int delta)
++		{
++			m_gateArray.write(hwLib::Tc160g22af::RegisterEncoderDelta, static_cast<uint8_t>(delta));
++			raiseSource(hwLib::Tc160g22af::IrqSourceEncoder);
++		}
++		void setButtons(uint64_t buttons)
++		{
++			const auto changed = buttons ^ m_heldKeys;
++			for(uint8_t i = 0; i < 40; ++i)
++				if((changed >> i) & 1)
++					m_keyEvents.push_back(((buttons >> i) & 1) ? i | 0x80 : i);
++			m_heldKeys = buttons;
++		}
++		const hwLib::Hd44780& lcd() const { return m_lcd; }
+ 
+ 	private:
++		hwLib::Hd44780 m_lcd{40, 2};
+ 		struct XpDevice final : emu::Device
+ 		{
+ 			explicit XpDevice(xpLib::XP& _xp) : xp(_xp) {}
+@@ -72,7 +86,13 @@ namespace emu88Lib
+ 		{
+ 			explicit GaDevice(Miig5& _board) : board(_board) {}
+ 			uint8_t read8(uint32_t _a) override { return board.gateArrayRead(uint16_t(_a)); }
+-			void write8(uint32_t _a, uint8_t _v) override { board.m_gateArray.write(uint16_t(_a), _v); }
++			void write8(uint32_t _a, uint8_t _v) override
++			{
++				board.m_gateArray.write(uint16_t(_a), _v);
++				const auto reg = hwLib::Tc160g22af::registerIndex(uint16_t(_a));
++				if(reg == 0x38 || reg == 0x39)
++					board.m_lcd.write(reg == 0x39, _v);
++			}
+ 			Miig5& board;
+ 		};
+ 
+@@ -105,6 +125,7 @@ namespace emu88Lib
+ 		uint16_t m_pendingSources = 0;
+ 		// Key codes queue here and go out one at a time: the gate array holds the next one
+ 		// back until the firmware has read the current one.
++		uint64_t m_heldKeys = 0;
+ 		std::deque<uint8_t> m_keyEvents;
+ 		bool m_keyBusy = false;
+ 		emu::Scheduler::EventId m_tickEvent = 0;
+diff --git a/source/ronaldo/88emu/88lib/boards/nu10b.cpp b/source/ronaldo/88emu/88lib/boards/nu10b.cpp
+index 3bf1e754..223dda1c 100644
+--- a/source/ronaldo/88emu/88lib/boards/nu10b.cpp
++++ b/source/ronaldo/88emu/88lib/boards/nu10b.cpp
+@@ -120,6 +120,7 @@ namespace emu88Lib
+ 		m_machine.ports().set_input_b(0);
+ 		m_xp.reset();
+ 		m_gaRegisters.fill(0);
++		m_lcd.reset();
+ 		m_keyEvents.clear();
+ 		m_heldKeys = 0;
+ 		m_irqPending = m_timerTickPending = m_controlTickPending = false;
+@@ -162,6 +163,7 @@ namespace emu88Lib
+ 		run(g_keyHold);
+ 		tap(g_keyPerform);
+ 		setKey(g_keyShift, false);
++		turnDial(1); // The firmware consumes the first encoder report as its baseline.
+ 		run(SampleRate);
+ 
+ 		// Nothing the setup sent out belongs to the song.
+@@ -207,7 +209,7 @@ namespace emu88Lib
+ 		switch(_reg)
+ 		{
+ 		case g_gaPortIn0:
+-			return 0xfe; // PREVIEW, INC and DEC, active low; bit 0 drives an LED
++			return 0xfe & ~m_pins; // PREVIEW, INC and DEC, active low; bit 0 drives an LED
+ 		case g_gaPortIn1:
+ 			return 0xff; // the VALUE dial's switch
+ 		case g_gaIrqStatus:
+@@ -235,6 +237,12 @@ namespace emu88Lib
+ 			m_gaRegisters[g_gaIrqKey] = m_keyEvents.front();
+ 			m_keyEvents.pop_front();
+ 		}
++		else if(m_dial >= 0)
++		{
++			m_gaRegisters[g_gaIrqStatus] = 1;
++			m_gaRegisters[0x3d] = m_dial;
++			m_dial = -1;
++		}
+ 		else if(m_controlTickPending)
+ 		{
+ 			m_controlTickPending = false;
+diff --git a/source/ronaldo/88emu/88lib/boards/nu10b.h b/source/ronaldo/88emu/88lib/boards/nu10b.h
+index 495a0e7d..d3dbd42d 100644
+--- a/source/ronaldo/88emu/88lib/boards/nu10b.h
++++ b/source/ronaldo/88emu/88lib/boards/nu10b.h
+@@ -1,5 +1,6 @@
+ #pragma once
+ 
++#include "hardwareLib/hd44780.h"
+ #include <array>
+ #include <cstdint>
+ #include <deque>
+@@ -20,9 +21,7 @@ namespace emu88Lib
+ 	// sh2::Machine7034, a 1 MiB program ROM, one XP tone generator on four
+ 	// 2 MiB wave ROMs, and a gate array that scans the panel, paces the display
+ 	// and multiplexes its events and two periodic ticks onto IRQ5. The XP's
+-	// event output is IRQ7; MIDI in and out is the CPU's own SCI0. The display
+-	// itself is not modelled: what the firmware writes to it stops at the gate
+-	// array's registers.
++	// event output is IRQ7; MIDI in and out is the CPU's own SCI0.
+ 	//
+ 	//   00000000  on-chip ROM                 02300000  work SRAM, 64 KiB
+ 	//   01000000  DRAM, 128 KiB, repeating    02380000  battery SRAM, 64 KiB
+@@ -59,8 +58,19 @@ namespace emu88Lib
+ 		void addMidiEvent(const synthLib::SMidiEvent& _event);
+ 		void readMidiOut(std::vector<synthLib::SMidiEvent>& _events);
+ 		void transportDiscontinuity(uint32_t _generation);
++		void turnDial(int delta) { m_dial = static_cast<uint8_t>(delta); }
++		void setButtons(uint64_t buttons)
++		{
++			m_pins = buttons >> 32;
++			const auto changed = buttons ^ m_heldKeys;
++			for(uint8_t i = 0; i < 32; ++i)
++				if((changed >> i) & 1)
++					setKey(i, (buttons >> i) & 1);
++		}
++		const hwLib::Hd44780& lcd() const { return m_lcd; }
+ 
+ 	private:
++		hwLib::Hd44780 m_lcd{40, 2};
+ 		struct XpDevice final : emu::Device
+ 		{
+ 			explicit XpDevice(xpLib::XP& _xp) : xp(_xp) {}
+@@ -74,7 +84,13 @@ namespace emu88Lib
+ 		{
+ 			explicit GaDevice(Nu10b& _board) : board(_board) {}
+ 			uint8_t read8(uint32_t _a) override { return board.gateArrayRead(uint8_t(_a & 0x3f)); }
+-			void write8(uint32_t _a, uint8_t _v) override { board.m_gaRegisters[_a & 0x3f] = _v; }
++			void write8(uint32_t _a, uint8_t _v) override
++			{
++				board.m_gaRegisters[_a & 0x3f] = _v;
++				const auto reg = _a & 0x3f;
++				if(reg == 0x38 || reg == 0x39)
++					board.m_lcd.write(reg == 0x39, _v);
++			}
+ 			Nu10b& board;
+ 		};
+ 
+@@ -105,6 +121,8 @@ namespace emu88Lib
+ 		std::array<uint8_t, 64> m_gaRegisters{};
+ 		// Key codes waiting for the gate array's interrupt, and the ones held down: the
+ 		// firmware's test mode reads the switch matrix rows directly.
++		uint8_t m_pins = 0;
++		int m_dial = -1;
+ 		std::deque<uint8_t> m_keyEvents;
+ 		uint32_t m_heldKeys = 0;
+ 		bool m_irqPending = false;
+diff --git a/source/ronaldo/88emu/88lib/boards/nu20b.cpp b/source/ronaldo/88emu/88lib/boards/nu20b.cpp
+index f4cc6b47..daa09a32 100644
+--- a/source/ronaldo/88emu/88lib/boards/nu20b.cpp
++++ b/source/ronaldo/88emu/88lib/boards/nu20b.cpp
+@@ -278,6 +278,12 @@ namespace emu88Lib
+ 			m_gaRegisters[g_gaIrqKey] = m_keyEvents.front();
+ 			m_keyEvents.pop_front();
+ 		}
++		else if(m_dial)
++		{
++			m_gaRegisters[g_gaIrqStatus] = 1;
++			m_gaRegisters[0x3d] = m_dial;
++			m_dial = 0;
++		}
+ 		else if(m_controlTickPending)
+ 		{
+ 			m_controlTickPending = false;
+diff --git a/source/ronaldo/88emu/88lib/boards/nu20b.h b/source/ronaldo/88emu/88lib/boards/nu20b.h
+index 4ee616f2..ab2cc2a4 100644
+--- a/source/ronaldo/88emu/88lib/boards/nu20b.h
++++ b/source/ronaldo/88emu/88lib/boards/nu20b.h
+@@ -65,6 +65,14 @@ namespace emu88Lib
+ 		// For probes: the display, and whether the firmware has started the effects DSP.
+ 		const hwLib::SED1335& lcd() const { return m_lcd; }
+ 		bool cspRunning() const { return m_cspReady; }
++		void turnDial(int delta) { m_dial = static_cast<uint8_t>(delta); }
++		void setButtons(uint64_t buttons)
++		{
++			const auto changed = buttons ^ m_heldKeys;
++			for(uint8_t i = 0; i < 40; ++i)
++				if((changed >> i) & 1)
++					setKey(i, (buttons >> i) & 1);
++		}
+ 
+ 	private:
+ 		struct XpDevice final : emu::Device
+@@ -139,6 +147,7 @@ namespace emu88Lib
+ 		std::array<uint8_t, 64> m_gaRegisters{};
+ 		// Key codes waiting for the gate array's interrupt, and the ones held down: the five
+ 		// switch-matrix rows can be read directly.
++		uint8_t m_dial = 0;
+ 		std::deque<uint8_t> m_keyEvents;
+ 		uint64_t m_heldKeys = 0;
+ 		bool m_irqPending = false;
+diff --git a/source/ronaldo/88emu/88lib/boards/sc55Board.cpp b/source/ronaldo/88emu/88lib/boards/sc55Board.cpp
+index 9c805041..94057526 100644
+--- a/source/ronaldo/88emu/88lib/boards/sc55Board.cpp
++++ b/source/ronaldo/88emu/88lib/boards/sc55Board.cpp
+@@ -378,30 +378,26 @@ namespace emu88Lib
+ 			return 0;
+ 		if(isMk1())
+ 		{
+-			// The SC-155 selects its (currently neutral) part sliders through
+-			// P9DR. This mirrors the reference model's hardware mux even though
+-			// slider controls are not exposed yet.
+ 			if(m_roms.model == DeviceModel::Sc155)
+ 			{
+ 				const auto p9 = m_machine.ports().dr(9);
+-				if((p9 & 1) != 0 || (_channel == 7 && (p9 & 2) != 0))
+-					return 0;
++				if(p9 & 1) return m_faders[_channel & 7];
++				if(_channel == 7 && (p9 & 2)) return m_faders[8];
+ 			}
+ 			return _channel == 7 ? AnalogBattery : 0;
+ 		}
+ 
+-		// Only channel 7 is wired, and what it looks at is multiplexed by the
+-		// gate array's mode register (0xE401) bits 3-2:
+-		//   0 = battery voltage, 1 = not connected, 2 = the rear-panel switch,
+-		//   3 = the remote-control unit, which this board does not model.
+-		// Every other channel floats. Getting this wrong is not subtle — the
+-		// firmware puts "Battery Low" on the display and refuses to go on.
++		if(m_roms.model == DeviceModel::Sc155Mk2 && (m_ioSd & 16))
++			return m_faders[_channel & 7];
++
++		// With the slider bank deselected only channel 7 is wired.
+ 		if(_channel != 7)
+ 			return 0;
+ 
+ 		switch((m_ioSd >> 2) & 3)
+ 		{
+ 		case 0:  return AnalogBattery;
++		case 1:  return m_roms.model == DeviceModel::Sc155Mk2 ? m_faders[8] : 0;
+ 		case 2:  return m_switchPosition < 4 ? g_switchLevels[m_switchPosition] : g_switchLevels[0];
+ 		default: return 0;
+ 		}
+@@ -448,7 +444,9 @@ namespace emu88Lib
+ 		uint8_t data = 0xFF;
+ 		for(uint8_t col = 0; col < 4; ++col)
+ 		{
+-			if(m_panelColumns & (1u << col))
++			// The original SC-155 uses bit 3 for LCD power and bit 7 for keys 1-8.
++			const auto select = col == 3 && m_roms.model == DeviceModel::Sc155 ? 7 : col;
++			if(m_panelColumns & (1u << select))
+ 				continue;
+ 			const uint8_t rows = static_cast<uint8_t>((m_buttons >> (col * 8)) & 0xFF);
+ 			data &= static_cast<uint8_t>(~rows);
+@@ -462,7 +460,7 @@ namespace emu88Lib
+ 		if(!hasPanel())
+ 			return 0xFF;
+ 		m_lcdEnabled = (m_ioSd & 8) != 0;
+-		m_panelColumns = m_ioSd;
++		panelWrite(m_ioSd);
+ 		return panelRead();
+ 	}
+ 
+diff --git a/source/ronaldo/88emu/88lib/boards/sc55Board.h b/source/ronaldo/88emu/88lib/boards/sc55Board.h
+index d825980c..9939ac11 100644
+--- a/source/ronaldo/88emu/88lib/boards/sc55Board.h
++++ b/source/ronaldo/88emu/88lib/boards/sc55Board.h
+@@ -125,6 +125,11 @@ namespace emu88Lib
+ 		// sub-MCU's P0 (columns, active low) and P1 (rows, active low).
+ 		void     setButton(Button _button, bool _pressed);
+ 		void     setButton(uint32_t _index, bool _pressed);
++		void setFaders(const uint16_t* values)
++		{
++			for(unsigned i = 0; i < m_faders.size(); ++i)
++				m_faders[i] = values[i] > 1023 ? 1023 : values[i];
++		}
+ 		void     setButtons(const uint32_t _bitmap) { m_buttons = _bitmap; }
+ 		uint32_t buttons() const { return m_buttons; }
+ 
+@@ -251,6 +256,7 @@ namespace emu88Lib
+ 		GP  m_gp;
+ 		Lcd m_lcd;
+ 		Sc55SubMcu m_subMcu;
++		std::array<uint16_t, 9> m_faders{};
+ 		uint32_t m_buttons = 0;		// active-high, see setButtons
+ 		uint8_t  m_panelColumns = 0xFF;	// last value the sub-MCU's P0 was given
+ 		uint8_t  m_leds = 0;			// ALL / MUTE, decoded from that same write
+diff --git a/source/ronaldo/88emu/88lib/c_interface.cpp b/source/ronaldo/88emu/88lib/c_interface.cpp
+index 0c87d3ab..c58f686e 100644
+--- a/source/ronaldo/88emu/88lib/c_interface.cpp
++++ b/source/ronaldo/88emu/88lib/c_interface.cpp
+@@ -449,16 +449,21 @@ emu88_return_code emu88_turn_panel_encoder(const emu88_context _context, const i
+ 	return EMU88_RC_OK;
+ }
+ 
++void emu88_set_module_controls(emu88_context context, uint64_t buttons, int delta, const uint16_t* faders)
++{
++	if(context && context->device && faders)
++		context->device->setModuleControls(buttons, delta, faders);
++}
++
++int emu88_get_module_display(emu88_context context, emu88_screen_t* out)
++{
++	return context && context->device && out && context->device->getModuleDisplay(*out);
++}
++
+ int emu88_get_sc55_display(emu88_context context, uint8_t ddram[80], uint8_t cgram[64], uint32_t* leds)
+ {
+-	if(!context || !context->device)
+-		return 0;
+-	const auto snapshot = context->device->displaySnapshot();
+-	const auto& screen = snapshot.screens[0];
+-	std::copy(screen.ddRam.begin(), screen.ddRam.end(), ddram);
+-	std::copy(screen.cgRam.begin(), screen.cgRam.end(), cgram);
+-	*leds = snapshot.leds;
+-	return screen.displayOn;
++	return context && context->device && ddram && cgram && leds &&
++	       context->device->getSc55Display(ddram, cgram, *leds);
+ }
+ 
+ uint32_t emu88_get_panel_leds(const emu88_context _context)
+diff --git a/source/ronaldo/88emu/88lib/c_interface.h b/source/ronaldo/88emu/88lib/c_interface.h
+index ec5c2210..8d8b7b57 100644
+--- a/source/ronaldo/88emu/88lib/c_interface.h
++++ b/source/ronaldo/88emu/88lib/c_interface.h
+@@ -21,6 +21,7 @@
+ #ifndef EMU88_C_INTERFACE_H
+ #define EMU88_C_INTERFACE_H
+ 
++#include "emu88_module.h"
+ #include <stddef.h>
+ #include <stdint.h>
+ 
+@@ -237,6 +238,8 @@ EMU88_EXPORT size_t emu88_get_display_text(emu88_context context, unsigned scree
+ /* Whether that display is switched on, 1 or 0. */
+ EMU88_EXPORT int emu88_is_display_on(emu88_context context, unsigned screen);
+ 
++EMU88_EXPORT void emu88_set_module_controls(emu88_context, uint64_t, int, const uint16_t*);
++EMU88_EXPORT int emu88_get_module_display(emu88_context, emu88_screen_t*);
+ EMU88_EXPORT int emu88_get_sc55_display(emu88_context context, uint8_t ddram[80], uint8_t cgram[64], uint32_t* leds);
+ 
+ /* == Audio ==
+diff --git a/source/ronaldo/88emu/88lib/hardwareDevice.cpp b/source/ronaldo/88emu/88lib/hardwareDevice.cpp
+index a6e74515..c7487eab 100644
+--- a/source/ronaldo/88emu/88lib/hardwareDevice.cpp
++++ b/source/ronaldo/88emu/88lib/hardwareDevice.cpp
+@@ -79,13 +79,15 @@ namespace emu88Lib
+ 		}
+ 
+ 		// The visible window of an HD44780 as text, line by line.
+-		std::vector<std::string> lcdText(const hwLib::Hd44780& _lcd)
++		void lcdText(std::vector<std::string>& lines, const hwLib::Hd44780& _lcd)
+ 		{
+-			std::vector<std::string> lines(_lcd.getVisibleLines());
++			lines.resize(_lcd.getVisibleLines());
+ 			for(unsigned line = 0; line < _lcd.getVisibleLines(); ++line)
+-				for(unsigned column = 0; column < _lcd.getVisibleColumns(); ++column)
+-					lines[line] += static_cast<char>(_lcd.getVisibleCharacter(line, column));
+-			return lines;
++			{
++				lines[line].resize(_lcd.getVisibleColumns());
++				for(unsigned column = 0; column < lines[line].size(); ++column)
++					lines[line][column] = static_cast<char>(_lcd.getVisibleCharacter(line, column));
++			}
+ 		}
+ 
+ 		// The MT-32's VOLUME/VALUE knob moves a 32nd of its travel per detent.
+@@ -261,7 +263,6 @@ namespace emu88Lib
+ 
+ 		if(_boot.initialPanelButtons)
+ 		{
+-			// Only the PRO-E has switches past the first 32.
+ 			const auto buttons = static_cast<uint32_t>(_boot.initialPanelButtons);
+ 			if(m_sc88Pro) m_sc88Pro->setButtons(buttons);
+ 			else if(m_sc88) m_sc88->setButtons(buttons);
+@@ -406,6 +407,63 @@ namespace emu88Lib
+ 		return m_display;
+ 	}
+ 
++	void HardwareDevice::setModuleControls(uint64_t buttons, int delta, const uint16_t* faders)
++	{
++		if(m_mv30)
++		{
++			setMv30Panel(buttons, false);
++			for(unsigned i = 0; i < 8; ++i)
++				m_mv30->setFader(i, faders[i]);
++		}
++		else
++		{
++			setPanelButtons(buttons);
++			if(m_sc55) m_sc55->setFaders(faders);
++		}
++		turnPanelEncoder(delta);
++	}
++
++	bool HardwareDevice::getModuleDisplay(emu88_screen_t& out) const
++	{
++		std::lock_guard lock(m_displayMutex);
++		const auto& first = m_display.screens[0];
++		out = {};
++		out.leds = m_display.leds;
++		if(m_la && !first.text.empty()) first.text.front().copy(out.text, 20);
++		std::copy(first.ddRam.begin(), first.ddRam.end(), out.ddram);
++		std::copy(first.cgRam.begin(), first.cgRam.end(), out.cgram);
++		std::copy(first.dseg.begin(), first.dseg.end(), out.segments);
++		// Stack the CM-64's two service displays on a common 120-dot grid.
++		const size_t stride = m_cm64 ? 120 : first.width;
++		size_t offset = 0;
++		bool on = false;
++		for(const auto& screen : m_display.screens)
++		{
++			on |= screen.displayOn;
++			if(!screen.width || screen.mono.empty()) continue;
++			if(screen.width > stride || offset + stride * screen.height > sizeof(out.dots) * 8 ||
++			   screen.mono.size() != size_t(screen.width) * screen.height) return false;
++			for(size_t i = 0; i < screen.mono.size(); ++i)
++			{
++				if(!screen.displayOn || !screen.mono[i]) continue;
++				const size_t bit = offset + (i / screen.width) * stride + (stride - screen.width) / 2 + i % screen.width;
++				out.dots[bit / 8] |= 1u << (bit % 8);
++			}
++			offset += stride * screen.height;
++		}
++		return on;
++	}
++
++	bool HardwareDevice::getSc55Display(uint8_t* ddram, uint8_t* cgram, uint32_t& leds) const
++	{
++		std::lock_guard lock(m_displayMutex);
++		const auto& screen = m_display.screens[0];
++		std::copy(screen.ddRam.begin(), screen.ddRam.end(), ddram);
++		std::copy(screen.cgRam.begin(), screen.cgRam.end(), cgram);
++		leds = m_display.leds;
++		return screen.displayOn;
++	}
++
+ 	bool HardwareDevice::getMt32Display(char text[21], int& led) const
+ 	{
+ 		std::lock_guard lock(m_displayMutex);
+@@ -568,7 +626,6 @@ namespace emu88Lib
+ 		m_panelCommands.pop_front();
+ 		if(command.type == PanelCommandType::Buttons)
+ 		{
+-			// Only the PRO-E has switches past the first 32.
+ 			const auto buttons = static_cast<uint32_t>(command.wide);
+ 			if(m_sc88Pro) m_sc88Pro->setButtons(buttons);
+ 			else if(m_sc88) m_sc88->setButtons(buttons);
+@@ -578,6 +635,9 @@ namespace emu88Lib
+ 			else if(m_la) m_la->setButtons(buttons);
+ 			else if(m_cm64) m_cm64->setButtons(buttons);
+ 			else if(m_proe) m_proe->setButtons(command.wide);
++			else if(m_nu10b) m_nu10b->setButtons(command.wide);
++			else if(m_nu20b) m_nu20b->setButtons(command.wide);
++			else if(m_miig5) m_miig5->setButtons(command.wide);
+ 			m_nextPanelCommandSample = m_renderedSamples + g_minimumPanelEdgeSamples;
+ 		}
+ 		else if(command.type == PanelCommandType::Mv30Panel)
+@@ -598,6 +658,9 @@ namespace emu88Lib
+ 		{
+ 			m_sc88Pro->turnDial(std::clamp(command.value, -64, 64));
+ 		}
++		else if(m_nu10b) m_nu10b->turnDial(command.value);
++		else if(m_nu20b) m_nu20b->turnDial(command.value);
++		else if(m_miig5) m_miig5->turnDial(command.value);
+ 		else if(m_la && hasPanelKnob(m_model))
+ 		{
+ 			m_la->turnKnob(std::clamp(command.value, -64, 64) * g_knobStepPerDetent);
+@@ -638,7 +701,7 @@ namespace emu88Lib
+ 
+ 	void HardwareDevice::publishDisplaySnapshot()
+ 	{
+-		DisplaySnapshot next;
++		auto& next = m_displayScratch;
+ 		auto& first = next.screens[0];
+ 		if(m_sc88Pro && m_sc88Pro->hasGraphicLcd())
+ 		{
+@@ -658,7 +721,7 @@ namespace emu88Lib
+ 			first.type = DisplaySnapshot::Type::Character;
+ 			std::copy(lcd.getDdRam().begin(), lcd.getDdRam().end(), first.ddRam.begin());
+ 			std::copy(lcd.getCgRam().begin(), lcd.getCgRam().end(), first.cgRam.begin());
+-			first.text = lcdText(lcd);
++			lcdText(first.text, lcd);
+ 			first.powered = (!m_sc88Pro || m_sc88Pro->lcdEnabled()) && (!m_sc88 || m_sc88->lcdEnabled()) &&
+ 			                (!m_sc55 || m_sc55->lcdEnabled());
+ 			first.displayOn = lcd.isDisplayOn() && first.powered;
+@@ -671,7 +734,7 @@ namespace emu88Lib
+ 		else if(m_cm32p)
+ 		{
+ 			renderCm32pDisplay(first, m_cm32p->lcd());
+-			first.text = lcdText(m_cm32p->lcd());
++			lcdText(first.text, m_cm32p->lcd());
+ 			next.leds = m_cm32p->leds();
+ 		}
+ 		else if(m_la)
+@@ -684,20 +747,36 @@ namespace emu88Lib
+ 			// Two boards, two service displays: the PCM half's above the LA half's, as the
+ 			// bezel has them.
+ 			renderCm32pDisplay(first, m_cm64->pcm().lcd());
+-			first.text = lcdText(m_cm64->pcm().lcd());
++			lcdText(first.text, m_cm64->pcm().lcd());
+ 			renderLaDisplay(next.screens[1], m_cm64->la().lcd());
+ 			next.leds = m_cm64->leds();
+ 		}
+ 		else if(m_sc8820)
+ 			next.leds = m_sc8820->leds();
+-		else if(m_sc8850)
++		else if(m_nu10b || m_miig5)
++		{
++			const auto& lcd = m_nu10b ? m_nu10b->lcd() : m_miig5->lcd();
++			renderCharacterGrid(first, 40, 2, lcd.isDisplayOn(),
++				[&](unsigned line, unsigned col) { return lcd.getVisibleCharacter(line, col); },
++				[&](unsigned index) { return lcd.getCgCharacter(index); });
++			const auto address = lcd.getCursorAddress();
++			if(lcd.isCursorOn() && address < 0x68 && (address & 0x3f) < 40)
++			{
++				const auto col = ((address & 0x3f) + 40 - lcd.getDisplayShift() % 40) % 40;
++				const auto row = (address >> 6) * 9 + 7;
++				std::fill_n(first.mono.begin() + row * first.width + col * 6, 5, 1);
++			}
++			lcdText(first.text, lcd);
++		}
++		else if(m_nu20b || m_sc8850)
+ 		{
++			const auto& lcd = m_nu20b ? m_nu20b->lcd() : m_sc8850->lcd();
+ 			first.type = DisplaySnapshot::Type::Graphic;
+-			first.width = static_cast<uint16_t>(m_sc8850->lcd().width());
+-			first.height = static_cast<uint16_t>(m_sc8850->lcd().height());
+-			first.displayOn = m_sc8850->lcd().isDisplayEnabled();
+-			next.leds = m_sc8850->leds();
+-			m_sc8850->lcd().renderMono(first.mono);
++			first.width = static_cast<uint16_t>(lcd.width());
++			first.height = static_cast<uint16_t>(lcd.height());
++			first.displayOn = lcd.isDisplayEnabled();
++			if(m_sc8850) next.leds = m_sc8850->leds();
++			lcd.renderMono(first.mono);
+ 		}
+ 		else if(m_mv30)
+ 		{
+@@ -713,7 +792,7 @@ namespace emu88Lib
+ 		{
+ 			// The 2 x 16 HD44780, in the CM-32P's window size.
+ 			renderCm32pDisplay(first, m_proe->lcd());
+-			first.text = lcdText(m_proe->lcd());
++			lcdText(first.text, m_proe->lcd());
+ 			next.leds = m_proe->leds();
+ 		}
+ 		if(m_mv30)
+@@ -722,7 +801,7 @@ namespace emu88Lib
+ 		if(!lock.owns_lock())
+ 			return; // The UI can keep its previous snapshot if it is busy.
+ 		next.revision = m_display.revision + 1;
+-		m_display = std::move(next);
++		std::swap(m_display, next);
+ 		if(m_mv30 && m_mv30PartsScratch != m_mv30Parts)
+ 		{
+ 			m_mv30Parts = m_mv30PartsScratch;
+diff --git a/source/ronaldo/88emu/88lib/hardwareDevice.h b/source/ronaldo/88emu/88lib/hardwareDevice.h
+index 59377b77..f0c6480c 100644
+--- a/source/ronaldo/88emu/88lib/hardwareDevice.h
++++ b/source/ronaldo/88emu/88lib/hardwareDevice.h
+@@ -8,6 +8,7 @@
+ #include "synthLib/midiBufferParser.h"
+ #include "synthLib/midiRateLimiter.h"
+ 
++#include "emu88_module.h"
+ #include <array>
+ #include <cstdint>
+ #include <deque>
+@@ -112,6 +113,9 @@ namespace emu88Lib
+ 		// by a 32nd of its travel.
+ 		void turnPanelEncoder(int32_t _detents);
+ 		DisplaySnapshot displaySnapshot() const;
++		void setModuleControls(uint64_t buttons, int delta, const uint16_t* faders);
++		bool getModuleDisplay(emu88_screen_t& out) const;
++		bool getSc55Display(uint8_t* ddram, uint8_t* cgram, uint32_t& leds) const;
+ 		bool getMt32Display(char text[21], int& led) const;
+ 		// The MV-30's part settings and timbre names, see Mv30Parts; invalid on any other board. The revision moves
+ 		// when they change.
+@@ -195,7 +199,7 @@ namespace emu88Lib
+ 		uint64_t m_heldChannels = 0;
+ 
+ 		mutable std::mutex m_displayMutex;
+-		DisplaySnapshot m_display;
++		DisplaySnapshot m_display, m_displayScratch;
+ 		Mv30Parts m_mv30Parts;
+ 		uint64_t m_mv30PartsRevision = 0;
+ 		// Read on the audio thread, compared with what was published

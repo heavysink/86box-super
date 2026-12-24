@@ -21,6 +21,7 @@
  */
 #include <math.h>
 #include <stdint.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -43,6 +44,7 @@
 #include "midi_clap.h"
 #include "clap/clap_event_list.h"
 #include "clap/nuked_sc55_lcd.h"
+#include "clap/emu88_sc55.h"
 
 #define RENDER_RATE      100
 #define BUFFER_SEGMENTS  10
@@ -80,6 +82,7 @@ typedef struct soundcanvas {
     int  model_index;
 
     /* LCD extension, NULL if the plugin doesn't have it */
+    const emu88_sc55_panel_t      *panel;
     const nuked_sc55_plugin_lcd_t *lcd_ext;
     const clap_plugin_t           *lcd_plugin;
 
@@ -95,7 +98,8 @@ typedef struct soundcanvas {
     event_t  *event;
     event_t  *start_event;
     mutex_t  *midi_mutex;
-    int       on;
+    atomic_int  on;
+    atomic_uint render_requests;
 
     /* logging */
     void *    log;
@@ -251,7 +255,7 @@ soundcanvas_poll(void)
 {
     soundcanvas_t *data = &scdev;
 
-    thread_set_event(data->event);
+    midi_clap_request_render(&data->render_requests, data->event);
 }
 
 /* ------------------------------------------------------------------ */
@@ -270,9 +274,19 @@ soundcanvas_thread(void *param)
 
     thread_set_event(data->start_event);
 
-    while (data->on) {
-        thread_wait_event(data->event, -1);
-        thread_reset_event(data->event);
+    while (atomic_load(&data->on)) {
+        /* Multiple polls can share one event wakeup. */
+        if (!atomic_load(&data->render_requests)) {
+            thread_wait_event(data->event, -1);
+            thread_reset_event(data->event);
+            continue;
+        }
+        atomic_fetch_sub(&data->render_requests, 1);
+
+        int volume = 100;
+        if (data->panel)
+            data->panel->set_buttons(data->lcd_plugin, midi_lcd_read_controls(&volume, NULL));
+        const float gain = data->vol_ctrl * volume / 100.0f;
 
         /* Grab pending MIDI events under lock */
         thread_wait_mutex(data->midi_mutex);
@@ -288,7 +302,12 @@ soundcanvas_thread(void *param)
         thread_release_mutex(data->midi_mutex);
 
         /* The LCD changes while the plugin renders. */
-        if (data->lcd_ext) {
+        if (data->panel) {
+            uint8_t dd[80] = { 0 }, cg[64] = { 0 };
+            uint32_t leds = 0;
+            int on = data->panel->get_display(data->lcd_plugin, dd, cg, &leds);
+            midi_lcd_set_chars(on, dd, cg, leds, -1);
+        } else if (data->lcd_ext) {
             nuked_sc55_lcd_state_t lcd;
 
             if (data->lcd_ext->get_state(data->lcd_plugin, &lcd))
@@ -299,8 +318,8 @@ soundcanvas_thread(void *param)
         int16_t *buf = (int16_t *)((uint8_t *)data->out_buffer_int16 + buf_pos);
 
         for (int i = 0; i < frames_per_seg; i++) {
-            float l = data->buf_left[i]  * 32767.0f * data->vol_ctrl;
-            float r = data->buf_right[i] * 32767.0f * data->vol_ctrl;
+            float l = data->buf_left[i]  * 32767.0f * gain;
+            float r = data->buf_right[i] * 32767.0f * gain;
 
             /* Apply sound card MIDI volume and filters */
             if (filter_midi != NULL) {
@@ -396,14 +415,14 @@ soundcanvas_init(UNUSED(const device_t *info))
     sc_find_t find = { .model = model_idx };
     if (!midi_clap_scan(find_sc_plugin, &find)) {
         scanvas_log(data->log, "Sound Canvas: No SC-55 CLAP plugin found.\n");
-        return NULL;
+        goto fail;
     }
 
     /* Load plugin */
     data->clap_inst = clap_host_load_plugin(find.plugin.library_path, find.plugin.id);
     if (!data->clap_inst) {
         scanvas_log(data->log, "Sound Canvas: Failed to load CLAP plugin.\n");
-        return NULL;
+        goto fail;
     }
 
     /* Determine sample rate from model */
@@ -422,11 +441,16 @@ soundcanvas_init(UNUSED(const device_t *info))
     data->lcd_ext = (const nuked_sc55_plugin_lcd_t *) clap_host_get_extension(data->clap_inst, NUKED_SC55_EXT_LCD,
                                                                               &data->lcd_plugin);
     scanvas_log(data->log, "Sound Canvas: LCD extension %s\n", data->lcd_ext ? "found" : "not found");
-    if (data->lcd_ext)
+    data->panel = clap_host_get_extension(data->clap_inst, EMU88_EXT_SC55, &data->lcd_plugin);
+    if (!clap_host_activate(data->clap_inst, data->sample_rate)) {
+        scanvas_log(data->log, "Sound Canvas: Activation failed: %s\n", clap_host_last_error());
+        clap_host_destroy(data->clap_inst);
+        goto fail;
+    }
+    if (data->panel)
+        midi_lcd_set_type(str_icontains(find.plugin.name, "mk2") ? MIDI_LCD_SC55MK2 : MIDI_LCD_SC55_PANEL);
+    else if (data->lcd_ext)
         midi_lcd_set_type(MIDI_LCD_SC55);
-
-    /* Activate plugin */
-    clap_host_activate(data->clap_inst, data->sample_rate);
 
     /* Initialize event list */
     clap_event_list_init(&data->events);
@@ -451,7 +475,8 @@ soundcanvas_init(UNUSED(const device_t *info))
     midi_out_init(dev);
 
     /* Start render thread */
-    data->on          = 1;
+    atomic_init(&data->on, 1);
+    atomic_init(&data->render_requests, 0);
     data->midi_mutex  = thread_create_mutex();
     data->start_event = thread_create_event();
     data->event       = thread_create_event();
@@ -465,6 +490,12 @@ soundcanvas_init(UNUSED(const device_t *info))
           data->sample_rate);
 
     return dev;
+
+fail:
+    if (data->log)
+        log_close(data->log);
+    memset(data, 0, sizeof(*data));
+    return NULL;
 }
 
 static void
@@ -476,7 +507,7 @@ soundcanvas_close(void *priv)
     soundcanvas_t *data = &scdev;
 
     /* Stop render thread */
-    data->on = 0;
+    atomic_store(&data->on, 0);
     thread_set_event(data->event);
     thread_wait(data->thread_h);
     thread_destroy_event(data->event);
@@ -485,8 +516,9 @@ soundcanvas_close(void *priv)
     data->start_event = NULL;
 
     /* Destroy CLAP instance */
-    if (data->lcd_ext) {
+    if (data->panel || data->lcd_ext) {
         midi_lcd_set_type(MIDI_LCD_NONE);
+        data->panel = NULL;
         data->lcd_ext    = NULL;
         data->lcd_plugin = NULL;
     }

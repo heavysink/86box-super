@@ -403,8 +403,14 @@ mt32_stream_int16(int16_t *stream, int len)
         panel.local = 0;
     }
     mt32emu_render_bit16s(context, stream, len);
-    if (!panel.active)
+    if (!panel.active) {
+        int volume;
+        midi_lcd_read_controls(&volume, NULL);
+        if (volume != 100)
+            for (int i = 0; i < len * 2; i++)
+                stream[i] = stream[i] * volume / 100;
         return;
+    }
 
     char text[21];
     int led = mt32emu_get_display_state(context, text, MT32EMU_BOOL_FALSE);
@@ -553,7 +559,7 @@ mt32emu_init(const device_t *info)
 
     /* The CM-32L and CM-32LN have no LCD, but munt emulates one for them as
        well, so show it for every model. */
-    midi_lcd_set_type(panel.active ? MIDI_LCD_MT32_PANEL : MIDI_LCD_MT32);
+    midi_lcd_set_type(panel.active ? MIDI_LCD_MT32_PANEL : info == &cm32ln_device ? MIDI_LCD_CM32LN : MIDI_LCD_CM32L);
     mt32_lcd_updated(NULL);
 
     samplerate = mt32emu_get_actual_stereo_output_samplerate(context);

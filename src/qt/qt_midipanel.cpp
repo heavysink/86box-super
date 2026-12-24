@@ -5,6 +5,7 @@
 #include <QDial>
 #include <QKeyEvent>
 #include <QPainter>
+#include <QPainterPath>
 #include <QSignalBlocker>
 #include <QSlider>
 
@@ -44,77 +45,77 @@ const Switch sc55Switches[] = {
 };
 
 const Switch sc88Switches[] = {
-    { "PREVIEW",       7, Qt::Key_L, {  24, 270, 100, 37 }, 0 },
-    { "USER INST",    24, Qt::Key_3, { 342, 270, 104, 37 }, 0 },
-    { "SELECT",       25, Qt::Key_4, { 450, 270, 100, 37 }, 0 },
-    { "RATE",         26, Qt::Key_Z, { 664, 270,  82, 37 }, -1 },
-    { "RATE",         27, Qt::Key_X, { 750, 270,  82, 37 },  1 },
-    { "DEPTH",        28, Qt::Key_C, { 852, 270,  82, 37 }, -1 },
-    { "DEPTH",        29, Qt::Key_V, { 938, 270,  82, 37 },  1 },
-    { "DELAY",        30, Qt::Key_B, {1040, 270,  82, 37 }, -1 },
-    { "DELAY",        31, Qt::Key_N, {1126, 270,  82, 37 },  1 },
+    { "PREVIEW",       7, Qt::Key_L, {    0,   0,  44, 44 }, 0 },
+    { "USER INST",    24, Qt::Key_3, {  607, 323,  66, 29 }, 0 },
+    { "SELECT",       25, Qt::Key_4, {  673, 323,  66, 29 }, 0 },
+    { "RATE",         26, Qt::Key_Z, {  782, 323,  63, 29 }, -1 },
+    { "RATE",         27, Qt::Key_X, {  845, 323,  63, 29 },  1 },
+    { "DEPTH",        28, Qt::Key_C, {  930, 323,  63, 29 }, -1 },
+    { "DEPTH",        29, Qt::Key_V, {  993, 323,  63, 29 },  1 },
+    { "DELAY",        30, Qt::Key_B, { 1078, 323,  63, 29 }, -1 },
+    { "DELAY",        31, Qt::Key_N, { 1141, 323,  63, 29 },  1 },
 };
 
 const Switch sc8820Switches[] = {
-    { "INST MAP", 0, Qt::Key_I, { 888, 104, 108, 42 }, 0 },
-    { "PREVIEW",  1, Qt::Key_P, {1050, 177, 136, 34 }, 0 },
+    { "INST MAP", 0, Qt::Key_I, {  269,  90, 42, 42 }, 0 },
+    { "PREVIEW",  1, Qt::Key_P, {    0,   0, 44, 44 }, 0 },
 };
 
 const Switch sc8850Switches[] = {
-    { "EDIT",       0, Qt::Key_E,         { 732,  43,  90, 40 },  0, 0 },
-    { "PART",       1, Qt::Key_Left,      { 830,  43,  90, 40 }, -1 },
-    { "PART",       2, Qt::Key_Right,     { 928,  43,  90, 40 },  1 },
-    { "DRUM",       3, Qt::Key_D,         { 732, 113,  90, 40 },  0, 1 },
-    { "VARIATION",  4, Qt::Key_V,         { 830, 113,  90, 40 },  0 },
-    { "INST",       5, Qt::Key_N,         { 928, 113,  90, 40 },  0 },
-    { "EFFECTS",    6, Qt::Key_X,         { 732, 183,  90, 40 },  0, 2 },
-    { "EXIT",       7, Qt::Key_Backspace, { 830, 183,  90, 40 },  0 },
-    { "ENTER",      8, Qt::Key_Return,    { 928, 183,  90, 40 },  0 },
-    { "SHIFT",      9, Qt::Key_Shift,     { 732, 260,  90, 40 },  0, 3 },
-    { "SOLO",      10, Qt::Key_S,         { 830, 260,  90, 40 },  0, 4 },
-    { "MUTE",      11, Qt::Key_M,         { 928, 260,  90, 40 },  0, 5 },
-    { "DEC",       12, Qt::Key_Minus,     {1026, 260,  90, 40 }, -1 },
-    { "INC",       13, Qt::Key_Equal,     {1124, 260,  90, 40 },  1 },
-    { "F1",        14, Qt::Key_F1,        { 246, 260,  90, 40 },  0 },
-    { "F2",        15, Qt::Key_F2,        { 364, 260,  90, 40 },  0 },
-    { "F3",        16, Qt::Key_F3,        { 482, 260,  90, 40 },  0 },
-    { "F4",        17, Qt::Key_F4,        { 600, 260,  90, 40 },  0 },
-    { "INST MAP",  18, Qt::Key_I,         {  46, 260, 124, 40 },  0 },
-    { "PUSH",      19, Qt::Key_Space,     {1058, 183, 124, 40 },  0 },
-    { "PREVIEW",   20, Qt::Key_P,         {  46, 183, 124, 40 },  0 },
+    { "EDIT",       0, Qt::Key_E,         {  737,  78, 36, 36 },  0, 0 },
+    { "PART",       1, Qt::Key_Left,      {  834,  78, 36, 36 }, -1 },
+    { "PART",       2, Qt::Key_Right,     {  931,  78, 36, 36 },  1 },
+    { "DRUM",       3, Qt::Key_D,         {  737, 130, 36, 36 },  0, 1 },
+    { "VARIATION",  4, Qt::Key_V,         {  834, 130, 36, 36 },  0 },
+    { "INST",       5, Qt::Key_N,         {  931, 130, 36, 36 },  0 },
+    { "EFFECTS",    6, Qt::Key_X,         {  737, 182, 36, 36 },  0, 2 },
+    { "EXIT",       7, Qt::Key_Backspace, {  834, 182, 36, 36 },  0 },
+    { "ENTER",      8, Qt::Key_Return,    {  931, 182, 36, 36 },  0 },
+    { "SHIFT",      9, Qt::Key_Shift,     {  735, 258, 40, 40 },  0, 3 },
+    { "SOLO",      10, Qt::Key_S,         {  832, 258, 40, 40 },  0, 4 },
+    { "MUTE",      11, Qt::Key_M,         {  929, 258, 40, 40 },  0, 5 },
+    { "DEC",       12, Qt::Key_Minus,     { 1028, 258, 40, 40 }, -1 },
+    { "INC",       13, Qt::Key_Equal,     { 1125, 258, 40, 40 },  1 },
+    { "F1",        14, Qt::Key_F1,        {  256, 312, 36, 36 },  0 },
+    { "F2",        15, Qt::Key_F2,        {  340, 312, 36, 36 },  0 },
+    { "F3",        16, Qt::Key_F3,        {  424, 312, 36, 36 },  0 },
+    { "F4",        17, Qt::Key_F4,        {  508, 312, 36, 36 },  0 },
+    { "INST MAP",  18, Qt::Key_I,         {  592, 312, 36, 36 },  0 },
+    { "PUSH",      19, Qt::Key_Space,     {    0,   0, 84, 84 },  0 },
+    { "PREVIEW",   20, Qt::Key_P,         {    0,   0, 44, 44 },  0 },
 };
 
 const Switch sc155Switches[] = {
-    { "USER",       1, Qt::Key_Z, {  29, 287, 103, 38 }, 0 },
-    { "INST CALL",  7, Qt::Key_X, { 144, 287, 103, 38 }, 0 },
-    { "PART SEL",   2, Qt::Key_C, { 259, 287, 103, 38 }, 0 },
-    { "LEVEL",     23, Qt::Key_V, {  86, 364, 103, 38 }, 0 },
-    { "PAN",       15, Qt::Key_B, { 201, 364, 103, 38 }, 0 },
-    { "1 / 9",     24, Qt::Key_1, { 394, 390,  72, 32 }, 0 },
-    { "2 / 10",    25, Qt::Key_2, { 484, 390,  72, 32 }, 0 },
-    { "3 / 11",    26, Qt::Key_3, { 574, 390,  72, 32 }, 0 },
-    { "4 / 12",    27, Qt::Key_4, { 664, 390,  72, 32 }, 0 },
-    { "5 / 13",    28, Qt::Key_5, { 754, 390,  72, 32 }, 0 },
-    { "6 / 14",    29, Qt::Key_6, { 844, 390,  72, 32 }, 0 },
-    { "7 / 15",    30, Qt::Key_7, { 934, 390,  72, 32 }, 0 },
-    { "8 / 16",    31, Qt::Key_8, {1024, 390,  72, 32 }, 0 },
+    { "USER",       1, Qt::Key_Z, { 1080, 284, 112, 32 }, 0 },
+    { "INST CALL",  7, Qt::Key_X, { 1080, 350, 112, 32 }, 0 },
+    { "PART SEL",   2, Qt::Key_C, {  906, 350, 102, 32 }, 0 },
+    { "LEVEL",     23, Qt::Key_V, { 1080, 639, 112, 32 }, 0 },
+    { "PAN",       15, Qt::Key_B, { 1080, 536, 112, 32 }, 0 },
+    { "1 / 9",     24, Qt::Key_1, {   48, 350,  88, 32 }, 0 },
+    { "2 / 10",    25, Qt::Key_2, {  148, 350,  88, 32 }, 0 },
+    { "3 / 11",    26, Qt::Key_3, {  248, 350,  88, 32 }, 0 },
+    { "4 / 12",    27, Qt::Key_4, {  348, 350,  88, 32 }, 0 },
+    { "5 / 13",    28, Qt::Key_5, {  448, 350,  88, 32 }, 0 },
+    { "6 / 14",    29, Qt::Key_6, {  548, 350,  88, 32 }, 0 },
+    { "7 / 15",    30, Qt::Key_7, {  648, 350,  88, 32 }, 0 },
+    { "8 / 16",    31, Qt::Key_8, {  748, 350,  88, 32 }, 0 },
 };
 
 const Switch jv880Switches[] = {
-    { "CURSOR",        0, Qt::Key_Left,   { 228, 167,  75, 38 }, -1 },
-    { "CURSOR",        1, Qt::Key_Right,  { 308, 167,  75, 38 },  1 },
-    { "TONE SELECT",   2, Qt::Key_T,      { 699,  57, 112, 42 }, 0 },
-    { "MUTE",          3, Qt::Key_M,      { 829,  57, 112, 42 }, 0 },
-    { "DATA",          4, Qt::Key_D,      { 959,  57, 112, 42 }, 0 },
-    { "MONITOR",       5, Qt::Key_N,      {1089,  57, 112, 42 }, 0 },
-    { "COMPARE",       6, Qt::Key_C,      {  36, 167, 112, 38 }, 0 },
-    { "ENTER",         7, Qt::Key_Return, { 447, 167,  90, 38 }, 0 },
-    { "UTILITY",       8, Qt::Key_U,      { 699, 160, 112, 42 }, 0 },
-    { "PREVIEW",       9, Qt::Key_V,      {  36,  97, 112, 38 }, 0 },
-    { "PATCH / PERF", 10, Qt::Key_P,      { 829, 160, 112, 42 }, 0 },
-    { "EDIT",         11, Qt::Key_E,      { 959, 160, 112, 42 }, 0 },
-    { "SYSTEM",       12, Qt::Key_S,      {1089, 160, 112, 42 }, 0 },
-    { "RHYTHM",       13, Qt::Key_R,      { 580, 167,  90, 38 }, 0 },
+    { "CURSOR",        0, Qt::Key_Left,   {  502, 121,  47, 26 }, -1 },
+    { "CURSOR",        1, Qt::Key_Right,  {  549, 121,  47, 26 },  1 },
+    { "TONE SELECT",   2, Qt::Key_T,      {  679,  86,  63, 23 }, 0 },
+    { "MUTE",          3, Qt::Key_M,      {  743,  86,  63, 23 }, 0 },
+    { "DATA",          4, Qt::Key_D,      {  807,  86,  63, 23 }, 0 },
+    { "MONITOR",       5, Qt::Key_N,      {  871,  86,  63, 23 }, 0 },
+    { "COMPARE",       6, Qt::Key_C,      {  679, 132,  63, 23 }, 0 },
+    { "ENTER",         7, Qt::Key_Return, {  743, 132,  63, 23 }, 0 },
+    { "UTILITY",       8, Qt::Key_U,      {  846,  40,  84, 23 }, 0 },
+    { "PREVIEW",       9, Qt::Key_V,      {    0,   0,  40, 40 }, 0 },
+    { "PATCH / PERF", 10, Qt::Key_P,      {  596,  40,  90, 23 }, 0 },
+    { "EDIT",         11, Qt::Key_E,      {  687,  40,  74, 23 }, 0 },
+    { "SYSTEM",       12, Qt::Key_S,      {  762,  40,  82, 23 }, 0 },
+    { "RHYTHM",       13, Qt::Key_R,      {  596, 132,  80, 23 }, 0 },
 };
 
 const Switch mt32Switches[] = {
@@ -135,7 +136,8 @@ const Switch mt32Switches[] = {
 class MidiPanel::PanelButton final : public QAbstractButton {
 public:
     PanelButton(const Switch &sw, MidiPanel *parent)
-        : QAbstractButton(parent), sw(sw), mt32(parent->type == MIDI_LCD_MT32_PANEL)
+        : QAbstractButton(parent), sw(sw), mt32(parent->type == MIDI_LCD_MT32_PANEL),
+          pro(MIDI_LCD_SC88_PANEL(parent->type) || parent->type == MIDI_LCD_SC88VL)
     {
         setCaption(sw.label);
         setCursor(Qt::PointingHandCursor);
@@ -150,6 +152,13 @@ public:
             name = tr("Part %1").arg(name);
         if (sw.arrow)
             name += sw.arrow < 0 ? " −" : " +";
+        if (name.count('\n') == 2) {
+            const auto groups = name.split('\n');
+            setAccessibleName(groups.join(" / "));
+            setToolTip(tr("Patch / Rhythm: %1\nPerformance / GM: %2\nSystem: %3")
+                           .arg(groups[0], groups[1], groups[2]));
+            return;
+        }
         setAccessibleName(name);
         setToolTip(sw.key ? name + " (" + QKeySequence(sw.key).toString() + ")" : name);
     }
@@ -159,7 +168,7 @@ public:
     Switch sw;
 
 private:
-    const bool mt32;
+    const bool mt32, pro;
 
     void paintEvent(QPaintEvent *) override
     {
@@ -167,6 +176,14 @@ private:
         p.setRenderHint(QPainter::Antialiasing);
         p.scale(width() / double(sw.rect.width()), height() / double(sw.rect.height()));
         QRectF face = QRectF(0, 0, sw.rect.width(), sw.rect.height()).adjusted(2, 2, -2, -3);
+        if (qobject_cast<QDial *>(parentWidget())) {
+            if (isDown() || hasFocus() || underMouse()) {
+                p.setPen(QPen(hasFocus() ? QColor("#ffbf70") : QColor("#848992"), 2));
+                p.setBrush(isDown() ? QColor(0, 0, 0, 90) : QColor(255, 255, 255, 20));
+                p.drawEllipse(face);
+            }
+            return;
+        }
         const bool round = sw.rect.width() == sw.rect.height();
         const int radius = round ? 24 : 6;
         p.setPen(QPen(hasFocus() ? QColor("#ffbf70") : QColor("#11151c"), 2));
@@ -178,9 +195,16 @@ private:
         cap.setColorAt(0, isDown() ? QColor("#151921") : QColor(underMouse() ? "#878e98" : "#646c79"));
         cap.setColorAt(0.22, QColor("#3f4753"));
         cap.setColorAt(1, QColor("#222631"));
+        if (pro && round && sw.led >= 0) {
+            cap.setColorAt(0.22, lit ? QColor("#ff9a68") : QColor("#777783"));
+            cap.setColorAt(1, lit ? QColor("#ff5325") : QColor("#474753"));
+            p.setBrush(cap);
+            p.drawEllipse(face);
+            return;
+        }
         p.setBrush(cap);
         p.drawRoundedRect(face, radius, radius);
-        if (mt32 || (!sw.arrow && sw.led == -1 && !round))
+        if (mt32 || (!sw.arrow && sw.led == -1))
             return;
         p.translate(face.center());
         p.setPen(Qt::NoPen);
@@ -257,12 +281,23 @@ MidiPanel::modelName() const
 QSize
 MidiPanel::sizeHint() const
 {
+    if (type == MIDI_LCD_MV30)
+        return QSize(1240, 900);
+    if (type == MIDI_LCD_PROE || type == MIDI_LCD_SK88PRO)
+        return QSize(1240, 666);
+    if (type == MIDI_LCD_SC880 || type == MIDI_LCD_JV880_PANEL)
+        return QSize(1240, 174);
     if (MIDI_LCD_MODULE(type))
-        return QSize(1240, type == MIDI_LCD_MV30 ? 700 : type == MIDI_LCD_PROE ? 528 :
-                           type == MIDI_LCD_XV3080 ? 304 : type == MIDI_LCD_JV1080 ? 368 : 432);
-    if (MIDI_LCD_SC88_PANEL(type) || type == MIDI_LCD_SC8850 || type == MIDI_LCD_SC88VL || type == MIDI_LCD_SK88PRO)
-        return QSize(1240, 324);
-    return QSize(1240, MIDI_LCD_SC155_PANEL(type) ? 440 : 240);
+        return QSize(1240, 276);
+    if (MIDI_LCD_SC88_PANEL(type))
+        return QSize(1240, 374);
+    if (type == MIDI_LCD_SC8850)
+        return QSize(1240, 496);
+    if (type == MIDI_LCD_SC8820)
+        return QSize(1240, 220);
+    if (type == MIDI_LCD_CM32LN)
+        return QSize(1240, 152);
+    return QSize(1240, MIDI_LCD_SC155_PANEL(type) ? 748 : type == MIDI_LCD_SC88VL ? 280 : 240);
 }
 
 MidiPanel::MidiPanel(QWidget *parent, const QImage &lcd, int type)
@@ -279,100 +314,227 @@ MidiPanel::MidiPanel(QWidget *parent, const QImage &lcd, int type)
         auto *button = new PanelButton(sw, this);
         if (this->type == MIDI_LCD_MT32_PANEL || MIDI_LCD_ENCODER(this->type))
             button->installEventFilter(this);
+        // The push switches occupy the knob centers, leaving the rims for dragging.
+        if ((this->type == MIDI_LCD_SC8820 && sw.bit == 1) ||
+            (MIDI_LCD_SC88_PANEL(this->type) && sw.bit == 7) ||
+            (this->type == MIDI_LCD_SC8850 && sw.bit == 20) ||
+            (this->type == MIDI_LCD_JV880_PANEL && sw.bit == 9) ||
+            (this->type == MIDI_LCD_JV1080 && sw.bit == 33) ||
+            (this->type == MIDI_LCD_SC880 && sw.bit == 6))
+            button->setParent(volume ? volume : dial);
+        if ((this->type == MIDI_LCD_SC8850 && sw.bit == 19) || (this->type == MIDI_LCD_SC880 && sw.bit == 7))
+            button->setParent(dial);
         buttons.append(button);
         connect(button, &QAbstractButton::pressed, this, &MidiPanel::sendControls);
         connect(button, &QAbstractButton::released, this, &MidiPanel::sendControls);
     };
     if (MIDI_LCD_SIMPLE(type))
         return;
-    if (type == MIDI_LCD_MT32_PANEL) {
-        dial->installEventFilter(this);
-        for (const auto &sw : mt32Switches)
-            addButton(sw);
-    } else if (type == MIDI_LCD_SC8850 || MIDI_LCD_MODULE(type)) {
+    if (encoder) {
         dial->installEventFilter(this);
         volume = new PanelDial(this);
+        volume->installEventFilter(this);
         volume->setRange(0, 100);
         volume->setValue(midi_lcd_encoder_volume());
         volume->setAccessibleName(tr("Volume"));
         volume->setToolTip(volume->accessibleName());
         connect(volume, &QDial::valueChanged, this, midi_lcd_set_encoder_volume);
-        struct Key { const char *name; int bit, key = 0, led = -1; };
-        auto grid = [&](int columns, std::initializer_list<Key> keys) {
-            int i = 0;
-            const int pitch = 1200 / columns;
-            for (const auto &k : keys) {
-                QRect rect(24 + i % columns * pitch, 232 + i / columns * 64, pitch - 8, 37);
-                addButton({k.name, k.bit, k.key, rect, 0, k.led});
-                ++i;
+    }
+    if (type == MIDI_LCD_MT32_PANEL) {
+        dial->installEventFilter(this);
+        for (const auto &sw : mt32Switches)
+            addButton(sw);
+    } else if (type == MIDI_LCD_SC8850 || MIDI_LCD_MODULE(type)) {
+        auto addKeys = [&](std::initializer_list<Switch> keys) {
+            for (const auto &sw : keys)
+                addButton(sw);
+        };
+        struct Key { const char *label; int bit; int shortcut = 0; };
+        auto row = [&](int x, int y, int pitch, std::initializer_list<Key> keys) {
+            for (const auto &key : keys) {
+                addButton({key.label, key.bit, key.shortcut, {x, y, pitch - 1, 26}, 0});
+                x += pitch;
             }
         };
         switch (type) {
             case MIDI_LCD_SC880:
-                grid(8, {
-                    {"PERFORM",16,Qt::Key_P,4}, {"PATCH",18,Qt::Key_A,5}, {"TONE",8,Qt::Key_T,6},
-                    {"RHYTHM",10,Qt::Key_R,7}, {"M-FX",17,Qt::Key_M,3}, {"EDIT",19,Qt::Key_E,2},
-                    {"SYSTEM",9,Qt::Key_S,1}, {"UTILITY",11,Qt::Key_U,0},
-                    {"PART -",24}, {"PART +",28}, {"LEFT",25,Qt::Key_Left}, {"RIGHT",20,Qt::Key_Right},
-                    {"UP",26}, {"DOWN",27}, {"DEC",12,Qt::Key_Minus}, {"INC",4,Qt::Key_Equal},
-                    {"PREVIEW",6,Qt::Key_Space}, {"PUSH",7}, {"WRITE",0,Qt::Key_W,8},
-                    {"INFO",2,Qt::Key_I,9}, {"EXIT",3,Qt::Key_Escape}, {"ENTER",1,Qt::Key_Return}
+                addKeys({
+                    { "PERFORM", 16, Qt::Key_P, {  757,  65,  61, 25 }, 0, 4 },
+                    { "PATCH", 18, Qt::Key_A, {  819,  65,  61, 25 }, 0, 5 },
+                    { "TONE", 8, Qt::Key_T, {  881,  65,  61, 25 }, 0, 6 },
+                    { "RHYTHM", 10, Qt::Key_R, {  943,  65,  61, 25 }, 0, 7 },
+                    { "M-FX", 17, Qt::Key_M, {  877, 121,  59, 25 }, 0, 3 },
+                    { "EDIT", 19, Qt::Key_E, {  937, 121,  59, 25 }, 0, 2 },
+                    { "SYSTEM", 9, Qt::Key_S, {  997, 121,  59, 25 }, 0, 1 },
+                    { "UTILITY", 11, Qt::Key_U, { 1057, 121,  59, 25 }, 0, 0 },
+                    { "PART -", 24, 0, {  484,  42,  44, 23 }, 0 },
+                    { "PART +", 28, 0, {  579,  42,  44, 23 }, 0 },
+                    { "LEFT", 25, Qt::Key_Left, {  484,  91,  44, 23 }, 0 },
+                    { "RIGHT", 20, Qt::Key_Right, {  579,  91,  44, 23 }, 0 },
+                    { "UP", 26, 0, {  532,  70,  44, 23 }, 0 },
+                    { "DOWN", 27, 0, {  532, 115,  44, 23 }, 0 },
+                    { "DEC", 12, Qt::Key_Minus, {  473, 135,  50, 22 }, 0 },
+                    { "INC", 4, Qt::Key_Equal, {  583, 135,  50, 22 }, 0 },
+                    { "PREVIEW", 6, Qt::Key_Space, {    0,   0,  38, 38 }, 0 },
+                    { "PUSH", 7, 0, {    0,   0,  48, 48 }, 0 },
+                    { "WRITE", 0, Qt::Key_W, {  756, 121,  59, 25 }, 0, 8 },
+                    { "INFO", 2, Qt::Key_I, {  817, 121,  59, 25 }, 0, 9 },
+                    { "EXIT", 3, Qt::Key_Escape, { 1008,  65,  58, 25 }, 0 },
+                    { "ENTER", 1, Qt::Key_Return, { 1067,  65,  58, 25 }, 0 },
                 });
                 break;
             case MIDI_LCD_JV1080:
-                grid(7, {
-                    {"PERFORM",6,Qt::Key_P}, {"PATCH",14,Qt::Key_A}, {"RHYTHM",22,Qt::Key_R},
-                    {"EFFECTS",12,Qt::Key_E}, {"MIDI",19,Qt::Key_M}, {"UTILITY",4,Qt::Key_U},
-                    {"SHIFT",29,Qt::Key_Shift}, {"LEFT",25,Qt::Key_Left}, {"RIGHT",28,Qt::Key_Right},
-                    {"DEC",35,Qt::Key_Minus}, {"INC",34,Qt::Key_Equal}, {"EXIT",30,Qt::Key_Escape},
-                    {"ENTER",31,Qt::Key_Return}
-                });
+                // Panel board SW1–SW33, then the separate PREVIEW, INC and DEC inputs.
+                row(151, 152, 57, {{"1-8/9-16", 0}});
+                row(138, 197, 70, {{"PALETTE", 16}});
+                row(138, 240, 70, {{"PARAMETER", 8}});
+                // Function Select legends in Patch/Rhythm, Performance/GM and System order.
+                row(208, 152, 53, {{"COMMON\nCOMMON\nSETUP", 1}, {"EFFECTS\nEFFECTS\n-", 9},
+                                   {"CONTROL\nMIDI\nMIDI", 17}, {"WAVE\nPART\n-", 2},
+                                   {"LFO\n-\n-", 10}, {"PITCH\nPITCH\nTUNE", 18},
+                                   {"TVF\nPAN\n-", 3}, {"TVA\nLEVEL\nPREVIEW", 11}});
+                row(643, 119, 51, {{"DEC", 35, Qt::Key_Minus}, {"UP", 27}, {"INC", 34, Qt::Key_Equal}});
+                row(643, 179, 51, {{"LEFT", 25, Qt::Key_Left}, {"DOWN", 24}, {"RIGHT", 28, Qt::Key_Right}});
+                row(803, 53, 65, {{"PERFORM", 6, Qt::Key_P}, {"PATCH", 14, Qt::Key_A}, {"RHYTHM", 22, Qt::Key_R}});
+                row(803, 110, 65, {{"SYSTEM", 19, Qt::Key_M}, {"UTILITY", 4, Qt::Key_U}, {"EFFECTS", 12, Qt::Key_E}});
+                row(803, 166, 65, {{"SHIFT", 29, Qt::Key_Shift}, {"EXIT", 30, Qt::Key_Escape}, {"ENTER", 31, Qt::Key_Return}});
+                row(1000, 53, 48, {{"USER", 7}, {"PRESET", 15}, {"EXP", 23}});
+                row(1000, 110, 36, {{"A", 20}, {"B", 5}, {"C", 13}, {"D", 21}});
+                addButton({"PREVIEW", 33, Qt::Key_Space, {0, 0, 36, 36}, 0});
                 break;
             case MIDI_LCD_JV2080:
-                grid(7, {
-                    {"F1",33,Qt::Key_F1}, {"F2",25,Qt::Key_F2}, {"F3",24,Qt::Key_F3},
-                    {"F4",26,Qt::Key_F4}, {"F5",18,Qt::Key_F5}, {"F6",16,Qt::Key_F6}, {"EXIT",17,Qt::Key_Escape},
-                    {"PERFORM",39,Qt::Key_P}, {"PATCH",31,Qt::Key_A}, {"RHYTHM",23,Qt::Key_R},
-                    {"SYSTEM",15,Qt::Key_S}, {"UTILITY",32,Qt::Key_U}, {"SHIFT",38,Qt::Key_Shift},
-                    {"REVERB",6,Qt::Key_V}, {"LEFT",0,Qt::Key_Left}, {"RIGHT",2,Qt::Key_Right},
-                    {"UP",3}, {"DOWN",1}, {"DEC",8,Qt::Key_Minus}, {"INC",10,Qt::Key_Equal}
-                });
+                // Panel board SW201–SW238. The physical matrix counts from the bottom right.
+                row(156, 200, 65, {{"UTILITY", 32, Qt::Key_U}, {"F1", 33, Qt::Key_F1}, {"F2", 25, Qt::Key_F2},
+                                   {"F3", 24, Qt::Key_F3}, {"F4", 26, Qt::Key_F4}, {"F5", 18, Qt::Key_F5},
+                                   {"F6", 16, Qt::Key_F6}, {"EXIT", 17, Qt::Key_Escape}});
+                row(684, 133, 47, {{"DEC", 8, Qt::Key_Minus}, {"UP", 9}, {"INC", 10, Qt::Key_Equal}});
+                row(684, 190, 47, {{"LEFT", 0, Qt::Key_Left}, {"DOWN", 1}, {"RIGHT", 2, Qt::Key_Right}});
+                row(830, 48, 65, {{"PERFORM", 39, Qt::Key_P}, {"PATCH", 31, Qt::Key_A},
+                                  {"RHYTHM", 23, Qt::Key_R}, {"SYSTEM", 15, Qt::Key_S}});
+                row(830, 93, 54, {{"SHIFT", 38, Qt::Key_Shift}, {"UNDO", 30}, {"EFX", 22},
+                                  {"CHORUS", 14}, {"REVERB", 6, Qt::Key_V}});
+                row(830, 138, 54, {{"USER", 37}, {"CARD", 29}, {"PRESET", 21}, {"EXP", 13}, {"CATEGORY", 5}});
+                row(830, 183, 54, {{"A 1/9", 36}, {"B 2/10", 28}, {"C 3/11", 20}, {"D 4/12", 12}, {"1-8", 4}});
+                row(830, 228, 54, {{"E 5/13", 35}, {"F 6/14", 27}, {"G 7/15", 19}, {"H 8/16", 11}, {"RX", 3}});
                 break;
             case MIDI_LCD_XV3080:
-                grid(6, {
-                    {"GM",4,Qt::Key_G}, {"UTILITY",23,Qt::Key_U}, {"DEC",26,Qt::Key_Minus},
-                    {"RIGHT",28,Qt::Key_Right}, {"DOWN",35}, {"ENTER",38,Qt::Key_Return}
-                });
+                // PANEL-A/B: switch code = YSS row * 8 + PD column.
+                row(790, 56, 45, {{"PERF", 7, Qt::Key_P}, {"PATCH", 6, Qt::Key_A}, {"RHY", 5, Qt::Key_R},
+                                  {"GM", 4, Qt::Key_G}, {"USER", 3}, {"CARD", 2}, {"PRE", 1}, {"EXP", 0}});
+                row(790, 123, 45, {{"1/9", 15}, {"2/10", 14}, {"3/11", 13}, {"4/12", 12},
+                                   {"5/13", 11}, {"6/14", 10}, {"7/15", 9}, {"8/16", 8}});
+                row(158, 154, 54, {{"SYSTEM", 22, Qt::Key_S}});
+                row(158, 211, 54, {{"UTILITY", 23, Qt::Key_U}});
+                row(212, 211, 47, {{"COM", 47}, {"FX", 46}, {"CTRL", 45}, {"WAVE", 44},
+                                   {"LFO", 43}, {"PITCH", 42}, {"TVF", 41}, {"TVA", 40}});
+                row(589, 154, 57, {{"PALETTE", 17}});
+                row(589, 211, 57, {{"EXIT", 16, Qt::Key_Escape}});
+                row(653, 154, 45, {{"DEC", 26, Qt::Key_Minus}, {"UP", 27}, {"INC", 29, Qt::Key_Equal}});
+                row(653, 211, 45, {{"LEFT", 34, Qt::Key_Left}, {"DOWN", 35}, {"RIGHT", 28, Qt::Key_Right}});
+                row(791, 211, 52, {{"SHIFT", 39, Qt::Key_Shift}, {"ENTER", 38, Qt::Key_Return},
+                                   {"UNDO", 37}, {"FX ON", 36, Qt::Key_E}});
+                addButton({"FINDER", 31, 0, {739, 57, 45, 45}, 0});
+                row(1152, 56, 42, {{"RX", 25}});
+                row(1152, 123, 42, {{"1-8", 24}});
                 break;
             case MIDI_LCD_PROE:
-                grid(8, {
-                    {"START/STOP",0,Qt::Key_Space,0}, {"INTRO/END",1,0,1}, {"FILL ORIG",2}, {"FILL VAR",3},
-                    {"SYNC START",4,0,2}, {"SYNC STOP",5,0,3}, {"HOLD",6,0,4}, {"ADVANCED",7,0,5},
-                    {"VARIATION",8,0,6}, {"TAP TEMPO",9}, {"FADE IN",10,0,7}, {"FADE OUT",11,0,8},
-                    {"STYLE",12,0,9}, {"GROUP A/B",13,0,10}, {"REVERB",30,0,15}, {"REV TYPE",31},
-                    {"BANK 1",14}, {"BANK 2",15}, {"BANK 3",16}, {"BANK 4",17},
-                    {"BANK 5",18}, {"BANK 6",19}, {"BANK 7",20}, {"BANK 8",21},
-                    {"NUMBER 1",22,Qt::Key_1}, {"NUMBER 2",23,Qt::Key_2}, {"NUMBER 3",24,Qt::Key_3},
-                    {"NUMBER 4",25,Qt::Key_4}, {"NUMBER 5",26,Qt::Key_5}, {"NUMBER 6",27,Qt::Key_6},
-                    {"NUMBER 7",28,Qt::Key_7}, {"NUMBER 8",29,Qt::Key_8},
-                    {"MIDI FUNC",32}, {"PARAMETER",33}, {"CURSOR",34}
+                addKeys({
+                    { "START/STOP", 0, Qt::Key_Space, {   24, 308, 104, 34 }, 0, 0 },
+                    { "INTRO/END", 1, 0, {  130, 308, 104, 34 }, 0, 1 },
+                    { "FILL ORIG", 2, 0, {  236, 308, 104, 34 }, 0 },
+                    { "FILL VAR", 3, 0, {  342, 308, 104, 34 }, 0 },
+                    { "SYNC START", 4, 0, {   24, 245, 104, 34 }, 0, 2 },
+                    { "SYNC STOP", 5, 0, {  130, 245, 104, 34 }, 0, 3 },
+                    { "HOLD", 6, 0, {  236, 245, 104, 34 }, 0, 4 },
+                    { "ADVANCED", 7, 0, {  342, 245, 104, 34 }, 0, 5 },
+                    { "VARIATION", 8, 0, {   24, 182, 104, 34 }, 0, 6 },
+                    { "TAP TEMPO", 9, 0, {  130, 182, 104, 34 }, 0 },
+                    { "FADE IN", 10, 0, {  236, 182, 104, 34 }, 0, 7 },
+                    { "FADE OUT", 11, 0, {  342, 182, 104, 34 }, 0, 8 },
+                    { "STYLE", 12, 0, {  474, 309, 108, 33 }, 0, 9 },
+                    { "GROUP A/B", 13, 0, {  584, 309, 108, 33 }, 0, 10 },
+                    { "REVERB", 30, 0, {  985, 309, 108, 33 }, 0, 15 },
+                    { "REV TYPE", 31, 0, { 1095, 309, 108, 33 }, 0 },
+                    { "BANK 1", 14, 0, {  480, 183,  88, 33 }, 0 },
+                    { "BANK 2", 15, 0, {  570, 183,  88, 33 }, 0 },
+                    { "BANK 3", 16, 0, {  660, 183,  88, 33 }, 0 },
+                    { "BANK 4", 17, 0, {  750, 183,  88, 33 }, 0 },
+                    { "BANK 5", 18, 0, {  840, 183,  88, 33 }, 0 },
+                    { "BANK 6", 19, 0, {  930, 183,  88, 33 }, 0 },
+                    { "BANK 7", 20, 0, { 1020, 183,  88, 33 }, 0 },
+                    { "BANK 8", 21, 0, { 1110, 183,  88, 33 }, 0 },
+                    { "NUMBER 1", 22, Qt::Key_1, {  480, 245,  88, 33 }, 0 },
+                    { "NUMBER 2", 23, Qt::Key_2, {  570, 245,  88, 33 }, 0 },
+                    { "NUMBER 3", 24, Qt::Key_3, {  660, 245,  88, 33 }, 0 },
+                    { "NUMBER 4", 25, Qt::Key_4, {  750, 245,  88, 33 }, 0 },
+                    { "NUMBER 5", 26, Qt::Key_5, {  840, 245,  88, 33 }, 0 },
+                    { "NUMBER 6", 27, Qt::Key_6, {  930, 245,  88, 33 }, 0 },
+                    { "NUMBER 7", 28, Qt::Key_7, { 1020, 245,  88, 33 }, 0 },
+                    { "NUMBER 8", 29, Qt::Key_8, { 1110, 245,  88, 33 }, 0 },
+                    { "MIDI FUNC", 32, 0, {  699, 309,  93, 33 }, 0, 16 },
+                    { "PARAMETER", 33, 0, {  793, 309,  93, 33 }, 0, 17 },
+                    { "CURSOR", 34, 0, {  887, 309,  93, 33 }, 0 },
                 });
                 break;
             case MIDI_LCD_MV30:
-                grid(10, {
-                    {"F1",15,Qt::Key_F1}, {"F2",23,Qt::Key_F2}, {"F3",31,Qt::Key_F3},
-                    {"F4",39,Qt::Key_F4}, {"F5",47,Qt::Key_F5}, {"JUMP",7}, {"SHIFT",61,Qt::Key_Shift},
-                    {"EXIT",55,Qt::Key_Escape}, {"ENTER",3,Qt::Key_Return}, {"CTRL",4},
-                    {"TRACK 1",6}, {"TRACK 2",14}, {"TRACK 3",22}, {"TRACK 4",30}, {"TRACK 5",38},
-                    {"TRACK 6",46}, {"TRACK 7",54}, {"TRACK 8",62}, {"STATUS",36}, {"MANUAL",20},
-                    {"PAT EDIT",0}, {"PAT MICRO",32}, {"PAT REAL",33}, {"TRK EDIT",8}, {"TRK MICRO",40},
-                    {"TRK REAL",41}, {"TIMBRE",48}, {"COMPU",12}, {"COMPU MIX",49}, {"SYSTEM",16},
-                    {"SONG SEL",28}, {"CHAIN",56}, {"DISK",24}, {"INSERT",34}, {"DELETE",42}, {"LEFT",10,Qt::Key_Left},
-                    {"RIGHT",18,Qt::Key_Right}, {"UP",2}, {"DOWN",26}, {"TEMPO",60},
-                    {"0",5,Qt::Key_0}, {"1",37,Qt::Key_1}, {"2",13,Qt::Key_2}, {"3",11,Qt::Key_3}, {"4",45,Qt::Key_4},
-                    {"5",21,Qt::Key_5}, {"6",19,Qt::Key_6}, {"7",53,Qt::Key_7}, {"8",29,Qt::Key_8}, {"9",27,Qt::Key_9},
-                    {"LOCATE",44}, {"MARK",52}, {"MEAS -",43}, {"MEAS +",59}, {"RECORD",35}, {"PLAY",57},
-                    {"START/STOP",51,Qt::Key_Space}
+                addKeys({
+                    { "F1", 15, Qt::Key_F1, {  154, 303, 112, 38 }, 0 },
+                    { "F2", 23, Qt::Key_F2, {  270, 303, 112, 38 }, 0 },
+                    { "F3", 31, Qt::Key_F3, {  386, 303, 112, 38 }, 0 },
+                    { "F4", 39, Qt::Key_F4, {  502, 303, 112, 38 }, 0 },
+                    { "F5", 47, Qt::Key_F5, {  618, 303, 112, 38 }, 0 },
+                    { "JUMP", 7, 0, {   26, 303, 112, 38 }, 0 },
+                    { "SHIFT", 61, Qt::Key_Shift, {   26, 388, 112, 36 }, 0 },
+                    { "EXIT", 55, Qt::Key_Escape, {  774, 306,  86, 35 }, 0 },
+                    { "ENTER", 3, Qt::Key_Return, {  872, 306,  86, 35 }, 0 },
+                    { "CTRL", 4, 0, {   26, 559, 112, 36 }, 0 },
+                    { "TRACK 1", 6, 0, {  155, 390,  71, 35 }, 0 },
+                    { "TRACK 2", 14, 0, {  228, 390,  71, 35 }, 0 },
+                    { "TRACK 3", 22, 0, {  301, 390,  71, 35 }, 0 },
+                    { "TRACK 4", 30, 0, {  374, 390,  71, 35 }, 0 },
+                    { "TRACK 5", 38, 0, {  447, 390,  71, 35 }, 0 },
+                    { "TRACK 6", 46, 0, {  520, 390,  71, 35 }, 0 },
+                    { "TRACK 7", 54, 0, {  593, 390,  71, 35 }, 0 },
+                    { "TRACK 8", 62, 0, {  666, 390,  71, 35 }, 0 },
+                    { "STATUS", 36, 0, {   26, 471, 112, 36 }, 0 },
+                    { "MANUAL", 20, 0, {   26, 648, 112, 36 }, 0 },
+                    { "PAT EDIT", 0, 0, { 1010,  97,  71, 34 }, 0 },
+                    { "PAT MICRO", 32, 0, { 1083,  97,  71, 34 }, 0 },
+                    { "PAT REAL", 33, 0, { 1156,  97,  71, 34 }, 0 },
+                    { "TRK EDIT", 8, 0, { 1010, 159,  71, 34 }, 0 },
+                    { "TRK MICRO", 40, 0, { 1083, 159,  71, 34 }, 0 },
+                    { "TRK REAL", 41, 0, { 1156, 159,  71, 34 }, 0 },
+                    { "TIMBRE", 48, 0, { 1010, 225,  71, 34 }, 0 },
+                    { "COMPU", 12, 0, { 1083, 225,  71, 34 }, 0 },
+                    { "COMPU MIX", 49, 0, { 1156, 225,  71, 34 }, 0 },
+                    { "SYSTEM", 16, 0, { 1010, 290,  71, 34 }, 0 },
+                    { "SONG SEL", 28, 0, { 1010, 355,  71, 34 }, 0 },
+                    { "CHAIN", 56, 0, { 1083, 355,  71, 34 }, 0 },
+                    { "DISK", 24, 0, { 1156, 355,  71, 34 }, 0 },
+                    { "INSERT", 34, 0, { 1083, 290,  71, 34 }, 0 },
+                    { "DELETE", 42, 0, { 1156, 290,  71, 34 }, 0 },
+                    { "LEFT", 10, Qt::Key_Left, {  747, 190,  70, 36 }, 0 },
+                    { "RIGHT", 18, Qt::Key_Right, {  915, 190,  70, 36 }, 0 },
+                    { "UP", 2, 0, {  831, 134,  70, 36 }, 0 },
+                    { "DOWN", 26, 0, {  831, 246,  70, 36 }, 0 },
+                    { "TEMPO", 60, 0, {  808, 413, 107, 36 }, 0 },
+                    { "0", 5, Qt::Key_0, { 1083, 663,  71, 35 }, 0 },
+                    { "1", 37, Qt::Key_1, { 1010, 602,  71, 35 }, 0 },
+                    { "2", 13, Qt::Key_2, { 1083, 602,  71, 35 }, 0 },
+                    { "3", 11, Qt::Key_3, { 1156, 602,  71, 35 }, 0 },
+                    { "4", 45, Qt::Key_4, { 1010, 541,  71, 35 }, 0 },
+                    { "5", 21, Qt::Key_5, { 1083, 541,  71, 35 }, 0 },
+                    { "6", 19, Qt::Key_6, { 1156, 541,  71, 35 }, 0 },
+                    { "7", 53, Qt::Key_7, { 1010, 480,  71, 35 }, 0 },
+                    { "8", 29, Qt::Key_8, { 1083, 480,  71, 35 }, 0 },
+                    { "9", 27, Qt::Key_9, { 1156, 480,  71, 35 }, 0 },
+                    { "LOCATE", 44, 0, {   26, 787, 140, 49 }, 0 },
+                    { "MARK", 52, 0, {  170, 787, 140, 49 }, 0 },
+                    { "MEAS -", 43, 0, {  314, 787, 140, 49 }, 0 },
+                    { "MEAS +", 59, 0, {  458, 787, 140, 49 }, 0 },
+                    { "RECORD", 35, 0, {  678, 787, 165, 49 }, 0 },
+                    { "PLAY", 57, 0, {  851, 787, 165, 49 }, 0 },
+                    { "START/STOP", 51, Qt::Key_Space, { 1024, 787, 165, 49 }, 0 },
                 });
                 break;
             default:
@@ -383,13 +545,27 @@ MidiPanel::MidiPanel(QWidget *parent, const QImage &lcd, int type)
         for (const auto &sw : sc8820Switches)
             addButton(sw);
     } else if (encoder) {
-        dial->installEventFilter(this);
         for (const auto &sw : jv880Switches)
             addButton(sw);
     } else {
+        int pairKey = 0;
         for (auto sw : sc55Switches) {
             if ((MIDI_LCD_SC88_PANEL(type) || type == MIDI_LCD_SK88PRO) && sw.bit == 0)
                 continue;
+            if (MIDI_LCD_SC88_PANEL(type) || type == MIDI_LCD_SC88VL) {
+                if (sw.bit == 0)
+                    sw.rect = QRect(31, 35, 105, 27);
+                else if (sw.led >= 0)
+                    sw.rect = QRect(852, 28 + 52 * sw.led, 38, 38);
+                else {
+                    const int pair = pairKey / 2;
+                    const int x = 928 + (pair % 2) * 152 + (pairKey % 2) * 61;
+                    sw.rect = pair == 0 ? QRect(x + 15, 33, 30, 30) : QRect(x, 33 + pair / 2 * 52, 61, 30);
+                    ++pairKey;
+                }
+            }
+            if (MIDI_LCD_SC155_PANEL(type) && sw.bit == 0)
+                sw.rect = QRect(68, 67, 99, 34);
             if (type == MIDI_LCD_SK88PRO) {
                 // Positions of the shared SC-55 controls on the SK's own matrix.
                 static const int bits[] = {-1,-1,-1,20,16,5,4,-1,23,19,22,18,21,17,8,-1,15,11,14,10,13,9,12};
@@ -411,17 +587,16 @@ MidiPanel::MidiPanel(QWidget *parent, const QImage &lcd, int type)
                 addButton(sw);
                 x += 100;
             }
-        } else if (type == MIDI_LCD_SC88VL) {
-            addButton({"INST MAP",2,Qt::Key_1,{510,270,108,37},0,2});
-            addButton({"EQ",1,Qt::Key_2,{622,270,108,37},0,3});
-        } else if (MIDI_LCD_SC88_PANEL(type)) {
+        } else if (MIDI_LCD_SC88_PANEL(type) || type == MIDI_LCD_SC88VL) {
             const bool pro = type == MIDI_LCD_SC88PRO;
-            addButton({pro ? "SC-55 MAP" : "INST MAP", 2, Qt::Key_1, {130, 270, 100, 37}, 0, 2});
-            addButton({pro ? "SC-88 MAP" : "EQ", 1, Qt::Key_2, {236, 270, 100, 37}, 0, 3});
-            for (auto sw : sc88Switches) {
-                if (!pro && sw.bit == 24)
-                    sw.led = 7;
-                addButton(sw);
+            addButton({"SC-55 MAP", 2, Qt::Key_1, {852, 132, 38, 38}, 0, 2});
+            addButton({pro ? "SC-88 MAP" : "EQ", 1, Qt::Key_2, {852, 184, 38, 38}, 0, 3});
+            if (type != MIDI_LCD_SC88VL) {
+                for (auto sw : sc88Switches) {
+                    if (sw.bit == 24 && !pro)
+                        sw.led = 7;
+                    addButton(sw);
+                }
             }
         }
         if (MIDI_LCD_SC155_PANEL(type)) {
@@ -449,23 +624,53 @@ MidiPanel::MidiPanel(QWidget *parent, const QImage &lcd, int type)
     }
 }
 
+QRect
+MidiPanel::sliderRect(int i) const
+{
+    return type == MIDI_LCD_MV30 ? QRect(167 + i * 73, 457, 48, 230) :
+                                  QRect(i == 8 ? 930 : 66 + i * 100, 430, 52, 242);
+}
+
 void
 MidiPanel::resizeEvent(QResizeEvent *)
 {
     const auto scale = QTransform::fromScale(width() / 1240.0, height() / double(sizeHint().height()));
+    QRect knob(119, 68, 86, 86), gain;
+    switch (type) {
+        case MIDI_LCD_MV30: knob = {765, 476, 202, 202}; gain = {28, 145, 104, 104}; break;
+        case MIDI_LCD_PROE: knob = {657, 46, 90, 90}; gain = {22, 46, 90, 90}; break;
+        case MIDI_LCD_SC880: knob = {636, 40, 106, 106}; gain = {89, 60, 74, 74}; break;
+        case MIDI_LCD_JV880_PANEL: knob = {509, 29, 79, 79}; gain = {87, 55, 77, 77}; break;
+        case MIDI_LCD_JV2080: knob = {704, 20, 94, 94}; gain = {58, 50, 76, 76}; break;
+        case MIDI_LCD_JV1080: knob = {676, 22, 88, 88}; gain = {58, 50, 76, 76}; break;
+        case MIDI_LCD_XV3080: knob = {647, 28, 88, 88}; gain = {58, 50, 76, 76}; break;
+        case MIDI_LCD_SC8850: knob = {1017, 65, 166, 166}; gain = {41, 151, 100, 100}; break;
+        case MIDI_LCD_SC8820: knob = {906, 62, 96, 96}; break;
+        case MIDI_LCD_SC88:
+        case MIDI_LCD_SC88VL:
+        case MIDI_LCD_SC88PRO: knob = {154, 30, 92, 92}; break;
+        case MIDI_LCD_MT32_PANEL: knob = {1054, 62, 124, 124}; break;
+        case MIDI_LCD_SC55ST: knob = {945, 55, 119, 119}; break;
+        case MIDI_LCD_CM32LN: knob = {413, 19, 101, 101}; break;
+        case MIDI_LCD_CM32L:
+        case MIDI_LCD_CM32P:
+        case MIDI_LCD_CM64: knob = {403, 35, 125, 125}; break;
+        case MIDI_LCD_SC155:
+        case MIDI_LCD_SC155MK2: knob = {71, 126, 94, 94}; break;
+        case MIDI_LCD_SK88PRO: knob = {20, 60, 87, 87}; break;
+        default: break;
+    }
     if (volume)
-        volume->setGeometry(scale.mapRect(QRect(65, 67, 86, 86)));
-    dial->setGeometry(scale.mapRect(MIDI_LCD_MODULE(type) ? QRect(1052, 42, 118, 118) :
-                                     MIDI_LCD_SIMPLE(type) ? QRect(1018, 54, 128, 128) :
-                                     type == MIDI_LCD_SC8850 ? QRect(1061, 38, 118, 118) :
-                                     MIDI_LCD_SC88_PANEL(type) ? QRect(72, 68, 86, 86) :
-                                     type == MIDI_LCD_SC8820 ? QRect(1063, 44, 110, 110) :
-                                     type == MIDI_LCD_MT32_PANEL ? QRect(1054, 62, 124, 124) :
-                                     type == MIDI_LCD_JV880_PANEL ? QRect(560, 32, 116, 116) : QRect(119, 68, 86, 86)));
+        volume->setGeometry(scale.mapRect(gain));
+    dial->setGeometry(scale.mapRect(knob));
     for (int i = 0; i < sliders.size(); ++i)
-        sliders[i]->setGeometry(scale.mapRect(type == MIDI_LCD_MV30 ? QRect(171 + i * 120, 596, 48, 84) : QRect(406 + i * 90, 252, 48, 110)));
-    for (auto *button : buttons)
-        button->setGeometry(scale.mapRect(button->sw.rect));
+        sliders[i]->setGeometry(scale.mapRect(sliderRect(i)));
+    for (auto *button : buttons) {
+        QRect rect = scale.mapRect(button->sw.rect);
+        if (button->parentWidget() != this)
+            rect.moveCenter(button->parentWidget()->rect().center());
+        button->setGeometry(rect);
+    }
 }
 
 void
@@ -524,6 +729,8 @@ MidiPanel::eventFilter(QObject *watched, QEvent *event)
     /* Focused buttons and the dial otherwise consume the arrow keys. */
     if (event->type() == QEvent::KeyPress || event->type() == QEvent::KeyRelease) {
         auto *key = static_cast<QKeyEvent *>(event);
+        if (watched == volume && key->key() != Qt::Key_Left && key->key() != Qt::Key_Right)
+            return false;
         if (key->key() == Qt::Key_Space && qobject_cast<QAbstractButton *>(watched))
             return false;
         return handleKey(key);
@@ -569,6 +776,96 @@ MidiPanel::releaseButtons()
     sendControls();
 }
 
+namespace {
+const QColor silver("#d0d2d9"), black("#101116");
+
+void
+label(QPainter &p, QRect area, const QString &text, int size, bool italic = false, QColor color = QColor("#e6e8f1"))
+{
+    QFont font("Sans Serif");
+    font.setPixelSize(size);
+    font.setBold(true);
+    font.setItalic(italic);
+    p.setFont(font);
+    p.setPen(color);
+    const int width = p.fontMetrics().boundingRect(area, Qt::AlignCenter, text).width();
+    if (width > area.width()) {
+        p.save();
+        p.translate(area.topLeft());
+        p.scale(double(area.width()) / width, 1);
+        p.drawText(QRect(0, 0, width, area.height()), Qt::AlignCenter, text);
+        p.restore();
+    } else
+        p.drawText(area, Qt::AlignCenter, text);
+}
+
+void
+lamp(QPainter &p, int leds, int x, int y, int bit, QColor color = QColor("#ff653f"))
+{
+    p.setPen(QPen(QColor("#090d12"), 2));
+    p.setBrush(leds & (1 << bit) ? color : QColor("#302829"));
+    p.drawRoundedRect(QRect(x, y, 24, 10), 3, 3);
+}
+
+void
+jack(QPainter &p, int x, int y, int radius)
+{
+    p.setPen(QPen(QColor("#737680"), 2));
+    p.setBrush(black);
+    p.drawEllipse(QPoint(x, y), radius, radius);
+    p.setPen(QPen(QColor("#373840"), radius / 4));
+    p.drawEllipse(QPoint(x, y), radius * 2 / 3, radius * 2 / 3);
+}
+
+void
+midiIn(QPainter &p, int x, int y, int radius)
+{
+    jack(p, x, y, radius);
+    p.save();
+    p.setPen(QPen(QColor("#35353d"), radius / 6, Qt::SolidLine, Qt::RoundCap));
+    p.translate(x, y);
+    p.rotate(-90);
+    for (int i = 0; i < 5; ++i) {
+        p.drawPoint(0, radius * 2 / 5);
+        p.rotate(45);
+    }
+    p.restore();
+}
+
+void
+slot(QPainter &p, QRect r, const char *name)
+{
+    p.fillRect(r, black);
+    p.fillRect(r.adjusted(3, 3, -3, -r.height() / 2), QColor("#474952"));
+    label(p, {r.left(), r.top() - 18, r.width(), 17}, name, 11);
+}
+
+void
+keyboard(QPainter &p)
+{
+    p.fillRect(0, 367, 1240, 299, black);
+    p.save();
+    p.setOpacity(0.65);
+    QLinearGradient key(0, 380, 0, 650);
+    key.setColorAt(0, QColor("#93939a"));
+    key.setColorAt(0.09, QColor("#eeeee9"));
+    key.setColorAt(0.96, QColor("#faf9f5"));
+    key.setColorAt(1, QColor("#aeaead"));
+    for (int i = 0; i < 22; ++i)
+        p.fillRect(120 + i * 49, 380, 47, 270, key);
+    for (int i = 0; i < 21; ++i) {
+        if (i % 7 == 2 || i % 7 == 6)
+            continue;
+        const int x = 155 + i * 49;
+        p.fillRect(x, 380, 28, 168, black);
+        p.fillRect(x + 3, 380, 22, 151, QColor("#292b32"));
+    }
+    slot(p, {16, 530, 87, 23}, "BENDER");
+    p.restore();
+    label(p, {5, 570, 110, 36}, MidiPanel::tr("Display only"), 12, false, silver);
+}
+} // namespace
+
 void
 MidiPanel::paintEvent(QPaintEvent *)
 {
@@ -577,231 +874,535 @@ MidiPanel::paintEvent(QPaintEvent *)
     p.setRenderHint(QPainter::SmoothPixmapTransform);
     p.scale(width() / 1240.0, height() / double(sizeHint().height()));
 
-    auto label = [&p](QRect area, const QString &text, int size, bool italic = false, QColor color = QColor("#e6e8f1")) {
-        QFont font("Sans Serif");
-        font.setPixelSize(size);
-        font.setBold(true);
-        font.setItalic(italic);
-        p.setFont(font);
-        p.setPen(color);
-        p.drawText(area, Qt::AlignCenter, text);
-    };
-    if (type == MIDI_LCD_MT32_PANEL) {
-        QLinearGradient face(0, 0, 0, 240);
-        face.setColorAt(0, QColor("#515154"));
-        face.setColorAt(0.06, QColor("#343437"));
-        face.setColorAt(0.95, QColor("#222327"));
-        face.setColorAt(1, QColor("#101114"));
-        p.fillRect(QRect(0, 0, 1240, 240), face);
-        p.setBrush(QColor("#18191d"));
-        p.setPen(QPen(QColor("#101115"), 3));
-        p.drawRoundedRect(QRect(35, 19, 452, 199), 10, 10);
-        label({ 55, 40, 125, 45 }, "Roland", 32);
-        label({ 182, 46, 135, 17 }, "MULTI TIMBRE", 15);
-        label({ 182, 64, 135, 17 }, "SOUND MODULE", 15);
-        label({ 330, 40, 142, 45 }, "MT-32", 35, true);
-        p.fillRect(55, 107, 320, 62, QColor("#07080b"));
-        p.drawImage(QRect(62, 115, 306, 46), display);
-        label({ 380, 107, 100, 20 }, "MIDI", 14);
-        label({ 380, 124, 100, 20 }, "MESSAGE", 14);
-        p.setPen(QPen(QColor("#101115"), 2));
-        p.setBrush(leds ? QColor("#ff5037") : QColor("#492021"));
-        p.drawRoundedRect(QRect(418, 153, 24, 9), 3, 3);
-        label({ 532, 30, 183, 24 }, "PART", 16);
-        for (const auto &sw : mt32Switches) {
-            const bool part = sw.bit <= MT32_PART3 || (sw.bit >= MT32_PART4 && sw.bit <= MT32_RHYTHM);
-            const auto color = sw.bit == MT32_GROUP || sw.bit == MT32_SOUND ? QColor("#8dc9ff") : QColor("#ebebec");
-            label({sw.rect.center().x() - sw.rect.width() / 2 - 10,
-                   part ? sw.rect.bottom() : sw.rect.y() - 23, sw.rect.width() + 20, 22},
-                  QString::fromLatin1(sw.label), part && sw.bit != MT32_RHYTHM ? 17 : 14, false, color);
-        }
-        label({ 1028, 30, 176, 24 }, "SELECT / VOLUME", 16);
-        p.translate(1116, 124);
-        p.rotate(-150);
-        p.setPen(QPen(QColor("#d6d9e1"), 2));
-        for (int i = 0; i <= 30; i++) {
-            p.drawLine(0, -67, 0, i % 5 ? -70 : -74);
-            p.rotate(10);
-        }
-        return;
-    }
+    if (type == MIDI_LCD_MT32_PANEL)
+        paintMt32(p);
+    else if (MIDI_LCD_SIMPLE(type))
+        paintSimple(p);
+    else if (MIDI_LCD_MODULE(type) || type == MIDI_LCD_JV880_PANEL)
+        paintModules(p);
+    else if (type == MIDI_LCD_SC8820 || type == MIDI_LCD_SC8850)
+        paintUsbCanvas(p);
+    else if (MIDI_LCD_SC88_PANEL(type) || type == MIDI_LCD_SC88VL)
+        paintSc88(p);
+    else
+        paintSc55(p);
+}
 
-    if (type == MIDI_LCD_JV880_PANEL) {
-        QLinearGradient face(0, 0, 0, 240);
-        face.setColorAt(0, QColor("#464958"));
-        face.setColorAt(0.07, QColor("#262833"));
-        face.setColorAt(1, QColor("#171821"));
-        p.fillRect(0, 0, 1240, 240, face);
-        p.fillRect(0, 220, 1240, 3, QColor("#cb6488"));
-        label({ 20, 16, 144, 45 }, "Roland", 32);
-        label({ 186, 16, 218, 36 }, "SYNTHESIZER MODULE", 16);
-        label({ 409, 11, 138, 46 }, modelName(), 32, true);
-        p.fillRect(184, 58, 364, 77, QColor("#080b10"));
-        p.drawImage(QRect(194, 73, 344, 48), display);
-        label({ 563, 11, 110, 25 }, "VALUE", 15);
-        label({ 228, 141, 155, 22 }, "CURSOR", 15);
-        for (const auto &sw : jv880Switches)
-            if (!sw.arrow)
-                label(sw.rect.translated(0, -31), QString::fromLatin1(sw.label), 14);
-        return;
+void
+MidiPanel::paintMt32(QPainter &p) const
+{
+    QLinearGradient face(0, 0, 0, 240);
+    face.setColorAt(0, QColor("#515154"));
+    face.setColorAt(0.06, QColor("#343437"));
+    face.setColorAt(0.95, QColor("#222327"));
+    face.setColorAt(1, QColor("#101114"));
+    p.fillRect(QRect(0, 0, 1240, 240), face);
+    p.setBrush(QColor("#18191d"));
+    p.setPen(QPen(QColor("#101115"), 3));
+    p.drawRoundedRect(QRect(35, 19, 452, 199), 10, 10);
+    label(p, { 55, 40, 125, 45 }, "Roland", 32);
+    label(p, { 182, 46, 135, 17 }, "MULTI TIMBRE", 15);
+    label(p, { 182, 64, 135, 17 }, "SOUND MODULE", 15);
+    label(p, { 330, 40, 142, 45 }, "MT-32", 35, true);
+    p.fillRect(55, 107, 320, 62, QColor("#07080b"));
+    p.drawImage(QRect(62, 115, 306, 46), display);
+    label(p, { 380, 107, 100, 20 }, "MIDI", 14);
+    label(p, { 380, 124, 100, 20 }, "MESSAGE", 14);
+    p.setPen(QPen(QColor("#101115"), 2));
+    p.setBrush(leds ? QColor("#ff5037") : QColor("#492021"));
+    p.drawRoundedRect(QRect(418, 153, 24, 9), 3, 3);
+    label(p, { 532, 30, 183, 24 }, "PART", 16);
+    for (const auto &sw : mt32Switches) {
+        const bool part = sw.bit <= MT32_PART3 || (sw.bit >= MT32_PART4 && sw.bit <= MT32_RHYTHM);
+        const auto color = sw.bit == MT32_GROUP || sw.bit == MT32_SOUND ? QColor("#8dc9ff") : QColor("#ebebec");
+        label(p, {sw.rect.center().x() - sw.rect.width() / 2 - 10,
+               part ? sw.rect.bottom() : sw.rect.y() - 23, sw.rect.width() + 20, 22},
+              QString::fromLatin1(sw.label), part && sw.bit != MT32_RHYTHM ? 17 : 14, false, color);
     }
+    label(p, { 1028, 30, 176, 24 }, "SELECT / VOLUME", 16);
+    p.translate(1116, 124);
+    p.rotate(-150);
+    p.setPen(QPen(QColor("#d6d9e1"), 2));
+    for (int i = 0; i <= 30; i++) {
+        p.drawLine(0, -67, 0, i % 5 ? -70 : -74);
+        p.rotate(10);
+    }
+}
 
-    auto lamp = [&p, this](int x, int y, int bit, QColor color = QColor("#ff653f")) {
-        p.setPen(QPen(QColor("#090d12"), 2));
-        p.setBrush(leds & (1 << bit) ? color : QColor("#302829"));
-        p.drawRoundedRect(QRect(x, y, 24, 10), 3, 3);
-    };
-    if (MIDI_LCD_SIMPLE(type) || MIDI_LCD_MODULE(type)) {
-        const bool simple = MIDI_LCD_SIMPLE(type);
-        QLinearGradient body(0, 0, 0, sizeHint().height());
-        body.setColorAt(0, QColor("#555f70"));
-        body.setColorAt(0.06, QColor("#333b49"));
-        body.setColorAt(1, QColor("#191e28"));
-        p.fillRect(0, 0, 1240, sizeHint().height(), body);
-        if (simple) {
-            label({20, 60, 260, 56}, "Roland", 44);
-            label({20, 116, 260, 49}, modelName(), 35, true);
-            label({300, 78, 120, 24}, "POWER", 16);
-            label({300, 145, 120, 24}, "MIDI", 16);
-            p.fillRect(348, 60, 24, 10, isEnabled() ? QColor("#8fef91") : QColor("#302829"));
-            lamp(348, 127, 0);
-            label({990, 185, 184, 27}, "VOLUME", 17);
-            if (type == MIDI_LCD_SC55ST) {
-                label({438, 78, 520, 76}, "SOUND Canvas", 46, true);
-                return;
-            }
-            label({445, 24, 500, 24}, "SERVICE DISPLAY", 15);
-        } else {
-            label({10, 8, 200, 32}, "Roland", 28);
-            label({10, 42, 200, 22}, "VOLUME", 15);
-            label({1000, 6, 220, 34}, modelName(), 28, true);
-            label({1000, 162, 220, 24}, "VALUE", 15);
-            for (auto *button : buttons) {
-                auto r = button->sw.rect;
-                label({r.x(), r.y() - 24, r.width(), 23}, QString::fromLatin1(button->sw.label), 16);
-            }
-            if (type == MIDI_LCD_PROE)
-                for (int i = 0; i < 4; ++i)
-                    lamp(550 + i * 40, 498, 11 + i);
-            if (type == MIDI_LCD_MV30)
-                for (int i = 0; i < 8; ++i)
-                    label({124 + i * 120, 623, 42, 28}, QString::number(i + 1), 18);
+void
+MidiPanel::paintSimple(QPainter &p) const
+{
+    const bool st = type == MIDI_LCD_SC55ST;
+    const int h = sizeHint().height();
+    QLinearGradient body(0, 0, 0, h);
+    body.setColorAt(0, st ? QColor("#51525a") : QColor("#eeeae1"));
+    body.setColorAt(0.08, st ? QColor("#292933") : QColor("#ccc9bf"));
+    body.setColorAt(1, st ? black : QColor("#a19e98"));
+    p.fillRect(0, 0, 1240, h, body);
+    if (st) {
+        p.fillRect(885, 0, 4, h, black);
+        label(p, {675, 9, 200, 47}, "Roland", 37);
+        label(p, {296, 125, 560, 60}, "SOUND Canvas   SC-55ST", 36, true);
+        slot(p, {53, 120, 80, 30}, "POWER");
+        label(p, {147, 95, 92, 25}, "SIGNAL", 16);
+        lamp(p, leds, 181, 128, 0);
+        label(p, {920, 22, 170, 29}, "VOLUME", 18);
+        label(p, {1082, 25, 110, 25}, "PHONES", 16);
+        jack(p, 1137, 112, 27);
+    } else {
+        // CM service readouts remain available in LCD-only mode.
+        const int y = h * 2 / 3;
+        p.fillRect(0, y, 1240, 7, QColor("#605f5a"));
+        label(p, {38, 18, 347, 41}, "Roland  " + modelName(), 33, false, black);
+        const char *engine = type == MIDI_LCD_CM64 ? "LA / PCM" : type == MIDI_LCD_CM32P ? "PCM" : "LA";
+        label(p, {37, 60, 348, 23}, QString(engine) + " SOUND MODULE", 16, false, black);
+        label(p, {526, y - 38, 94, 25}, "VOLUME", 15, false, black);
+        if (type == MIDI_LCD_CM32P || type == MIDI_LCD_CM64) {
+            label(p, {638, y - 76, 222, 25}, "MEMORY CARD", 16, false, black);
+            p.fillRect(632, y - 46, 235, 13, black);
         }
-        QRect frame = simple ? QRect(446, 54, 498, 132) : QRect(220, 12, 780, 178);
-        const QSize size = display.size().scaled(frame.size() - QSize(20, 16), Qt::KeepAspectRatio);
-        QRect target(QPoint(), size);
-        target.moveCenter(frame.center());
-        p.setPen(QPen(QColor("#616c7f"), 2));
-        p.setBrush(QColor("#0e121b"));
-        p.drawRoundedRect(target.adjusted(-10,-8,10,8), 7, 7);
-        p.drawImage(target, display);
-        return;
+        label(p, {875, y - 53, 159, 21}, "MIDI MESSAGE", 15, false, black);
+        lamp(p, leds, 942, y - 11, 0);
+        label(p, {1030, y - 53, 104, 21}, "POWER", 15, false, black);
+        p.fillRect(1072, y - 11, 21, 11, isEnabled() ? QColor("#b1fe97") : black);
+        p.fillRect(1135, y + 14, 63, 21, QColor("#555352"));
     }
-    if (type == MIDI_LCD_SC8820) {
-        QLinearGradient face(0, 0, 0, 240);
-        face.setColorAt(0, QColor("#eef0f4"));
-        face.setColorAt(0.08, QColor("#b8bcc5"));
-        face.setColorAt(0.95, QColor("#878b95"));
-        face.setColorAt(1, QColor("#484c55"));
-        p.fillRect(0, 0, 1240, 240, face);
-        const QColor ink("#171c26");
-        label({20, 49, 238, 56}, "Roland", 41, false, ink);
-        label({20, 104, 238, 31}, "SOUND Canvas", 23, true, ink);
-        label({20, 135, 238, 50}, modelName(), 34, false, ink);
-        p.setPen(QPen(QColor("#777b84"), 4));
-        p.setBrush(QColor("#181d25"));
-        p.drawRoundedRect(QRect(277, 34, 565, 170), 13, 13);
-        label({290, 60, 105, 24}, "POWER", 15);
-        label({290, 125, 105, 24}, "USB", 15);
-        lamp(330, 92, 10, QColor("#8aff90"));
-        lamp(330, 157, 9, QColor("#8aff90"));
-        label({395, 64, 94, 27}, "PART A", 16);
-        label({395, 113, 94, 27}, "PART B", 16);
+}
+
+void
+MidiPanel::paintModules(QPainter &p) const
+{
+    const bool mv = type == MIDI_LCD_MV30;
+    const bool pro = type == MIDI_LCD_PROE;
+    const bool small = type == MIDI_LCD_SC880 || type == MIDI_LCD_JV880_PANEL;
+    const int h = sizeHint().height();
+    QLinearGradient face(0, 0, 0, h);
+    face.setColorAt(0, pro ? QColor("#d1cdbd") : QColor("#53555d"));
+    face.setColorAt(0.06, pro ? QColor("#aaa798") : QColor("#292b33"));
+    face.setColorAt(1, pro ? QColor("#797669") : QColor("#16171d"));
+    p.fillRect(0, 0, 1240, h, face);
+    QRect screen;
+    if (mv) {
+        label(p, {18, 28, 246, 52}, "Roland", 44);
+        label(p, {250, 28, 470, 52}, "MUSIC PRODUCTION SYSTEM   MV-30", 21, true);
+        label(p, {967, 12, 247, 45}, "STUDIO M", 31, true);
+        label(p, {26, 111, 108, 26}, "VOLUME", 16);
+        screen = {158, 110, 568, 152};
+        p.fillRect(144, 363, 598, 366, QColor("#1a1b22"));
+        for (int i = 0; i < 8; ++i) {
+            const QRect track = sliderRect(i);
+            const int x = track.center().x();
+            label(p, {x - 35, track.bottom() + 1, 71, 29}, QString::number(i + 1), 19);
+            for (int j = 0; j <= 10; ++j)
+                p.fillRect(x - 28, track.top() + 7 + 21 * j, 55, 2, QColor("#464650"));
+        }
+        label(p, {749, 677, 229, 40}, "VALUE", 20);
+        p.fillRect(16, 746, 1208, 2, silver);
+        p.fillRect(678, 837, 163, 4, QColor("#da5952"));
+    } else if (pro) {
+        keyboard(p);
+        label(p, {121, 44, 240, 42}, "Roland PRO-E", 29, false, black);
+        label(p, {122, 91, 236, 24}, "INTELLIGENT ARRANGER", 15, false, black);
+        label(p, {10, 19, 116, 24}, "MASTER VOL", 14, false, black);
+        label(p, {644, 19, 116, 24}, "VALUE", 14, false, black);
+        screen = {369, 65, 264, 50};
+        for (int i = 0; i < 4; ++i)
+            lamp(p, leds, 812 + i * 45, 96, 11 + i);
+        label(p, {777, 60, 228, 25}, "ARRANGER", 16, false, black);
+    } else {
+        for (int x : {21, 1219}) {
+            p.fillRect(x - 2, 0, 4, h, black);
+            for (int y : {23, h - 23})
+                jack(p, x, y, 9);
+        }
+        const QColor accent = type == MIDI_LCD_JV880_PANEL ? QColor("#ca6282") :
+                              type == MIDI_LCD_XV3080 ? QColor("#6797a4") : QColor("#846e51");
+        p.fillRect(40, h - 10, 1160, 2, accent);
+        label(p, {36, 3, 235, 29}, "Roland  " + modelName(), 21);
+        slot(p, {1147, type == MIDI_LCD_XV3080 ? 199 : h / 2 - 4, 48, 35}, "POWER");
+        const int x = small ? 125 : 96;
+        label(p, {x - 43, small ? 34 : 30, 86, 21}, "VOLUME", 13);
+        jack(p, small ? 61 : x, small ? 100 : 184, 16);
+        label(p, {small ? 33 : 54, small ? 68 : 208, small ? 56 : 84, 17}, "PHONES", 11);
+        if (small)
+            label(p, {75, 135, 101, 19}, "PUSH PREVIEW", 11);
+        if (type == MIDI_LCD_JV1080)
+            label(p, {41, 126, 110, 19}, "PUSH PREVIEW", 11);
+        switch (type) {
+            case MIDI_LCD_SC880:
+                screen = {181, 47, 270, 84};
+                label(p, {628, 19, 120, 20}, "VALUE", 13);
+                label(p, {746, 6, 362, 24}, "64 VOICE SYNTHESIZER MODULE   &   MULTI-FX", 13);
+                break;
+            case MIDI_LCD_JV880_PANEL:
+                screen = {180, 61, 306, 42};
+                label(p, {501, 6, 94, 25}, "DATA", 14);
+                slot(p, {950, 52, 175, 23}, "PCM CARD");
+                slot(p, {950, 112, 175, 23}, "DATA CARD");
+                break;
+            case MIDI_LCD_JV2080:
+                screen = {164, 47, 488, 121};
+                label(p, {690, 1, 120, 19}, "VALUE", 12);
+                p.fillRect(1108, 32, 15, 209, black);
+                break;
+            case MIDI_LCD_JV1080:
+                screen = {166, 71, 453, 34};
+                label(p, {655, 2, 130, 20}, "VALUE", 12);
+                label(p, {208, 120, 424, 22}, "PART SWITCH   /   SELECT", 12);
+                p.fillRect(208, 180, 424, 52, QColor("#17171d"));
+                label(p, {208, 234, 424, 22}, "PATCH (RHYTHM)    /    PERFORMANCE (GM)    /    SYSTEM", 11);
+                slot(p, {1006, 170, 123, 19}, "PCM CARD");
+                slot(p, {1006, 226, 123, 19}, "DATA CARD");
+                break;
+            case MIDI_LCD_XV3080:
+                screen = {174, 69, 452, 34};
+                label(p, {644, 5, 94, 20}, "VALUE", 13);
+                label(p, {790, 6, 179, 21}, "MODE", 12);
+                label(p, {970, 6, 179, 21}, "SOUND LIBRARY", 12);
+                label(p, {790, 152, 180, 19}, "TONE SWITCH", 11);
+                label(p, {970, 152, 180, 19}, "TONE SELECT", 11);
+                slot(p, {1010, 211, 120, 22}, "MEMORY CARD");
+                break;
+        }
+    }
+    p.fillRect(screen.adjusted(-10, -10, 10, 10), black);
+    p.drawImage(screen, display);
+    for (auto *button : buttons) {
+        if (button->parentWidget() != this)
+            continue;
+        const auto &sw = button->sw;
+        const QRect r = sw.rect;
+        if (sw.arrow > 0)
+            continue;
+        if (QLatin1String(sw.label).contains('\n')) {
+            label(p, {r.x(), r.bottom() + 3, r.width(), 52}, sw.label, 10);
+            continue;
+        }
+        label(p, {r.x(), r.y() - 18, sw.arrow ? 2 * r.width() : r.width(), 17}, sw.label,
+              small || r.width() < 60 ? 10 : mv || pro ? 12 : 11, false, pro ? black : silver);
+    }
+}
+
+void
+MidiPanel::paintUsbCanvas(QPainter &p) const
+{
+    const bool compact = type == MIDI_LCD_SC8820;
+    const int h = sizeHint().height();
+    const QColor ink("#18191e");
+    QLinearGradient face(0, 0, 0, h);
+    face.setColorAt(0, QColor("#f6f6f4"));
+    face.setColorAt(0.05, QColor("#cecece"));
+    face.setColorAt(0.65, QColor("#a3a4a7"));
+    face.setColorAt(1, QColor("#74767b"));
+    p.fillRect(0, 0, 1240, h, face);
+    QPainterPath seam;
+    if (compact) {
+        seam.moveTo(0, 155);
+        seam.quadTo(620, 211, 1240, 155);
+    } else {
+        seam.moveTo(0, 337);
+        seam.cubicTo(610, 435, 714, 308, 1240, 337);
+    }
+    p.setPen(QPen(QColor("#dedede"), 4));
+    p.drawPath(seam.translated(0, 4));
+    p.setPen(QPen(QColor("#49494d"), 4));
+    p.drawPath(seam);
+    const QPoint phones = compact ? QPoint(1075, 110) : QPoint(91, 404);
+    p.setPen(QPen(QColor("#53545a"), 3));
+    p.setBrush(face);
+    p.drawEllipse(phones, 27, 27);
+    p.setBrush(ink);
+    p.drawEllipse(phones, 18, 18);
+    label(p, compact ? QRect(1025, 37, 100, 24) : QRect(41, 437, 100, 24), "PHONES", 15, false, ink);
+    label(p, compact ? QRect(28, 41, 204, 48) : QRect(0, 10, 182, 42), "Roland ED", compact ? 33 : 28, false, ink);
+    if (compact) {
+        label(p, {32, 92, 170, 38}, modelName(), 29, true, ink);
+        label(p, {225, 59, 130, 26}, "INST MAP", 19, false, ink);
+        label(p, {880, 20, 148, 25}, "VOLUME", 20, false, ink);
+        label(p, {880, 44, 148, 20}, "PREVIEW (PUSH)", 14, false, ink);
+        p.setPen(QPen(QColor("#626368"), 4));
+        p.setBrush(QColor("#131518"));
+        p.drawRoundedRect(QRect(361, 22, 518, 142), 8, 8);
+        label(p, {379, 45, 100, 24}, "POWER", 17);
+        label(p, {487, 45, 90, 24}, "USB", 17);
+        lamp(p, leds, 417, 84, 10, QColor("#8aff90"));
+        lamp(p, leds, 520, 84, 9, QColor("#8aff90"));
+        label(p, {370, 110, 226, 40}, "SOUND Canvas", 24, true);
+        label(p, {603, 43, 88, 26}, "PART A", 17);
+        label(p, {603, 92, 88, 26}, "PART B", 17);
         const char *maps[] = {"55", "88", "88Pro", "8820"};
         for (int i = 0; i < 4; ++i) {
-            const int x = 516 + i * 66;
-            lamp(x, 72, i);
-            lamp(x, 121, i + 4);
-            label({x - 20, 145, 64, 24}, maps[i], 15);
+            const int x = 712 + i * 42;
+            for (int row = 0; row < 2; ++row) {
+                p.setPen(Qt::NoPen);
+                p.setBrush(leds & (1 << (i + row * 4)) ? QColor("#ff6739") : QColor("#49332f"));
+                for (int dot = 0; dot < 9; ++dot)
+                    p.drawEllipse(QPoint(x + dot % 3 * 12, 46 + row * 49 + dot / 3 * 10), 3, 3);
+            }
+            label(p, {x - 9, 121, 42, 20}, maps[i], 13, true);
         }
-        lamp(774, 121, 8, QColor("#8aff90"));
-        label({748, 145, 76, 24}, "MAP", 15);
-        label({869, 72, 146, 26}, "INST MAP", 17, false, ink);
-        label({1045, 19, 146, 26}, "VOLUME", 16, false, ink);
-        label({1045, 151, 146, 26}, "PREVIEW", 15, false, ink);
+        label(p, {602, 121, 91, 20}, "INST MAP", 13);
+        p.fillRect(606, 143, 254, 2, leds & 0x100 ? QColor("#8aff90") : QColor("#595959"));
         return;
     }
 
-    if (type == MIDI_LCD_SC8850) {
-        QLinearGradient face(0, 0, 0, 324);
-        face.setColorAt(0, QColor("#686773"));
-        face.setColorAt(0.035, QColor("#393942"));
-        face.setColorAt(0.98, QColor("#22232b"));
-        face.setColorAt(1, QColor("#101118"));
-        p.fillRect(0, 0, 1240, 324, face);
-        p.fillRect(212, 20, 512, 291, QColor("#16161e"));
-        p.fillRect(222, 26, 492, 204, QColor("#08090c"));
-        p.drawImage(QRect(228, 32, 480, 192), display);
-        label({12, 9, 192, 34}, "Roland", 29);
-        label({12, 42, 192, 25}, "VOLUME", 14);
-        label({1032, 12, 176, 26}, "VALUE", 16);
-        label({735, 303, 470, 20}, "SOUND Canvas    SC-8850", 16, true, QColor("#f6bb72"));
-        for (const auto &sw : sc8850Switches) {
-            if (sw.bit == 2)
-                continue;
-            label({sw.rect.x(), sw.rect.y() - 23, sw.bit == 1 ? 188 : sw.rect.width(), 22},
-                  QString::fromLatin1(sw.label), 14);
-        }
+    label(p, {0, 54, 182, 22}, "POWER", 16, false, ink);
+    p.fillRect(43, 82, 96, 27, ink);
+    p.fillRect(48, 86, 86, 16, QColor("#53545a"));
+    label(p, {0, 126, 182, 26}, "VOLUME", 17, false, ink);
+    label(p, {0, 249, 182, 43}, "(PUSH)\nPREVIEW", 15, false, ink);
+    label(p, {840, 0, 387, 36}, "SOUND Canvas SC-8850", 26, true, ink);
+    label(p, {1030, 45, 140, 22}, "VALUE", 16, false, ink);
+    label(p, {927, 434, 290, 42}, "GM2    GS    USB", 25, true, ink);
+
+    QPainterPath glass;
+    glass.moveTo(185, 279);
+    glass.lineTo(185, 48);
+    glass.lineTo(676, 48);
+    glass.lineTo(676, 279);
+    glass.quadTo(430, 302, 185, 279);
+    p.setPen(QPen(QColor("#545458"), 3));
+    p.setBrush(QColor("#101014"));
+    p.drawPath(glass);
+    p.drawImage(QRect(224, 88, 350, 140), display);
+    label(p, {224, 57, 142, 28}, "PART   VAR.   INST", 14);
+    label(p, {579, 116, 46, 20}, "EFX", 13);
+    const char *maps[] = {"SC-8850", "SC-88Pro", "SC-88", "SC-55"};
+    for (int i = 0; i < 4; ++i) {
+        label(p, {579, 137 + i * 17, 12, 17}, "‹", 13);
+        p.drawText(QRect(594, 137 + i * 17, 80, 17), Qt::AlignVCenter, maps[i]);
+    }
+    for (int i = 0; i < 5; ++i) {
+        const auto &sw = sc8850Switches[14 + i];
+        const int x = sw.rect.center().x();
+        p.fillRect(x, 232, 1, 12, QColor("#eeeeee"));
+        label(p, {x - 40, 245, 80, 37}, i == 4 ? "INST\nMAP" : sw.label, 15);
+    }
+    for (int y : {96, 148, 200}) {
+        QLinearGradient groove(0, y - 15, 0, y + 15);
+        groove.setColorAt(0, QColor("#525256"));
+        groove.setColorAt(1, QColor("#ededec"));
+        p.setBrush(groove);
+        p.setPen(Qt::NoPen);
+        p.drawRoundedRect(QRect(704, y - 15, 536, 30), 15, 15);
+    }
+    p.setPen(QPen(ink, 1));
+    for (int x : {755, 852}) {
+        p.drawLine(x, 53, x, 47);
+        p.drawLine(x, 47, x + 26, 47);
+        p.drawLine(x + 71, 47, x + 97, 47);
+        p.drawLine(x + 97, 47, x + 97, 53);
+    }
+    label(p, {755, 37, 97, 20}, "UTIL", 13, false, ink);
+    label(p, {852, 37, 97, 20}, "ALL", 13, false, ink);
+    label(p, {852, 58, 97, 20}, "PART", 15, false, ink);
+    for (const auto &sw : sc8850Switches) {
+        if (sw.bit >= 14 || sw.bit == 1 || sw.bit == 2)
+            continue;
+        label(p, {sw.rect.center().x() - 48, sw.rect.y() - 19, 96, 17}, QString::fromLatin1(sw.label), 14, false, ink);
+    }
+}
+
+void
+MidiPanel::paintSc88(QPainter &p) const
+{
+    const bool pro = type == MIDI_LCD_SC88PRO;
+    const QColor ink("#c4c4c8"), orange("#eb8a30"), dark("#15151c");
+    QLinearGradient body(0, 0, 0, 248);
+    body.setColorAt(0, QColor("#777986"));
+    body.setColorAt(0.045, QColor("#34343e"));
+    body.setColorAt(0.95, QColor("#24242c"));
+    body.setColorAt(1, QColor("#0d0d12"));
+    p.fillRect(0, 0, 1240, 248, body);
+    p.fillRect(778, 4, 126, 236, dark);
+    label(p, {23, 9, 118, 24}, "POWER", 17, false, ink);
+    if (type != MIDI_LCD_SC88VL)
+        p.fillRect(30, 35, 105, 26, black);
+    label(p, {141, 9, 118, 24}, "VOLUME", 17, false, ink);
+    if (type != MIDI_LCD_SC88VL)
+        label(p, {130, 122, 140, 20}, "PREVIEW (PUSH)", 14, false, ink);
+    midiIn(p, 87, 163, 50);
+    jack(p, 207, 176, 25);
+    label(p, {19, 216, 136, 24}, "MIDI IN B", 17, false, ink);
+    label(p, {157, 216, 100, 24}, "PHONES", 17, false, ink);
+    label(p, {602, 3, 147, 37}, "Roland", 32, false, ink);
+    label(p, {316, 19, 62, 21}, "PART", 13, false, ink);
+    label(p, {381, 19, 133, 21}, "INSTRUMENT", 13, false, ink);
+    p.fillRect(302, 42, 449, 163, QColor("#62616a"));
+    p.fillRect(302, 42, 449, 160, dark);
+    p.drawImage(QRect(310, 46, 433, 155), display);
+    label(p, {318, 205, 70, 21}, "DELAY", 13, false, ink);
+    label(p, {482, 205, 240, 21}, "PART", 13, false, ink);
+    p.setPen(Qt::NoPen);
+    p.setBrush(ink);
+    const QPoint up[] = {{811, 120}, {825, 120}, {818, 109}};
+    const QPoint down[] = {{811, 224}, {825, 224}, {818, 235}};
+    p.drawPolygon(up, 3);
+    p.drawPolygon(down, 3);
+    const char *column[] = { "ALL", "MUTE", "SC-55\nMAP", pro ? "SC-88\nMAP" : "EQ" };
+    for (int i = 0; i < 4; ++i) {
+        label(p, {782, 26 + 52 * i, 72, 41}, column[i], 15, false, ink);
+        const int y = 31 + 52 * i;
+        QLinearGradient groove(0, y, 0, y + 34);
+        groove.setColorAt(0, dark);
+        groove.setColorAt(0.85, QColor("#51525e"));
+        groove.setColorAt(1, QColor("#797987"));
+        p.setPen(Qt::NoPen);
+        p.setBrush(groove);
+        p.drawRoundedRect(QRect(912, y, 320, 34), 16, 16);
+    }
+    for (auto *button : buttons) {
+        const auto &sw = button->sw;
+        if (sw.arrow < 0 && sw.bit < 24)
+            label(p, {sw.rect.center().x() - 30, sw.rect.y() - 21, 122, 19}, sw.label, 14, false, ink);
+    }
+    label(p, {928, 219, 122, 21}, "DELAY", 13, false, ink);
+
+    if (type == MIDI_LCD_SC88VL) {
+        p.fillRect(0, 248, 1240, 32, QColor("#34394c"));
+        label(p, {16, 248, 310, 31}, "SOUND Canvas   SC-88VL", 22, true);
         return;
     }
+    QLinearGradient lower(0, 248, 0, 374);
+    lower.setColorAt(0, QColor("#595966"));
+    lower.setColorAt(0.06, QColor("#30303a"));
+    lower.setColorAt(1, QColor("#1c1c23"));
+    p.fillRect(0, 248, 1240, 126, lower);
+    label(p, {30, 275, 114, 29}, "GM   GS", 21, true, ink);
+    label(p, {30, 322, 247, 45}, "SOUND Canvas", 30, true, ink);
+    label(p, {280, 322, 174, 45}, pro ? "SC-88 Pro" : "SC-88", 30, true, pro ? orange : ink);
+    label(p, {607, 285, 66, 38}, "USER\nINST", 14, false, ink);
+    label(p, {673, 302, 66, 21}, "SELECT", 14, false, ink);
+    if (pro) {
+        p.fillRect(580, 361, 624, 3, orange);
+        p.fillRect(580, 348, 3, 15, orange);
+        p.setPen(QPen(QColor("#090910"), 2));
+        const QColor efx[] = {dark, QColor("#89ee97"), QColor("#ff653f"), orange};
+        p.setBrush(efx[(leds >> 7) & 3]);
+        p.drawEllipse(QPoint(582, 336), 10, 10);
+        p.fillRect(609, 354, 128, 17, orange);
+        label(p, {609, 354, 128, 17}, "EFX   ON/OFF", 13, false, dark);
+    }
+    const char *rows[][3] = {
+        {"VIB RATE", "VIB DEPTH", "VIB DELAY"},
+        {"", "CUTOFF", "RESONANCE"},
+        {"ATTACK", "DECAY", "RELEASE"},
+        {"EFX TYPE", "EFX PARAM", "EFX VALUE"}
+    };
+    for (int row = 0; row < (pro ? 4 : 3); ++row) {
+        const int y = row == 3 ? 354 : 258 + row * 22;
+        if (row < 3) {
+            p.setPen(Qt::NoPen);
+            p.setBrush(leds & (16 << row) ? QColor("#ff653f") : dark);
+            const QPoint triangle[] = {{752, y + 1}, {770, y + 9}, {752, y + 17}};
+            p.drawPolygon(triangle, 3);
+        }
+        for (int col = 0; col < 3; ++col) {
+            const QRect area(782 + col * 148, y, 126, 17);
+            if (row == 3)
+                p.fillRect(area, orange);
+            label(p, area, rows[row][col], 14, false, row == 3 ? dark : ink);
+        }
+    }
+}
 
+void
+MidiPanel::paintSc55(QPainter &p) const
+{
     QLinearGradient body(0, 0, 0, 240);
     body.setColorAt(0, QColor("#717c8c"));
-    body.setColorAt(0.035, QColor("#414b60"));
-    body.setColorAt(0.96, QColor("#273044"));
+    const bool mkII = type == MIDI_LCD_SC55MK2 || type == MIDI_LCD_SC155MK2;
+    body.setColorAt(0.035, mkII ? QColor("#393840") : QColor("#394051"));
+    body.setColorAt(0.96, mkII ? QColor("#222129") : QColor("#252c3a"));
     body.setColorAt(1, QColor("#111722"));
     p.fillRect(0, 0, 1240, 240, body);
-    p.fillRect(731, 5, 94, 228, QColor("#272c36"));
+    p.fillRect(731, 5, 94, 228, QColor("#1d1f28"));
+    for (int row = 0; row < 4; ++row) {
+        const int y = 25 + 57 * row;
+        QLinearGradient recess(0, y, 0, y + 35);
+        recess.setColorAt(0, black);
+        recess.setColorAt(1, QColor("#5c5e6a"));
+        p.setPen(Qt::NoPen);
+        p.setBrush(recess);
+        p.drawRoundedRect(QRect(832, y, 391, 35), 15, 15);
+    }
     p.fillRect(225, 27, 492, 186, QColor("#697080"));
     p.fillRect(225, 27, 492, 183, QColor("#11141b"));
     p.drawImage(QRect(233, 33, 476, 172), display);
 
-    label({ 14, 9, 202, 40 }, "Roland", 34);
-    label({ 14, 160, 202, 33 }, "SOUND Canvas", 23, true);
-    label({ 14, 193, 202, 34 }, modelName(), 24);
     if (MIDI_LCD_SC155_PANEL(type)) {
-        p.fillRect(0, 240, 1240, 200, QColor("#293143"));
-        p.fillRect(382, 244, 826, 190, QColor("#202739"));
-        for (const auto &sw : sc155Switches)
-            label({sw.rect.x(), sw.rect.y() - 25, sw.rect.width(), 23}, QString::fromLatin1(sw.label), 15);
-        label({1114, 365, 72, 23}, "ALL", 15);
-    }
-    if (MIDI_LCD_SC88_PANEL(type) || type == MIDI_LCD_SC88VL || type == MIDI_LCD_SK88PRO) {
-        p.fillRect(0, 240, 1240, 84, QColor("#202633"));
+        label(p, {48, 100, 140, 26}, "VOLUME", 15);
+        label(p, {48, 18, 140, 23}, "STANDBY", 12);
+        label(p, {501, 0, 205, 28}, "Roland", 24);
+        label(p, {231, 210, 160, 27}, modelName(), 20, true);
+        p.fillRect(0, 240, 1240, 508, QColor("#282b34"));
+        p.fillRect(0, 239, 1240, 6, black);
+        label(p, {34, 254, 287, 47}, "SOUND Canvas", 31, true);
+        label(p, {411, 285, 200, 25}, "MINUS ONE", 14);
+        label(p, {621, 285, 200, 25}, "USER CLEAR", 14);
+        for (const auto &sw : sc155Switches) {
+            if (sw.bit < 24)
+                label(p, {sw.rect.x(), sw.rect.y() - 24, sw.rect.width(), 23}, sw.label, 15);
+        }
+        for (int i = 0; i < 9; ++i) {
+            const QRect track = sliderRect(i);
+            const int x = track.x() + track.width() / 2;
+            if (i < 8) {
+                label(p, {x - 37, 320, 74, 26}, QString::number(i + 9), 18);
+                label(p, {x - 37, 385, 74, 26}, QString::number(i + 1), 18);
+            }
+            for (int j = 0; j <= 10; ++j)
+                p.fillRect(x - 41, track.top() + 10 + 22 * j, 82, 2, QColor("#686975"));
+            label(p, {x - 46, track.bottom() + 9, 92, 27}, i == 8 ? "ALL" : sc155Switches[i + 5].label, 16);
+        }
+        label(p, {1040, 430, 185, 26}, "MIDI SEND", 16);
+        label(p, {304, 713, 267, 25}, "SLIDER", 16);
+    } else if (type == MIDI_LCD_SK88PRO) {
+        keyboard(p);
+        label(p, {9, 20, 110, 26}, "VOLUME", 14);
+        for (int i = 0; i < 3; ++i) {
+            const int x = 48 + 66 * i;
+            p.setPen(QPen(black, 3));
+            p.setBrush(QColor("#484b55"));
+            p.drawEllipse(QPoint(x, 189), 23, 23);
+            p.setPen(QPen(silver, 3));
+            p.drawLine(x, 168, x, 179);
+            label(p, {17 + 66 * i, 217, 62, 19}, QString("C%1").arg(i + 1), 13);
+        }
+        p.fillRect(159, 47, 9, 92, black);
+        p.fillRect(141, 86, 45, 20, silver);
+        label(p, {114, 19, 99, 26}, "CONTROL", 14);
+        p.fillRect(0, 240, 1240, 127, QColor("#242635"));
         for (auto *button : buttons) {
             const auto &sw = button->sw;
-            if (sw.rect.y() != 270 || sw.arrow > 0)
-                continue;
-            label({sw.rect.x(), 246, sw.arrow ? 168 : sw.rect.width(), 22}, QString::fromLatin1(sw.label), 14);
+            if (sw.rect.y() == 270)
+                label(p, {sw.rect.x(), 246, sw.rect.width(), 22}, sw.label, 14);
         }
-        const char *modes[] = {"VIB", "TVF", "ENV", "EFX"};
-        for (int i = 0; MIDI_LCD_SC88_PANEL(type) && i < (type == MIDI_LCD_SC88PRO ? 4 : 3); ++i) {
-            const int y = 247 + i * 18;
-            lamp(566, y + 3, i == 3 && (leds & 256) ? 8 : 4 + i,
-                 i == 3 && !(leds & 256) ? QColor("#89ee97") : QColor("#ff653f"));
-            label({592, y, 53, 16}, modes[i], 13);
-        }
+        label(p, {16, 314, 403, 45}, "Roland   SOUND Canvas", 27, true);
+        label(p, {1000, 314, 214, 45}, "SK-88 Pro", 27, true, QColor("#ff963b"));
+    } else {
+        label(p, {110, 47, 104, 22}, "VOLUME", 15);
+        label(p, {513, 0, 198, 28}, "Roland", 24);
+        label(p, {8, 10, 205, 31}, "SOUND Canvas", 21, true);
+        label(p, {232, 210, 162, 26}, modelName(), 21, true);
+        midiIn(p, 64, 175, 34);
+        jack(p, 162, 181, 21);
+        label(p, {12, 211, 105, 24}, "MIDI IN 2", 15);
+        label(p, {111, 211, 103, 24}, "PHONES", 15);
+        label(p, {17, 128, 98, 15}, "STANDBY", 11);
+        p.fillRect(100, 104, 10, 6, buttons.first()->lit ? QColor("#462825") : QColor("#ff5636"));
     }
-    label({ MIDI_LCD_SC88_PANEL(type) ? 63 : 110, 47, 104, 22 }, "VOLUME", 15);
-    label({ 233, 4, 62, 23 }, "PART", 15);
-    label({ 301, 4, 132, 23 }, "INSTRUMENT", 15);
-    label({ 421, 212, 288, 23 }, "PART", 15);
+    if (type != MIDI_LCD_SK88PRO)
+        label(p, {732, 197, 92, 31}, "GS", 21, true, silver);
+    label(p, { 233, 4, 62, 23 }, "PART", 15);
+    label(p, { 301, 4, 132, 23 }, "INSTRUMENT", 15);
+    label(p, { 421, 212, 288, 23 }, "PART", 15);
     for (auto *button : buttons) {
         const auto &sw = button->sw;
         if (sw.arrow > 0 || sw.rect.y() >= 240)
             continue;
         const int w = sw.arrow ? 168 : 90;
-        label({sw.arrow ? sw.rect.x() : sw.rect.center().x() - w / 2, sw.rect.y() - 22, w, 22},
+        label(p, {sw.arrow ? sw.rect.x() : sw.rect.center().x() - w / 2, sw.rect.y() - 22, w, 22},
               QString::fromLatin1(sw.label), 15);
     }
 }

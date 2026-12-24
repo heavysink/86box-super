@@ -1140,6 +1140,13 @@ check_note()
     uint8_t note[] = { 0x90, 60, 100 };
     midi_out->m_out_device->play_msg(note);
     const double playing = measure_audio(run_module);
+    if (synth->emu.GetMCU().is_jv880) {
+        midi_lcd_set_encoder_volume(0);
+        run_module(10);
+        EXPECT_EQ(measure_audio(run_module), 0.0);
+        midi_lcd_set_encoder_volume(100);
+        EXPECT_GT(measure_audio(run_module), 0.0001);
+    }
     note[0] = 0x80;
     midi_out->m_out_device->play_msg(note);
     run_module(100);

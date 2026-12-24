@@ -290,6 +290,7 @@ roland_poll(void)
     if (mcu.is_jv880) {
         int delta;
         mcu.button_pressed = midi_lcd_read_encoder(&delta);
+        synth->volume = midi_lcd_encoder_volume();
         if (delta)
             MCU_EncoderTrigger(mcu, delta > 0);
     } else if (!mcu.is_cm300) {

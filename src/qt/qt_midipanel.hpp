@@ -32,6 +32,13 @@ protected:
 
 private:
     void sendControls();
+    QRect sliderRect(int i) const;
+    void paintMt32(QPainter &p) const;
+    void paintSimple(QPainter &p) const;
+    void paintModules(QPainter &p) const;
+    void paintUsbCanvas(QPainter &p) const;
+    void paintSc88(QPainter &p) const;
+    void paintSc55(QPainter &p) const;
 
     const QImage &display;
     QDial *dial;

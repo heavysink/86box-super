@@ -70,18 +70,24 @@ Right-click for **LCD only** on models with a display.
 
 - **SC-88 and SC-88Pro** share the character display and level meters.
   R/T select the part, Y/U select the instrument, and L presses PREVIEW.
-  Use 1/2 for INST MAP and EQ on the SC-88 or SC-55 MAP and SC-88 MAP
+  Use 1/2 for SC-55 MAP and EQ on the SC-88 or SC-55 MAP and SC-88 MAP
   on the Pro. Use 3 for USER INST and 4 for SELECT. Z/X, C/V and B/N
-  adjust the three parameters shown for the selected mode.
+  adjust the three parameters shown for the selected mode. The lower
+  panel shows USER INST, SELECT and the three pairs of edit buttons.
+  On the SC-88Pro, the orange strip identifies the EFX functions. The
+  EFX lamp turns amber when the green and red indicators are both active.
 - **SC-8820** has indicators only. I changes the instrument map and P
-  presses PREVIEW. The PART B lamps also indicate the selected map.
+  presses PREVIEW. The PART A and PART B lamps sit in the center of the
+  panel, between INST MAP and VOLUME. The PART B lamps also indicate
+  the selected map.
 - **SC-8850** uses its 160 × 64 graphic display. Left/Right select parts.
   Turn VALUE by dragging, scrolling or pressing Up/Down. Use Space or
-  PUSH to press the encoder. F1–F4 follow the labels on the display.
+  PUSH to press the encoder. F1–F4 and INST MAP sit below the display.
+  The four function buttons follow the labels on the display.
   Hold Shift for secondary functions. P presses PREVIEW.
 
 The panel reads the running firmware. Pausing the VM also pauses display
-and switch processing. The physical mains switches are omitted.
+and switch processing. Mains switches shown on the faceplates are decorative.
 
 ## MC-80EX with VE-GS Pro
 
@@ -422,8 +428,24 @@ before reopening.
 
 ## Qt panel
 
-The running firmware drives the display. Right-click for **LCD only**,
-**Follow main window** and **Always on top**. Closing the panel keeps the
+The running firmware drives the display. On push dials, click the center
+to press the switch and drag the rim to turn the knob. On the JV-880,
+VOLUME controls output level and DATA changes the selected value.
+The keyboard illustrations, ports, card slots and unassigned switches
+are visual references. Hover over a working control for its name and
+any keyboard shortcut.
+
+Right-click for **LCD only**, **Follow main window** and **Always on top**.
+With **Follow main window** enabled, the panel scales to fit the available
+screen width and up to 90% of its height. The JV-880, SC-880, JV-1080,
+JV-2080 and XV-3080 prefer a width of at least 930 pixels for readability.
+The JV-1080, JV-2080 and XV-3080 can shrink to 620 pixels to fit above
+or below the VM without covering it.
+If the panel fits neither below nor above the VM, 86Box tries to place it
+beside the VM. The windows can still overlap if no side has enough space.
+On Wayland, the compositor controls placement.
+
+Closing the panel keeps the
 synth running. Reopen it with **Tools → Sound → Show MIDI synthesizer panel**.
 
 ## Additional interactive panels
@@ -433,39 +455,58 @@ including `88emu-modules.diff`. Use **Tools → Sound → Show MIDI synthesizer 
 For models absent from scan results, use the manual options in the ROM manager.
 
 - **SC-55, SC-88VL, SC-155 and SC-155mkII** use the SC-55 shortcuts.
-  The VL adds INST MAP and EQ. The SC-155 models have nine faders.
+  The VL adds SC-55 MAP and EQ. The SC-155 models have nine faders.
   The faders start on LEVEL. Press B for PAN and V to return to LEVEL.
   Pressing the active mode again disables the faders. Press it once more
   to re-enable them. The panel has no fader mode indicator.
 - **CM-32L, CM-32LN, CM-32P and CM-64** have volume and a MIDI lamp.
-  The screens show service displays. CM-64 shows PCM above LA.
+  Right-click and choose **LCD only** for the service display. CM-64 shows PCM above LA.
   CM-32L and CM-32LN also support this panel with Munt.
   **SC-55ST** shows incoming MIDI activity and volume without an LCD.
 - **JV-1080 and JV-2080** start in GM mode. Left and Right change parts.
   Up and Down turn VALUE. P, A and R select Perform, Patch and Rhythm.
   Use = or keypad + for INC and - for DEC. Shift accelerates changes.
-  Hold Shift and press P to return to GM mode. The panels expose a subset
-  of the hardware switches.
+  Hold Shift and press P to return to GM mode. The JV-1080 has 34 mapped
+  switches and the JV-2080 has 38. On the JV-1080, press **PARAMETER**
+  to choose an edit group with the eight buttons below the display.
+  Read the top row for Patch or Rhythm, the middle row for Performance
+  or GM, and the bottom row for System. For example, the seventh button
+  selects TVF in Patch mode and PAN in Performance mode. Hover over a
+  button to see its assignments. See the [JV-1080 owner's manual, page 33](https://static.roland.com/assets/media/pdf/JV-1080_OM.pdf#page=33).
 - **SK-88Pro, SC-880, PRO-E, MV-30 and XV-3080** have experimental layouts.
   The SK uses its own switch matrix. The SC-880 includes the digit strip.
   The PRO-E exposes 35 arranger and setup switches. The MV-30 has eight
-  track faders. The XV-3080 exposes six switches and VALUE.
+  track faders. The XV-3080 has 41 mapped switches and VALUE. Rebuild
+  88emu with the current patch to use the eight switches from COM to TVA.
+  The SK-88Pro and PRO-E keyboards and benders are display only.
   These five layouts still need validation against running firmware.
 
 ### Panel fixes and verification
 
-The December 23, 2026 Linux build includes the following fixes. Update both
-86Box and the [88emu plugin](roland-sc55mkii.md#building-the-plugin-on-linux)
-to get the SC-155 switch and JV-1080 display fixes.
+Update both 86Box and the [88emu plugin](roland-sc55mkii.md#building-the-plugin-on-linux)
+for the SC-155 switches, JV-1080 display and XV-3080 editing buttons.
+Older plugins scan only the first 40 XV-3080 switch positions. The XV-3080 uses
+positions 47 through 40 for its bottom editing row, from left to right.
 
 | Panel | How to check it |
 | --- | --- |
+| SC-88Pro | Check that the EFX strip is visible below the edit buttons at both full and reduced window sizes. |
+| SC-8820 and SC-8850 | Press the center of VOLUME for PREVIEW. On the SC-8850, press the separate VALUE dial to activate PUSH. |
 | SC-155 and SC-155mkII | Press **2**, then **8**. The display should show parts 02 and 08 in turn. Press **PART SEL** (C), then **2** to select part 10. The original SC-155 scans buttons 1–8 on bit 7 and the MkII uses bit 3. |
-| JV-1080 | In GM mode, press **MIDI** (M), then Right and Left. The underline moves between fields even when the text stays the same. |
+| JV-880 | With a sustained note, turn VOLUME to zero and back to 100. The sound should mute and return without changing DATA. |
+| JV-1080 | In GM mode, press **SYSTEM** (M), then Right and Left. The underline moves between fields even when the text stays the same. |
 | JV-1080, JV-2080 and SC-880 | Use `=` or keypad `+` for a single increment. On the JV panels, Shift also operates the hardware SHIFT switch. Releasing Shift before `+` now releases INC correctly when you let go of the key. |
-| Keyboard focus | Tab to a button and press Space to activate it. With focus on a dial, Space retains the model’s shortcut, such as PREVIEW on the SC-880. On panels with two dials, focus VOLUME and press Down to lower the volume by one without turning VALUE. |
+| XV-3080 | Check the eight buttons between UTILITY and EXIT in order. They are COM, FX, CTRL, WAVE, LFO, PITCH, TVF and TVA. |
+| PRO-E | MIDI FUNC and PARAMETER each have a menu lamp. REVERB appears once with its own lamp. |
+| Keyboard focus | Tab to a button and press Space to activate it. With focus on a dial, Space retains the model’s shortcut, such as PREVIEW on the SC-880. On panels with two dials, focus VOLUME and press Down to lower the volume by one without turning VALUE. Left and Right still operate the panel shortcuts while VOLUME has focus. |
 | MV-30 | Move a track fader and restart the same model. The panel follows the reset value of 1023. |
 | LCD only | Check the dot matrix and the SC-880 digit strip. The SC-8850 now uses the same compact display sizing logic as the other graphic panels. |
+
+Qt fits wide captions to their available space and separates the SC-8850
+title from the ALL label. It draws each panel family separately. The SC-155 and MV-30 faders and
+their scale markings share the same layout coordinates. Full-size CM
+panels update the MIDI lamp without drawing the hidden service display.
+Selecting **LCD only** resumes service display rendering.
 
 The 88emu and Sound Canvas render threads count pending audio blocks so
 multiple polls can share a wakeup. Fast-forward queues at most one additional
@@ -475,13 +516,22 @@ an extra block. If Sound Canvas activation fails, 86Box releases the plugin
 and log before opening a panel. The 88emu plugin reuses display buffers and
 copies only the character data and LEDs needed by the SC-55 display interface.
 
-**Linux verification** covered 64 Qt tests, 44 SCC-1 suite tests and 15
+**December 23, 2026 Linux verification** covered 64 Qt tests, 44 SCC-1 suite tests and 15
 offscreen VM runs. The VM runs covered 11 models through 88emu, CM-32L and
 CM-32LN through Munt, and SC-55 and SC-55mkII through Nuked. A simulated
 activation failure also confirmed plugin and log cleanup.
 
-The SK-88Pro, SC-880, PRO-E, MV-30 and XV-3080 had Qt coverage only.
-Their ROMs were unavailable for end-to-end checks.
+**December 24, 2026 front-panel verification** covered the default Qt
+offscreen desktop and simulated 1920 × 1080 and 1920 × 1040 desktops. On each,
+all 72 tests passed with the MC-80 flash installed. The 44 SCC-1 suite
+tests passed, including the JV-880 output level check. All four firmware
+tests below passed with the rebuilt plugin.
+
+Qt tests check all eight XV-3080 editing buttons. A compile-time check
+in the patched plugin verifies their press and release events. Reducing
+the scan to 40 positions makes the build fail as expected. Firmware ROMs were
+unavailable for end-to-end checks of the XV-3080, SK-88Pro, SC-880,
+PRO-E and MV-30.
 
 To repeat the four panel firmware tests, use a Linux build with
 `BUILD_TESTING=ON`. Set `build` to the 86Box build directory and adjust the

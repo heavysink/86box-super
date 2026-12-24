@@ -63,7 +63,7 @@ index fdca10e0..1dcebfee 100644
  	//
  	//   00000000  on-chip ROM                 006C0000  gate array
  	//   00200000  XP0 registers, repeating    00800000  battery SRAM, 512 KiB, repeating
-@@ -57,8 +56,23 @@ namespace emu88Lib
+@@ -57,8 +56,35 @@ namespace emu88Lib
  		void addMidiEvent(const synthLib::SMidiEvent& _event);
  		void readMidiOut(std::vector<synthLib::SMidiEvent>& _events);
  		void transportDiscontinuity(uint32_t _generation);
@@ -74,10 +74,22 @@ index fdca10e0..1dcebfee 100644
 +		}
 +		void setButtons(uint64_t buttons)
 +		{
-+			const auto changed = buttons ^ m_heldKeys;
-+			for(uint8_t i = 0; i < 40; ++i)
-+				if((changed >> i) & 1)
-+					m_keyEvents.push_back(((buttons >> i) & 1) ? i | 0x80 : i);
++			constexpr auto scan = [](uint64_t held, uint64_t down, auto send) {
++				const auto changed = down ^ held;
++				for(uint8_t i = 0; i < 48; ++i)
++					if((changed >> i) & 1)
++						send(static_cast<uint8_t>(((down >> i) & 1) ? i | 0x80 : i));
++			};
++			static_assert([&] {
++				constexpr uint64_t row = UINT64_C(0xff) << 40;
++				int next = 40;
++				scan(0, row, [&](uint8_t key) { if(key == (next | 0x80)) ++next; });
++				if(next != 48) return false;
++				next = 40;
++				scan(row, 0, [&](uint8_t key) { if(key == next) ++next; });
++				return next == 48;
++			}(), "XV-3080 editing row must send all eight presses and releases");
++			scan(m_heldKeys, buttons, [this](uint8_t key) { m_keyEvents.push_back(key); });
 +			m_heldKeys = buttons;
 +		}
 +		const hwLib::Hd44780& lcd() const { return m_lcd; }
@@ -87,7 +99,7 @@ index fdca10e0..1dcebfee 100644
  		struct XpDevice final : emu::Device
  		{
  			explicit XpDevice(xpLib::XP& _xp) : xp(_xp) {}
-@@ -72,7 +86,13 @@ namespace emu88Lib
+@@ -72,7 +98,13 @@ namespace emu88Lib
  		{
  			explicit GaDevice(Miig5& _board) : board(_board) {}
  			uint8_t read8(uint32_t _a) override { return board.gateArrayRead(uint16_t(_a)); }
@@ -102,7 +114,7 @@ index fdca10e0..1dcebfee 100644
  			Miig5& board;
  		};
  
-@@ -105,6 +125,7 @@ namespace emu88Lib
+@@ -105,6 +137,7 @@ namespace emu88Lib
  		uint16_t m_pendingSources = 0;
  		// Key codes queue here and go out one at a time: the gate array holds the next one
  		// back until the firmware has read the current one.

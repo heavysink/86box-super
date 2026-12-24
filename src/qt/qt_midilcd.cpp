@@ -149,6 +149,15 @@ MidiLcdWindow::poll()
         return;
     }
 
+    if (MIDI_LCD_HAS_PANEL(shape)) {
+        if (type == MIDI_LCD_NONE)
+            rack->releaseButtons();
+        panel->setEnabled(type == shape);
+        rack->setState(lcd);
+        if (MIDI_LCD_SIMPLE(shape) || shape == MIDI_LCD_SC8820)
+            return;
+    }
+
     uint32_t *bits   = reinterpret_cast<uint32_t *>(image.bits());
     const int stride = image.bytesPerLine() / 4;
     const auto grid = dotGrid(qAbs(shape));
@@ -176,8 +185,7 @@ MidiLcdWindow::poll()
                         p.fillRect(segments[j].translated(4 + i * 21, 4), QColor("#302019"));
         }
     } else if (shape == MIDI_LCD_SC55 || MIDI_LCD_SC_PANEL(shape)) {
-        if (shape != MIDI_LCD_SC8820)
-            midi_lcd_sc55_render(bits, stride, &lcd);
+        midi_lcd_sc55_render(bits, stride, &lcd);
     } else if (shape == MIDI_LCD_JV880 || shape == MIDI_LCD_JV880_PANEL) {
         image.fill(lcd.on ? 0xff65da8e : 0xff254433);
         const char_lcd_cell_t cell = { 5, 8, 5, 5, 6, 6, 0, 0xff0b2b20, 0xff5cd085 };
@@ -192,20 +200,12 @@ MidiLcdWindow::poll()
                         std::fill_n(bits + (y + i) * stride + x, 29, cell.lit);
             }
         }
-    } else if (shape == MIDI_LCD_SC55ST) {
-        image.fill(Qt::black);
     } else if (lcd.on) {
         memcpy(bits, glass.constBits(), image.sizeInBytes());
         midi_lcd_mt32_render_text(bits, stride, lcd.text);
     } else
         midi_lcd_mt32_render_glass(bits, stride, 0);
 
-    if (MIDI_LCD_HAS_PANEL(shape)) {
-        if (type == MIDI_LCD_NONE)
-            rack->releaseButtons();
-        panel->setEnabled(type == shape);
-        rack->setState(lcd);
-    }
     update();
 }
 
@@ -218,8 +218,7 @@ MidiLcdWindow::setShape(int newShape)
 
     const bool first = (shape == -1);
     const bool full = MIDI_LCD_HAS_PANEL(newShape);
-    const bool mt32 = newShape == MIDI_LCD_MT32 || newShape == MIDI_LCD_MT32_PANEL ||
-                      newShape == MIDI_LCD_CM32L || newShape == MIDI_LCD_CM32LN;
+    const bool mt32 = newShape == MIDI_LCD_MT32 || newShape == MIDI_LCD_MT32_PANEL;
     const bool jv880 = newShape == MIDI_LCD_JV880 || newShape == MIDI_LCD_JV880_PANEL;
     const QSize grid = dotGrid(qAbs(newShape));
     QSize size = !grid.isEmpty() ? grid * 4 + QSize(0, qAbs(newShape) == MIDI_LCD_SC880 ? 40 : 0) :
@@ -283,19 +282,46 @@ MidiLcdWindow::placePanel()
         return;
     lastFrame = frame;
     const auto size = panel->sizeHint();
-    int w = qMax(620, owner->width());
+    const bool tallRack = shape == MIDI_LCD_JV1080 || shape == MIDI_LCD_JV2080 || shape == MIDI_LCD_XV3080;
+    const int minWidth = shape == MIDI_LCD_JV880_PANEL || shape == MIDI_LCD_SC880 ? 930 : 620;
+    int w = qMax(tallRack ? 930 : minWidth, owner->width());
     auto *handle = owner->windowHandle();
-    if (shape == MIDI_LCD_MC80EX && handle && handle->screen())
-        w = qMin(w, handle->screen()->availableGeometry().height() * size.width() / size.height() * 9 / 10);
+    const QRect screen = handle && handle->screen() ? handle->screen()->availableGeometry() : QRect();
+    const QSize trim = frameGeometry().size() - this->size();
+    if (screen.isValid())
+        w = qMin(w, size.scaled(screen.width() - trim.width(), screen.height() * 9 / 10 - trim.height(),
+                                Qt::KeepAspectRatio).width());
+    const bool canPlace = screen.isValid() && !QApplication::platformName().contains("wayland");
+    if (canPlace && tallRack) {
+        const int gap = qMax(frame.top() - screen.top(), screen.bottom() - frame.bottom()) - trim.height();
+        // The height in resize() rounds down, so stop one pixel before the next height.
+        const int fitWidth = ((gap + 1) * size.width() - 1) / size.height();
+        if (fitWidth >= minWidth)
+            w = qMin(w, fitWidth);
+    }
     resize(w, w * size.height() / size.width());
-    if (QApplication::platformName().contains("wayland") || !handle || !handle->screen())
+    if (!canPlace)
         return;
-    const auto screen = handle->screen()->availableGeometry();
+
+    int x = frame.left();
     int y = frame.bottom() + 1;
-    if (y + frameGeometry().height() > screen.bottom() + 1)
+    if (y + frameGeometry().height() > screen.bottom() + 1) {
         y = frame.top() - frameGeometry().height();
+        if (y < screen.top()) {
+            const int right = screen.right() - frame.right();
+            const int left = frame.left() - screen.left();
+            const int sideWidth = qMax(left, right) - trim.width();
+            if (sideWidth >= minWidth) {
+                w = qMin(w, sideWidth);
+                resize(w, w * size.height() / size.width());
+                x = right >= frameGeometry().width() ? frame.right() + 1 : frame.left() - frameGeometry().width();
+                y = frame.top();
+            }
+        }
+    }
     const int maxX = qMax(screen.left(), screen.right() - frameGeometry().width() + 1);
-    move(qBound(screen.left(), frame.left(), maxX), qMax(screen.top(), y));
+    const int maxY = qMax(screen.top(), screen.bottom() - frameGeometry().height() + 1);
+    move(qBound(screen.left(), x, maxX), qBound(screen.top(), y, maxY));
 }
 
 void

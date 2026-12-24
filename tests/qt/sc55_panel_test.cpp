@@ -7,6 +7,7 @@
 #include <QApplication>
 #include <QDial>
 #include <QSlider>
+#include <QScreen>
 #include <QKeyEvent>
 #include <QMap>
 #include <gtest/gtest.h>
@@ -163,8 +164,8 @@ TEST(RolandPanel, ModuleSwitchesAndFaders)
     const struct { int type, keys, faders, highBit; } cases[] = {
         { MIDI_LCD_SC88VL, 21, 0, 22 }, { MIDI_LCD_SK88PRO, 30, 0, 31 },
         { MIDI_LCD_SC155, 32, 9, 31 }, { MIDI_LCD_SC155MK2, 32, 9, 31 },
-        { MIDI_LCD_JV1080, 13, 0, 35 }, { MIDI_LCD_JV2080, 20, 0, 39 },
-        { MIDI_LCD_XV3080, 6, 0, 38 }, { MIDI_LCD_SC880, 22, 0, 28 },
+        { MIDI_LCD_JV1080, 34, 0, 35 }, { MIDI_LCD_JV2080, 38, 0, 39 },
+        { MIDI_LCD_XV3080, 41, 0, 47 }, { MIDI_LCD_SC880, 22, 0, 28 },
         { MIDI_LCD_PROE, 35, 0, 34 }, { MIDI_LCD_MV30, 57, 8, 62 }
     };
     for (const auto &model : cases) {
@@ -203,15 +204,210 @@ TEST(RolandPanel, ModuleSwitchesAndFaders)
     }
 }
 
+TEST(RolandPanel, AttachedPanelFitsDesktop)
+{
+    const QSize available = QApplication::primaryScreen()->availableGeometry().size();
+    QWidget owner;
+    owner.resize(available.height() * 2, 400);
+    owner.show();
+    for (int type : { MIDI_LCD_SC155, MIDI_LCD_SC155MK2, MIDI_LCD_MV30, MIDI_LCD_PROE, MIDI_LCD_SK88PRO }) {
+        SCOPED_TRACE(type);
+        midi_lcd_set_type(type);
+        MidiLcdWindow window(&owner);
+        window.show();
+        EXPECT_LE(window.width(), available.width());
+        EXPECT_LE(window.height(), available.height() * 9 / 10);
+    }
+}
+
+TEST(RolandPanel, AttachedPanelPlacement)
+{
+    const QRect screen = QApplication::primaryScreen()->availableGeometry();
+    QWidget owner;
+    owner.resize(640, 560);
+    owner.show();
+    for (int type : { MIDI_LCD_JV880_PANEL, MIDI_LCD_SC880, MIDI_LCD_JV1080, MIDI_LCD_JV2080, MIDI_LCD_XV3080 }) {
+        midi_lcd_set_type(type);
+        MidiLcdWindow window(&owner);
+        window.show();
+        EXPECT_GE(window.width(), qMin(930, screen.width() - (window.frameGeometry().width() - window.width())));
+    }
+    if (screen.width() < 700 || QApplication::platformName().contains("wayland"))
+        return;
+    // Gaps around a centered 800x680 window on 1080- and 1040-pixel desktops.
+    const int ownerTrim = owner.frameGeometry().height() - owner.height();
+    for (int gap : {198, 178, 120}) {
+        const bool beside = gap == 120;
+        owner.resize(beside ? screen.width() - 700 : 800, screen.height() - 2 * gap - ownerTrim);
+        const int x = beside ? screen.left() : screen.left() + (screen.width() - owner.frameGeometry().width()) / 2;
+        owner.move(x, screen.top() + gap);
+        for (int type : { MIDI_LCD_JV1080, MIDI_LCD_JV2080, MIDI_LCD_XV3080 }) {
+            SCOPED_TRACE(type);
+            SCOPED_TRACE(gap);
+            midi_lcd_set_type(type);
+            MidiLcdWindow window(&owner);
+            window.show();
+            const QRect panel = window.frameGeometry();
+            EXPECT_TRUE(screen.contains(panel));
+            EXPECT_FALSE(owner.frameGeometry().intersects(panel));
+            EXPECT_GE(window.width(), 620);
+            if (beside)
+                EXPECT_EQ(panel.left(), owner.frameGeometry().right() + 1);
+            else
+                EXPECT_TRUE(panel.width() == screen.width() || panel.height() == gap);
+        }
+    }
+    owner.resize(qMin(640, screen.width() - 640), 560);
+    const int start = screen.width() >= 1920 ? screen.center().x() - 320 : screen.left();
+    for (int x : {start, screen.right() - owner.frameGeometry().width()}) {
+        owner.move(x, screen.center().y() - 280);
+        for (int type : { MIDI_LCD_SC155, MIDI_LCD_SC155MK2, MIDI_LCD_MV30, MIDI_LCD_PROE, MIDI_LCD_SK88PRO }) {
+            SCOPED_TRACE(type);
+            midi_lcd_set_type(type);
+            MidiLcdWindow window(&owner);
+            window.show();
+            EXPECT_TRUE(screen.contains(window.frameGeometry()));
+            EXPECT_FALSE(owner.frameGeometry().intersects(window.frameGeometry()));
+        }
+    }
+}
+
+TEST(RolandPanel, VolumeFocusPreservesCursorKeys)
+{
+    QImage image;
+    for (int type : { MIDI_LCD_JV880_PANEL, MIDI_LCD_SC8850 }) {
+        for (int key : { Qt::Key_Left, Qt::Key_Right }) {
+            midi_lcd_set_type(type);
+            MidiPanel panel(nullptr, image, type);
+            auto dials = panel.findChildren<QDial *>();
+            ASSERT_EQ(dials.size(), 2);
+            auto *volume = dials.front()->wrapping() ? dials.back() : dials.front();
+            volume->setValue(60);
+            QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier);
+            QKeyEvent release(QEvent::KeyRelease, key, Qt::NoModifier);
+            QApplication::sendEvent(volume, &press);
+            QApplication::sendEvent(volume, &release);
+            int delta;
+            const int leftBit = type == MIDI_LCD_SC8850 ? 1 : 0;
+            const int bit = key == Qt::Key_Left ? leftBit : leftBit + 1;
+            EXPECT_EQ(midi_lcd_read_encoder(&delta), 1u << bit);
+            EXPECT_EQ(delta, 0);
+            EXPECT_EQ(volume->value(), 60);
+            for (int i = 0; i < 12; ++i)
+                midi_lcd_read_encoder(&delta);
+            EXPECT_EQ(midi_lcd_read_encoder(&delta), 0u);
+            volume->setValue(100);
+        }
+    }
+}
+
+TEST(RolandPanel, FirmwareIndicators)
+{
+    QImage image;
+    midi_lcd_t state{};
+    auto render = [&](MidiPanel &panel, int leds) {
+        state.led = leds;
+        panel.setState(state);
+        return panel.grab().toImage();
+    };
+    MidiPanel arranger(nullptr, image, MIDI_LCD_PROE);
+    arranger.resize(arranger.sizeHint());
+    const auto off = render(arranger, 0);
+    for (int i = 0; i < 18; ++i)
+        EXPECT_NE(render(arranger, 1 << i), off) << i;
+
+    MidiPanel pro(nullptr, image, MIDI_LCD_SC88PRO);
+    pro.resize(pro.sizeHint());
+    const auto amber = render(pro, 0x180);
+    for (int leds : { 0, 0x80, 0x100 })
+        EXPECT_NE(amber, render(pro, leds));
+}
+
+TEST(RolandPanel, ControlsFitFaceplate)
+{
+    QImage display;
+    for (int type = MIDI_LCD_SC55MK2; type <= MIDI_LCD_XV3080; ++type) {
+        if (!MIDI_LCD_HAS_PANEL(type) || type == MIDI_LCD_MC80EX)
+            continue;
+        SCOPED_TRACE(type);
+        midi_lcd_set_type(type);
+        MidiPanel panel(nullptr, display, type);
+        panel.show();
+        for (int scale : { 1, 2 }) {
+            panel.resize(panel.sizeHint() / scale);
+            for (auto *control : panel.findChildren<QWidget *>()) {
+                SCOPED_TRACE(control->accessibleName().toStdString());
+                const auto area = control->geometry();
+                auto *parent = control->parentWidget();
+                EXPECT_TRUE(parent->rect().contains(area));
+                auto *hit = parent->childAt(area.center());
+                EXPECT_TRUE(hit == control || control->isAncestorOf(hit));
+            }
+        }
+    }
+}
+
+TEST(RolandPanel, FaceplateLandmarks)
+{
+    QImage display;
+    for (int type : { MIDI_LCD_SC155, MIDI_LCD_SC155MK2, MIDI_LCD_SC88, MIDI_LCD_SC88PRO,
+                      MIDI_LCD_SC8820, MIDI_LCD_SC8850, MIDI_LCD_JV1080, MIDI_LCD_XV3080 }) {
+        SCOPED_TRACE(type);
+        midi_lcd_set_type(type);
+        MidiPanel panel(nullptr, display, type);
+        panel.resize(panel.sizeHint());
+        panel.show();
+        QMap<QString, QRect> keys;
+        for (auto *button : panel.findChildren<QAbstractButton *>())
+            keys.insert(button->accessibleName(), button->geometry());
+        if (MIDI_LCD_SC155_PANEL(type)) {
+            for (auto *slider : panel.findChildren<QSlider *>()) {
+                if (slider->accessibleName() == "All parts")
+                    continue;
+                auto button = panel.childAt(slider->geometry().center().x(), 365);
+                ASSERT_NE(button, nullptr);
+                EXPECT_EQ("Part " + button->accessibleName(), slider->accessibleName());
+                EXPECT_LT(button->geometry().bottom(), slider->y());
+            }
+        } else if (MIDI_LCD_SC88_PANEL(type)) {
+            EXPECT_TRUE(keys["SC-55 MAP"].contains(870, 150));
+        } else if (type == MIDI_LCD_SC8820) {
+            EXPECT_TRUE(keys["INST MAP"].contains(290, 110));
+        } else if (type == MIDI_LCD_SC8850) {
+            for (int i = 0; i < 4; ++i)
+                EXPECT_TRUE(keys[QString("F%1").arg(i + 1)].contains(274 + 84 * i, 330));
+        } else if (type == MIDI_LCD_JV1080) {
+            EXPECT_TRUE(keys.contains("PARAMETER"));
+            EXPECT_TRUE(keys.contains("CONTROL / MIDI / MIDI"));
+            EXPECT_TRUE(keys.contains("WAVE / PART / -"));
+            EXPECT_TRUE(keys.contains("TVF / PAN / -"));
+            EXPECT_TRUE(keys.contains("TVA / LEVEL / PREVIEW"));
+        } else {
+            int delta;
+            const char *const names[] = {"COM", "FX", "CTRL", "WAVE", "LFO", "PITCH", "TVF", "TVA"};
+            for (int col = 0; col < 8; ++col) {
+                auto *button = qobject_cast<QAbstractButton *>(panel.childAt(235 + col * 47, 224));
+                ASSERT_NE(button, nullptr);
+                EXPECT_EQ(button->accessibleName(), QString::fromLatin1(names[col]));
+                button->click();
+                EXPECT_EQ(midi_lcd_read_encoder(&delta), UINT64_C(1) << (47 - col));
+                for (int i = 0; i < 12; ++i)
+                    midi_lcd_read_encoder(&delta);
+            }
+        }
+    }
+}
+
 TEST(RolandPanel, IncrementAndShiftRelease)
 {
     QImage display;
-    for (int type : { MIDI_LCD_JV1080, MIDI_LCD_JV2080, MIDI_LCD_SC880, MIDI_LCD_SC8850 }) {
+    for (int type : { MIDI_LCD_JV1080, MIDI_LCD_JV2080, MIDI_LCD_XV3080, MIDI_LCD_SC880, MIDI_LCD_SC8850 }) {
         SCOPED_TRACE(type);
         midi_lcd_set_type(type);
         MidiPanel panel(nullptr, display, type);
         int delta;
-        const int bit = type == MIDI_LCD_JV1080 ? 34 : type == MIDI_LCD_JV2080 ? 10 : type == MIDI_LCD_SC880 ? 4 : 13;
+        const int bit = type == MIDI_LCD_JV1080 ? 34 : type == MIDI_LCD_JV2080 ? 10 :
+                        type == MIDI_LCD_XV3080 ? 29 : type == MIDI_LCD_SC880 ? 4 : 13;
         auto key = [&](QEvent::Type action, int code, Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
             QKeyEvent event(action, code, modifiers);
             EXPECT_TRUE(panel.handleKey(&event));
@@ -222,7 +418,7 @@ TEST(RolandPanel, IncrementAndShiftRelease)
         };
         EXPECT_EQ(key(QEvent::KeyPress, Qt::Key_Equal), UINT64_C(1) << bit);
         EXPECT_EQ(key(QEvent::KeyRelease, Qt::Key_Equal), 0u);
-        if (type == MIDI_LCD_JV1080 || type == MIDI_LCD_JV2080) {
+        if (type == MIDI_LCD_JV1080 || type == MIDI_LCD_JV2080 || type == MIDI_LCD_XV3080) {
             key(QEvent::KeyPress, Qt::Key_Shift);
             key(QEvent::KeyPress, Qt::Key_Plus, Qt::ShiftModifier);
             EXPECT_EQ(key(QEvent::KeyRelease, Qt::Key_Shift), UINT64_C(1) << bit);
@@ -274,9 +470,16 @@ TEST(RolandPanel, VolumeOnlyAndCompactDisplays)
 {
     for (int type : { MIDI_LCD_SC55ST, MIDI_LCD_CM32L, MIDI_LCD_CM32LN, MIDI_LCD_CM32P, MIDI_LCD_CM64 }) {
         midi_lcd_set_type(type);
+        midi_lcd_t state{};
+        midi_lcd_set_graphic(1, state.dots, sizeof(state.dots), nullptr, 0);
         MidiLcdWindow window;
         window.show();
         EXPECT_TRUE(window.findChildren<QAbstractButton *>().isEmpty());
+        const auto off = window.grab().toImage();
+        midi_lcd_set_graphic(1, state.dots, sizeof(state.dots), nullptr, 1);
+        MidiLcdWindow active;
+        active.show();
+        EXPECT_NE(off, active.grab().toImage()) << type;
         auto *dial = window.findChild<QDial *>();
         ASSERT_NE(dial, nullptr);
         dial->setValue(28);
@@ -352,6 +555,27 @@ TEST(Sc88Panel, FirmwareSwitchesAndRelease)
         for (int i = 0; i < 12; ++i)
             read();
         EXPECT_EQ(read(), 0u);
+    }
+}
+
+TEST(Sc88Panel, PushSwitchesLeaveDialRimsAccessible)
+{
+    QImage display;
+    for (int type : { MIDI_LCD_SC88, MIDI_LCD_SC88PRO, MIDI_LCD_SC8820, MIDI_LCD_SC8850, MIDI_LCD_SC880, MIDI_LCD_JV880_PANEL, MIDI_LCD_JV1080 }) {
+        midi_lcd_set_type(type);
+        MidiPanel panel(nullptr, display, type);
+        panel.show();
+        for (int scale : { 1, 2 }) {
+            panel.resize(panel.sizeHint() / scale);
+            for (auto *dial : panel.findChildren<QDial *>()) {
+                if ((type == MIDI_LCD_JV880_PANEL || type == MIDI_LCD_JV1080) && dial->wrapping())
+                    continue;
+                auto *center = panel.childAt(dial->geometry().center());
+                ASSERT_NE(qobject_cast<QAbstractButton *>(center), nullptr);
+                EXPECT_EQ(center->accessibleName(), dial->wrapping() ? "PUSH" : "PREVIEW");
+                EXPECT_EQ(panel.childAt(dial->x() + dial->width() / 6, dial->geometry().center().y()), dial);
+            }
+        }
     }
 }
 
@@ -576,6 +800,12 @@ TEST(Jv880Panel, SwitchesAndEncoderWrap)
     EXPECT_EQ(lcd.windowTitle(), "Roland JV-880");
     auto buttons = lcd.findChildren<QAbstractButton *>();
     ASSERT_EQ(buttons.size(), 14);
+    const auto dials = lcd.findChildren<QDial *>();
+    ASSERT_EQ(dials.size(), 2);
+    auto *volume = dials.front()->wrapping() ? dials.back() : dials.front();
+    volume->setValue(32);
+    EXPECT_EQ(midi_lcd_encoder_volume(), 32);
+    volume->setValue(100);
     int delta;
     QKeyEvent down(QEvent::KeyPress, Qt::Key_Down, Qt::NoModifier);
     QApplication::sendEvent(buttons.front(), &down);
@@ -583,7 +813,12 @@ TEST(Jv880Panel, SwitchesAndEncoderWrap)
     EXPECT_EQ(delta, -1);
     QKeyEvent up(QEvent::KeyPress, Qt::Key_Up, Qt::NoModifier);
     QApplication::sendEvent(buttons.front(), &up);
-    buttons[8]->click();
+    QAbstractButton *utilityButton = nullptr;
+    for (auto *button : buttons)
+        if (button->accessibleName() == "UTILITY")
+            utilityButton = button;
+    ASSERT_NE(utilityButton, nullptr);
+    utilityButton->click();
     int turns = 0;
     bool utility = false;
     for (int i = 0; i < 30; ++i) {

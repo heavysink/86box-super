@@ -152,7 +152,7 @@ void
 midi_lcd_set_encoder_volume(int volume)
 {
     lcd_acquire();
-    if (MIDI_LCD_ENCODER(lcd_state.type) && lcd_state.type != MIDI_LCD_JV880_PANEL)
+    if (MIDI_LCD_ENCODER(lcd_state.type))
         encoder_volume = volume < 0 ? 0 : volume > 100 ? 100 : volume;
     lcd_release();
 }

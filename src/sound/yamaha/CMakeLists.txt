@@ -1,4 +1,4 @@
-# Yamaha DB50XG / DB60XG synthesizer core: the H8/3002 and SWP00 from MAME on a
+# Yamaha DB50XG / DB60XG / MU50 synthesizer core: the H8 and SWP00 from MAME on a
 # small stand-in for MAME's own core. See README.86Box.
 add_library(yamaha_xg STATIC
     compat/emu.cpp
@@ -6,6 +6,7 @@ add_library(yamaha_xg STATIC
     mame/cpu/h8/h8.cpp
     mame/cpu/h8/h8h.cpp
     mame/cpu/h8/h83002.cpp
+    mame/cpu/h8/h83003.cpp
     mame/cpu/h8/h8_adc.cpp
     mame/cpu/h8/h8_dma.cpp
     mame/cpu/h8/h8_dtc.cpp
@@ -15,7 +16,9 @@ add_library(yamaha_xg STATIC
     mame/cpu/h8/h8_timer16.cpp
     mame/cpu/h8/h8_watchdog.cpp
     mame/sound/swp00.cpp
+    mame/video/hd44780.cpp
     board.cpp
+    mu50.cpp
     midi_serial.cpp
     yamaha_xg.cpp)
 

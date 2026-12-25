@@ -29,6 +29,9 @@ class device_t;
 class machine_config;
 class running_machine;
 class sound_stream;
+class screen_device;
+class validity_checker;
+struct tiny_rom_entry {};
 
 // ======================================================================
 //  constants
@@ -61,6 +64,17 @@ enum { AS_PROGRAM = 0, AS_DATA = 1, AS_IO = 2, AS_OPCODES = 3 };
 #define DEVICE_SELF_OWNER "^"
 
 #define TIMER_CALLBACK_MEMBER(name) void name(s32 param)
+
+// A device's own ROM list. The host hands ROM images over as regions
+// (running_machine::add_region), so the lists are read past.
+#define ROM_START(name) static const tiny_rom_entry rom_##name[] = {
+#define ROM_END {} };
+#define ROM_NAME(name) rom_##name
+#define ROM_REGION(...)
+#define ROM_LOAD(...)
+#define ROMX_LOAD(...)
+#define ROM_DEFAULT_BIOS(...)
+#define ROM_SYSTEM_BIOS(...)
 
 // ======================================================================
 //  timers and the scheduler (after MAME's schedule.cpp)
@@ -288,6 +302,9 @@ protected:
 	virtual void device_start() = 0;
 	virtual void device_reset() {}
 	virtual void device_reset_after_children() {}
+	virtual void device_clock_changed() {}
+	virtual void device_validity_check(validity_checker &) const {}
+	virtual const tiny_rom_entry *device_rom_region() const { return nullptr; }
 
 private:
 	device_type m_type;
@@ -452,6 +469,45 @@ public:
 	size_t bytes() const { return 0; }
 	size_t length() const { return 0; }
 };
+
+// A ROM region that may be absent, looked up when it is used.
+template <class T> class optional_region_ptr {
+public:
+	optional_region_ptr(device_t &device, const char *tag) : m_device(device), m_tag(tag) {}
+	bool found() const { return m_device.memregion(m_tag) != nullptr; }
+	operator T *() const { return reinterpret_cast<T *>(m_device.memregion(m_tag)->base()); }
+
+private:
+	device_t &m_device;
+	const char *m_tag;
+};
+
+// ---------------------------------------------------------------- display
+
+// MAME's LCD controller can draw itself into a bitmap for a screen. Nothing
+// here has a screen: its render() gives the dots. These let it compile.
+class rectangle {};
+
+class bitmap_ind16 {
+public:
+	u16 &pix(s32, s32) { return m_unused; }
+	void fill(u16, const rectangle &) {}
+
+private:
+	u16 m_unused = 0;
+};
+
+template <typename Signature> class device_delegate;
+template <typename R, typename... P> class device_delegate<R(P...)> {
+public:
+	explicit device_delegate(device_t &) {}
+	template <typename... A> void set(A &&...) {}
+	void resolve() {}
+	bool isnull() const { return true; }
+	R operator()(P...) const { return R(); }
+};
+
+template <typename... A> void osd_printf_error(A &&...) {}
 
 // ---------------------------------------------------------------- callbacks
 

@@ -465,6 +465,146 @@ TEST(RolandConfig, ARepairedOrMerelyUnscannedSetStaysChosen)
     EXPECT_TRUE(ok->isEnabled());
 }
 
+// The MU50's firmware versions as made-up files: two program ROMs and the waves, in one folder.
+const auto mu50 = device("Yamaha MU50", "mu50");
+const QMap<QString, QByteArray> moduleBytes = {
+    { "Yamaha MU50 (1.06) [27C4096].bin", "program 106" }, { "xr174c0.ic7", "program 105" },
+    { "xq057c0.ic18", "wave 1" }, { "xq058c0.ic19", "wave 2" }
+};
+
+std::vector<RolandRomSet> moduleRoms()
+{
+    std::vector<RolandRomSet> sets = { { "mu50", "v1.06", {} }, { "mu50", "v1.05", {} } };
+    for (auto &set : sets) {
+        for (const auto *name : { &set == &sets[0] ? "Yamaha MU50 (1.06) [27C4096].bin" : "xr174c0.ic7", "xq057c0.ic18", "xq058c0.ic19" }) {
+            const auto bytes = moduleBytes.value(name);
+            RolandRomSet::Chip chip{ name, size_t(bytes.size()), {} };
+            const auto digest = QCryptographicHash::hash(bytes, QCryptographicHash::Sha256);
+            std::copy(digest.begin(), digest.end(), chip.sha256.begin());
+            set.chips.push_back(chip);
+        }
+    }
+    return sets;
+}
+
+// The MU50 saved with a version (v1.05 unless given) in dir. present: which of the two program ROMs are in the folder.
+struct Module {
+    QTemporaryDir dir;
+    QMap<int, Roland::Output> outputs;
+    RolandRoms::ScanCache cache;
+    explicit Module(std::initializer_list<const char *> present, const char *saved = "v1.05")
+    {
+        for (const auto *name : present)
+            EXPECT_TRUE(putRom(dir.path(), name, moduleBytes.value(name)));
+        EXPECT_TRUE(putRom(dir.path(), "xq057c0.ic18", moduleBytes.value("xq057c0.ic18")));
+        EXPECT_TRUE(putRom(dir.path(), "xq058c0.ic19", moduleBytes.value("xq058c0.ic19")));
+        outputs.insert(9, { &mu50, &mu50, true, false, 0, { "mu50", saved, dir.path() }, {} });
+    }
+};
+
+// "Manual / default" means the newest firmware in the folder. A version that
+// was saved, or looked at on the way, must not ride along unseen.
+TEST(RolandConfig, ManualDefaultNamesNoFirmwareVersion)
+{
+    Module m({ "Yamaha MU50 (1.06) [27C4096].bin", "xr174c0.ic7" });
+    Roland::Config dialog(nullptr, m.outputs, 9, m.dir.path(), m.cache, moduleRoms());
+    ASSERT_TRUE(scanned(dialog));
+    auto *firmware = dialog.findChild<QComboBox *>("firmware");
+    ASSERT_EQ(firmware->currentText(), "v1.05");
+    firmware->setCurrentText("v1.06");
+    EXPECT_EQ(dialog.match().revision, "v1.06");
+    dialog.findChild<QCheckBox *>()->setChecked(true);
+    firmware->setCurrentText("Manual / default");
+    ASSERT_EQ(firmware->currentText(), "Manual / default");
+    EXPECT_EQ(dialog.match().revision, "");
+    EXPECT_EQ(dialog.match().folder, m.dir.path());
+    auto *ok = dialog.findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok);
+    ok->click();
+    ASSERT_EQ(dialog.result(), QDialog::Accepted);
+    EXPECT_EQ(dialog.match().revision, "");
+    dialog.match().save(mu50.name);
+    EXPECT_EQ(Roland::configured(&mu50).revision, "");
+    EXPECT_EQ(Roland::configured(&mu50).folder, m.dir.path());
+}
+
+// The saved version's program ROM has gone and only a newer one is there. The
+// saved choice stays on show as it is, cannot be accepted, and is not taken
+// for the manual choice of the same folder.
+TEST(RolandConfig, ASavedFirmwareThatHasGoneIsShownAsUnavailable)
+{
+    Module m({ "Yamaha MU50 (1.06) [27C4096].bin" });
+    Roland::Config dialog(nullptr, m.outputs, 9, m.dir.path(), m.cache, moduleRoms());
+    ASSERT_TRUE(scanned(dialog));
+    ASSERT_EQ(m.cache.matches.size(), 1);
+    auto *firmware = dialog.findChild<QComboBox *>("firmware");
+    auto *ok = dialog.findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok);
+    EXPECT_EQ(dialog.findChild<QComboBox *>("model")->currentText(), "MU50");
+    EXPECT_EQ(firmware->currentText(), "v1.05");
+    EXPECT_EQ(dialog.match().revision, "v1.05");
+    EXPECT_FALSE(ok->isEnabled());
+    EXPECT_EQ(dialog.findChild<QLabel *>("details")->text(), "These ROMs have changed or are missing. Scan again.");
+    static_cast<QDialog &>(dialog).accept();
+    EXPECT_EQ(dialog.result(), QDialog::Rejected);
+    // The user chooses the version that is there,
+    firmware->setCurrentText("v1.06");
+    EXPECT_TRUE(ok->isEnabled());
+    EXPECT_EQ(dialog.match().revision, "v1.06");
+    // or the default, which names none.
+    dialog.findChild<QCheckBox *>()->setChecked(true);
+    firmware->setCurrentText("Manual / default");
+    EXPECT_TRUE(ok->isEnabled());
+    EXPECT_EQ(dialog.match().revision, "");
+}
+
+// A version name the MU50 does not have, from a settings file edited by hand.
+// No scan can find it, so the advice is to choose, not to scan again.
+TEST(RolandConfig, ASavedFirmwareTheModelDoesNotHaveAsksForAChoice)
+{
+    Module m({ "Yamaha MU50 (1.06) [27C4096].bin", "xr174c0.ic7" }, "v1.03");
+    Roland::Config dialog(nullptr, m.outputs, 9, m.dir.path(), m.cache, moduleRoms());
+    auto *firmware = dialog.findChild<QComboBox *>("firmware");
+    auto *details = dialog.findChild<QLabel *>("details");
+    auto *ok = dialog.findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok);
+    const QString advice = "Choose an available firmware version or Manual / default.";
+    // After the first scan, after another one, and after the Enter key.
+    ASSERT_TRUE(scanned(dialog));
+    for (int round = 0; round < 3; ++round) {
+        SCOPED_TRACE(round);
+        EXPECT_EQ(firmware->currentText(), "v1.03");
+        EXPECT_EQ(details->text(), advice);
+        EXPECT_FALSE(ok->isEnabled());
+        if (round == 0) {
+            ASSERT_TRUE(rescan(dialog));
+        } else {
+            static_cast<QDialog &>(dialog).accept();
+        }
+    }
+    EXPECT_EQ(dialog.result(), QDialog::Rejected);
+    firmware->setCurrentText("v1.05");
+    EXPECT_TRUE(ok->isEnabled());
+    EXPECT_EQ(dialog.match().revision, "v1.05");
+}
+
+// Opening the dialog with another ROM location says nothing against the saved
+// version: it stays chosen, by its version, and is still checked.
+TEST(RolandConfig, ASavedFirmwareOutsideTheScanFolderIsKept)
+{
+    Module m({ "Yamaha MU50 (1.06) [27C4096].bin", "xr174c0.ic7" });
+    QTemporaryDir elsewhere;
+    Roland::Config dialog(nullptr, m.outputs, 9, elsewhere.path(), m.cache, moduleRoms());
+    ASSERT_TRUE(scanned(dialog));
+    ASSERT_TRUE(m.cache.matches.isEmpty());
+    auto *ok = dialog.findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok);
+    EXPECT_EQ(dialog.findChild<QComboBox *>("firmware")->currentText(), "v1.05");
+    EXPECT_EQ(dialog.match().revision, "v1.05");
+    EXPECT_EQ(dialog.match().folder, m.dir.path());
+    EXPECT_TRUE(ok->isEnabled());
+    ASSERT_TRUE(QFile::remove(m.dir.filePath("xr174c0.ic7")));
+    ok->click();
+    EXPECT_EQ(dialog.result(), QDialog::Rejected);
+    EXPECT_FALSE(ok->isEnabled());
+}
+
 #ifdef USE_MUNT
 // A Yamaha scan of a library that also holds Roland images does not read them
 // as Roland sets. A Roland scan of the same folder shows that they are there.
@@ -518,6 +658,47 @@ TEST(RolandConfig, YamahaOpensOnItsBoardsAndCountsOnlyItsOwnSets)
     dialog.match().save(db60.name);
     EXPECT_EQ(Roland::configured(&db60).folder, dir.path());
     EXPECT_EQ(Roland::displayName(&db60, -1, {}), "DB60XG (Native)");
+}
+
+// The MU50 is a sound module with several firmware versions. One folder can
+// hold more than one of them, so the version is saved beside the folder.
+TEST(RolandConfig, YamahaModuleOffersEachFirmwareFoundAndSavesTheChoice)
+{
+    const auto mu50 = device("Yamaha MU50", "mu50");
+    auto outputs = boards;
+    outputs.insert(9, { &mu50, &mu50, true, false, 0, { "mu50" }, {} });
+    QTemporaryDir dir;
+    RolandRoms::ScanCache cache{ dir.path(), { { "mu50", "v1.06", dir.path() }, { "mu50", "v1.05", dir.path() },
+                                             { "db50xg", {}, dir.path() } } };
+    {
+        Roland::Config dialog(nullptr, outputs, 0, dir.path(), cache, {});
+        auto *type = dialog.findChild<QComboBox *>("deviceType");
+        auto *model = dialog.findChild<QComboBox *>("model");
+        auto *firmware = dialog.findChild<QComboBox *>("firmware");
+        EXPECT_EQ(type->currentText(), "Synthesizer / sound module");
+        ASSERT_EQ(model->count(), 1);
+        EXPECT_EQ(model->currentText(), "MU50");
+        ASSERT_EQ(firmware->count(), 2);
+        EXPECT_EQ(firmware->currentText(), "v1.06");
+        EXPECT_EQ(dialog.output(), 9);
+        firmware->setCurrentText("v1.05");
+        EXPECT_EQ(dialog.match().revision, "v1.05");
+        EXPECT_EQ(dialog.match().folder, dir.path());
+        dialog.match().save(mu50.name);
+        type->setCurrentIndex(1);
+        EXPECT_EQ(model->currentText(), "DB50XG");
+    }
+    const auto saved = Roland::configured(&mu50);
+    EXPECT_EQ(saved.revision, "v1.05");
+    EXPECT_EQ(saved.folder, dir.path());
+    EXPECT_EQ(Roland::displayName(&mu50, saved.model, saved.revision), "MU50 · v1.05 (Native)");
+
+    // Opened again on the saved module: its own version, not the newest.
+    outputs[9].current = saved;
+    Roland::Config again(nullptr, outputs, 9, dir.path(), cache, {});
+    EXPECT_EQ(again.findChild<QComboBox *>("deviceType")->currentText(), "Synthesizer / sound module");
+    EXPECT_EQ(again.findChild<QComboBox *>("firmware")->currentText(), "v1.05");
+    EXPECT_EQ(again.match().revision, "v1.05");
 }
 
 TEST(RolandConfig, YamahaBoardWithoutFilesIsAManualOptionOnceTheOtherWasFound)

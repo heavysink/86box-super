@@ -50,7 +50,8 @@ fixes for notes that never fade or never end, the MIDI transmitter, and the
 message boundaries, a full queue, a port reset, missing ROMs, a failed core
 and a restart.
 Set `YAMAHA_ROM_DIR` to a folder that holds `db50xg/` and `db60xg/`, each with
-the three files of MAME's ROM set, for the tests that run the firmware: the
+the three files of MAME's ROM set (and `mu50/` with its two wave ROMs and four
+program ROMs for the MU50's tests, which are skipped without it), for the tests that run the firmware: the
 output against fingerprints of MAME 0.289's recordings, the note patterns
 that used to hang, a held piano and the drums, and the device on the real
 core.

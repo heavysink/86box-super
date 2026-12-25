@@ -1,4 +1,4 @@
-# Yamaha DB50XG and DB60XG
+# Yamaha DB50XG, DB60XG and MU50
 
 The DB50XG and DB60XG are wavetable daughterboards for the Wave Blaster header
 of a sound card. 86Box runs each board's own firmware on an emulated H8/3002
@@ -22,6 +22,61 @@ switches between the two boards.
   for these boards.
 
 The build option is `YAMAHA`, on by default.
+
+## MU50
+
+The MU50 is the tone generator the DB50XG was made from: the same sound chip
+and wave ROMs, an H8/3003 processor, a front panel and battery-backed memory.
+86Box runs its firmware the same way as the boards'. **This part is not
+finished.** What is there:
+
+- **Sound.** It is a MIDI output like the boards. In **Configure** it is
+  under **Synthesizer / sound module**, which is where the dialog now opens.
+- **Four firmware versions**, each a program ROM of its own name. One folder
+  may hold several. **Firmware** in the dialog lists the versions the scan
+  found; the chosen one is saved as `rom_revision` in `[Yamaha MU50]`. With
+  no version saved, the newest one in the folder is used: that is what
+  **Manual / default** means, for a folder given by hand and for the default
+  folder `sound/yamaha/mu50/` alike.
+- **The unit runs the version that was chosen, or does not start.** A program
+  ROM passes only as the version whose file name it has, so another
+  version's program under the chosen name is refused, and so is a version
+  name the MU50 does not have. In the dialog a saved version whose files
+  have gone stays on show as unavailable until another is chosen, with the
+  advice to scan again. For a version name the MU50 does not have, the
+  advice is to choose a version that is there or **Manual / default**.
+- **Start-up.** The unit needs 7.5 s of its own time before it plays. 86Box
+  runs those 8 s when the device opens, which takes about 0.3 s.
+
+What is missing:
+
+- **The front panel.** Its display and buttons are emulated inside (the
+  firmware needs the LCD controller to answer) but 86Box does not show them.
+- **The battery.** The 64K of memory the battery keeps is empty at every
+  start, so the unit starts from its factory settings each time.
+- **The two A/D inputs** and the host connector for a serial cable. The host
+  switch is fixed at MIDI.
+
+| Program ROM | Version | SHA-256 |
+| --- | --- | --- |
+| `Yamaha MU50 (1.06) [27C4096].bin` | v1.06, 96-Apr-19 | `29fe50715aa6fb2c7ffa2c1e687cf1476b7cbd299fc734a4f719250f28684174` |
+| `xr174c0.ic7` | v1.05, 95-Aug-21 | `0e47e63077868960f487d2711df785acc0ae4ce4970568911b279344a0cee6b5` |
+| `yamaha_mu50.bin` | v1.04, 95-May-22 | `a22453f48b8f5b9dd0d988029e1c724a87d5ba425aeecd604de6dc7994804175` |
+| `xq332e0.bin` | v1.02, 95-Apr-20 | `f41e001c37487e0ea434459c5bdf70b3068298c37eb6569d547114879e24d326` |
+
+Each is 524,288 bytes. The two wave ROMs are `xq057c0.ic18` and
+`xq058c0.ic19`: the same data as the boards' `xq730b0.ic9` and
+`xq731b0.ic10`, under the MU50's names. v1.05, v1.04 and v1.02 are the three
+of MAME 0.289's ROM set. v1.06 is not in MAME's list, and its file name here
+is that of the one dump I know of; the version and date are the ones the
+firmware shows.
+
+All four versions were compared with MAME 0.289, from empty battery memory:
+the 20 s test song on each, and the four note patterns on v1.06, give the
+same samples as MAME with the fixes off. (For v1.06 MAME ran the program
+under v1.05's file name.) Without the fixes the MU50 leaves notes sounding
+in every pattern, on every version. With them all end in silence. Only the
+first fix does anything in these runs; the second changes no sample.
 
 ## ROM installation
 
@@ -189,6 +244,7 @@ these tests).
 | `Runs/Board.WithFixes*`, `TwoBoards.*` | yes | With the fixes on, every note of the patterns sounds and ends, the output is the reviewed one, and two boards with different settings do not affect each other |
 | `Synth.*` | yes | The core's interface: a live note, a held piano note that fades, all 61 drums of the standard kit ending, 3,000 bytes in a row each read by the firmware 320 to 360 µs after it was sent, any block size, wrong ROMs, a bounded queue, a contained fault |
 | `RolandConfig.Yamaha*`, `RolandConfig.OkWaits*`, `RolandConfig.AFoundSet*`, `RolandConfig.AfterARefusedSet*`, `RolandConfig.ARepaired*`, `RolandRoms.FindsBoards*` | no | The settings, in `sc55_panel_tests` (`ctest -R '^Sc55Panel$'`): the dialog opens on the daughterboards, lists both boards, counts only Yamaha sets in a folder that also has Roland ones, keeps a saved board, takes a folder typed by hand, and once one board was found offers the other only with the manual options. **OK** is refused while a scan runs, at the first scan and at a later one, also after the choices are changed meanwhile. A found board whose program ROM has gone or become the other board's since the scan is refused, also with the other board whole in the same folder, and a folder given by hand is still taken. After such a refusal a scan that finds the set only in a subfolder, or not at all, leaves the model unchosen and **OK** off, also when the choices are shown again; the old folder does not come back as a manual one and no other board is chosen. The set can then be chosen where it was found, or the old folder by asking for the manual option. A set put back in place is chosen again by the scan, and a whole set that is only outside a new scan folder stays chosen as the saved folder. With `ROLAND_ROM_DIR` set, `RolandConfig.YamahaScanLeavesRolandImagesAlone` checks that a Yamaha scan of a folder with Munt and 88emu images reports the two boards only. The scan finds two boards that share their wave ROMs, in a folder each or in one folder, and not a board whose program ROM is the other board's |
+| `Runs/Board.*/mu50_*`, `Synth.*`, `DeviceRom.TheMu50*` | yes, in `mu50/` | The MU50: eight runs against MAME 0.289 (five on v1.06, the song on the other three versions) with the fixes off, the same runs ending in silence with them on, a live note after the 8 s start-up, a board's program and another version's program refused, a guest note on each firmware through the device, and another version's program under the chosen file name refused by the device. Each of these asks only for the files it needs, the two wave ROMs included, so a library with MAME's three versions runs all but the v1.06 runs and one without a wave ROM skips the MU50. `Device.TheMu50*` and `RolandConfig.YamahaModule*` need no ROMs: which firmware the device loads (the one the settings name, else the newest there, no other in place of a named one that is missing, and none for a name the model does not have), and the dialog listing the versions found and saving the choice. `RolandConfig.ManualDefault*` and `RolandConfig.ASavedFirmware*`: **Manual / default** saves no version even after another was looked at, a saved version whose program ROM has gone is shown as unavailable and cannot be accepted, a saved version name the model does not have gets the advice to choose and keeps it after a scan and after Enter, and a saved version outside the scan folder stays chosen and is still checked at **OK** |
 | `DeviceRom.*` | yes | The device on the real core: a guest note on both boards, a SysEx that changes the sound, All notes off from 86Box, also after a port reset inside a SysEx, a restart in the middle of a message, the other board's program refused |
 
 ## Checked in the running program
@@ -207,6 +263,21 @@ script that drives these runs is kept outside the repository.
 The second run is where the drums that rang on were found. The test song and
 the note patterns had not shown them. The third run is one game with one
 sound driver; other games' drivers were not tried.
+
+The MU50 was run the same way on 2026-12-24, on firmware v1.06: the port
+writes (first note 1,132, the SysEx makes it 16 times quieter, silent after
+the hard reset and at the end) and MS-DOS with MPUPLAY (186.7 s recorded for
+186.7 s emulated, no lost bytes, silent after the demo that left drums
+ringing on the boards before the first fix was widened; loudness correlation
+with the core alone 0.994). DOOM II was not run on it. In the settings, on
+the hidden display, a scan of a folder with all four program ROMs listed
+the MU50 with four firmware versions; v1.05 was chosen and saved, and the
+machine went on with it without a message. **Manual / default** then saved an
+empty `rom_revision`. With `rom_revision = v1.03` written into the file by
+hand, the start gave the message that this model has no such firmware; the
+dialog then showed v1.03 as unavailable with **OK** off and the advice to
+choose a version, also after **Scan**, and v1.06 could be chosen and saved
+in its place.
 
 The settings were operated the same day in a normal build with its window on
 a display that is not shown (gamescope's headless mode), with mouse and
@@ -241,6 +312,7 @@ unavailable in the window; the tests hold the scan open for that.
   fades was not measured.
 - The effects and all other sound generation are MAME's SWP00 model, with the
   two fixes above.
+- The MU50 has no panel and no battery yet; see its section above.
 - One CPU per machine and 16-bit big-endian buses only in `compat/`. The
   MU90 and MU100 would need more: their sound chip is a processor of its own.
 - No save states.

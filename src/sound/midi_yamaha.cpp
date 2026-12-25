@@ -1,5 +1,5 @@
 /*
- * Yamaha DB50XG and DB60XG MIDI outputs. The synthesizer core in yamaha/ runs
+ * Yamaha DB50XG, DB60XG and MU50 MIDI outputs. The synthesizer core in yamaha/ runs
  * the boards' own firmware (BSD-3-Clause, from MAME; see yamaha/README.86Box).
  */
 #include <algorithm>
@@ -35,9 +35,9 @@ using yamaha_roms = std::array<std::vector<uint8_t>, 3>;
 static constexpr int block_frames = xg_synth::SAMPLE_RATE / RENDER_RATE; /* 441 per 10 ms poll */
 
 struct yamaha_t {
-    yamaha_t(const device_t *device, const yamaha_roms &roms)
+    yamaha_t(const device_t *device, const yamaha_roms &roms, int version)
         : device(device)
-        , core(static_cast<xg_model>(device->local), roms)
+        , core(static_cast<xg_model>(device->local), roms, version)
     {
     }
 
@@ -61,9 +61,12 @@ struct yamaha_t {
 
 static yamaha_t *synth;
 
-/* Reads the board's three ROM files. The core checks their content. */
+/* Reads the three ROM files of one firmware version and says which. The core
+   checks their content against that version. Of a model with several
+   versions this takes the one the settings name, or else the newest whose
+   program ROM is there. */
 static yamaha_roms
-yamaha_load_roms(const device_t *device)
+yamaha_load_roms(const device_t *device, int &version)
 {
     const char *folder = device_get_config_string("rom_path");
     const bool  custom = folder && *folder;
@@ -71,12 +74,27 @@ yamaha_load_roms(const device_t *device)
     if (prefix.back() != '/' && prefix.back() != '\\')
         prefix += '/';
 
-    yamaha_roms roms;
-    const auto  files = xg_rom_files(static_cast<xg_model>(device->local));
-    for (size_t i = 0; i < files.size(); i++) {
-        const auto path = prefix + files[i].name;
-        std::unique_ptr<FILE, int (*)(FILE *)> file(
+    const auto open = [&](const char *name) {
+        const auto path = prefix + name;
+        return std::unique_ptr<FILE, int (*)(FILE *)>(
             custom ? plat_fopen(path.c_str(), "rb") : rom_fopen(path.c_str(), (char *) "rb"), fclose);
+    };
+
+    const auto        model  = static_cast<xg_model>(device->local);
+    const std::string wanted = device_get_config_string("rom_revision");
+    version = -1;
+    for (int v = 0; v < xg_versions(model) && version < 0; v++)
+        if (wanted.empty() ? bool(open(xg_rom_files(model, v)[0].name)) : wanted == xg_version_name(model, v))
+            version = v;
+    /* A name this model does not have must not turn into some other firmware. */
+    if (version < 0 && !wanted.empty())
+        throw std::runtime_error("The settings name firmware \"" + wanted + "\", which this model does not have");
+    version = std::max(version, 0); /* no program ROM at all: the newest is the one to ask for */
+
+    yamaha_roms roms;
+    const auto  files = xg_rom_files(model, version);
+    for (size_t i = 0; i < files.size(); i++) {
+        const auto file = open(files[i].name);
         if (!file)
             throw std::runtime_error(std::string("Could not open ") + files[i].name);
         /* One byte more than expected, so that a file that is too long fails the check. */
@@ -287,8 +305,10 @@ static void *
 yamaha_init(const device_t *device)
 {
     try {
-        /* Loads and checks the ROMs and runs the firmware's start-up, about 0.1 s. */
-        auto dev = std::make_unique<yamaha_t>(device, yamaha_load_roms(device));
+        /* Loads and checks the ROMs and runs the firmware's start-up: about 0.1 s, or 0.4 s for the MU50. */
+        int        version;
+        const auto roms = yamaha_load_roms(device, version);
+        auto       dev  = std::make_unique<yamaha_t>(device, roms, version);
 
         auto *midi = static_cast<midi_device_t *>(calloc(1, sizeof(midi_device_t)));
         if (!midi)
@@ -304,8 +324,16 @@ yamaha_init(const device_t *device)
         midi_out_init(midi);
         return synth;
     } catch (const std::exception &error) {
-        const auto files = xg_rom_files(static_cast<xg_model>(device->local));
-        yamaha_error(device, std::string(error.what()) + ".\n\nThe " + device->name + " needs " + files[0].name + ", "
+        const auto  model   = static_cast<xg_model>(device->local);
+        const auto  files   = xg_rom_files(model);
+        std::string program = files[0].name;
+        if (xg_versions(model) > 1) {
+            program = "a program ROM (";
+            for (int v = 0; v < xg_versions(model); v++)
+                program += std::string(v ? ", " : "") + xg_rom_files(model, v)[0].name + " for " + xg_version_name(model, v);
+            program += ")";
+        }
+        yamaha_error(device, std::string(error.what()) + ".\n\nThe " + device->name + " needs " + program + ", "
                              + files[1].name + " and " + files[2].name + ". Put them in sound/yamaha/"
                              + device->internal_name + " under the 86Box ROM folder, or choose their folder in the MIDI output settings.");
         return nullptr;
@@ -321,6 +349,8 @@ yamaha_close(void *priv)
 
 static const device_config_t yamaha_config[] = {
     { .name = "rom_path", .description = "ROM folder", .type = CONFIG_DIRNAME, .default_string = "" },
+    /* A firmware version's name, for a model that has several. Empty: the newest in the folder. */
+    { .name = "rom_revision", .description = "Firmware", .type = CONFIG_STRING, .default_string = "" },
     { .name = "", .description = "", .type = CONFIG_END }
 };
 
@@ -333,21 +363,25 @@ yamaha_device(const char *name, const char *id, uintptr_t model)
 
 extern const device_t db50xg_device = yamaha_device("Yamaha DB50XG", "db50xg", (uintptr_t) xg_model::db50xg);
 extern const device_t db60xg_device = yamaha_device("Yamaha DB60XG", "db60xg", (uintptr_t) xg_model::db60xg);
+extern const device_t mu50_device   = yamaha_device("Yamaha MU50", "mu50", (uintptr_t) xg_model::mu50);
 
-/* The files of both boards, for the ROM scan of the settings. */
+/* The files of every model and firmware version, for the ROM scan of the settings. */
 std::vector<RolandRomSet>
 yamaha_rom_sets()
 {
     std::vector<RolandRomSet> result;
-    for (const auto *device : { &db50xg_device, &db60xg_device }) {
-        RolandRomSet set { device->internal_name, "", {} };
-        for (const auto &file : xg_rom_files(static_cast<xg_model>(device->local))) {
-            RolandRomSet::Chip chip { file.name, file.size, {} };
-            for (size_t i = 0; i < chip.sha256.size(); i++)
-                sscanf(file.sha256 + i * 2, "%2hhx", &chip.sha256[i]);
-            set.chips.push_back(chip);
+    for (const auto *device : { &db50xg_device, &db60xg_device, &mu50_device }) {
+        const auto model = static_cast<xg_model>(device->local);
+        for (int version = 0; version < xg_versions(model); version++) {
+            RolandRomSet set { device->internal_name, xg_version_name(model, version), {} };
+            for (const auto &file : xg_rom_files(model, version)) {
+                RolandRomSet::Chip chip { file.name, file.size, {} };
+                for (size_t i = 0; i < chip.sha256.size(); i++)
+                    sscanf(file.sha256 + i * 2, "%2hhx", &chip.sha256[i]);
+                set.chips.push_back(chip);
+            }
+            result.push_back(std::move(set));
         }
-        result.push_back(std::move(set));
     }
     return result;
 }

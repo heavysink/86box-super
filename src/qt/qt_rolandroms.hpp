@@ -15,7 +15,9 @@ struct Match {
 
     QString control, pcm, controlB; // Older MT-32 control ROMs can be split across two chips.
     bool isMunt() const { return device.startsWith("mt32") || device.startsWith("cm32"); }
-    bool storesRevision() const { return isMunt() || device == "scc1" || device == "88emu"; }
+    bool storesRevision() const { return isMunt() || device == "scc1" || device == "88emu" || revisionPicksFiles(); }
+    // The MU50's firmware versions can share a folder: the revision says which program ROM the device loads.
+    bool revisionPicksFiles() const { return device == "mu50"; }
     QString pathError() const;
     bool verifyMunt() const;
     bool verifyNative(const std::vector<RolandRomSet> &sets) const; // a set scan() found: is it still in its folder?

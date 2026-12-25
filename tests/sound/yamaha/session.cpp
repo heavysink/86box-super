@@ -17,13 +17,15 @@ xg_model xg_model_named(const std::string &name)
 		return xg_model::db50xg;
 	if (name == "db60xg")
 		return xg_model::db60xg;
+	if (name == "mu50")
+		return xg_model::mu50;
 	throw std::runtime_error("unknown model " + name);
 }
 
-xg_rom_images xg_load_roms(const std::string &dir, xg_model model)
+xg_rom_images xg_load_roms(const std::string &dir, xg_model model, int version)
 {
 	xg_rom_images roms;
-	const auto files = xg_rom_files(model);
+	const auto files = xg_rom_files(model, version);
 	for (std::size_t i = 0; i < files.size(); i++) {
 		const std::string path = dir + "/" + files[i].name;
 		std::ifstream in(path, std::ios::binary);
@@ -37,8 +39,8 @@ xg_rom_images xg_load_roms(const std::string &dir, xg_model model)
 	return roms;
 }
 
-xg_session::xg_session(xg_model model, const xg_rom_images &roms, const std::vector<u8> &midi_file, int fixes) :
-	m_core(model, roms, fixes),
+xg_session::xg_session(xg_model model, const xg_rom_images &roms, const std::vector<u8> &midi_file, int fixes, int version) :
+	m_core(model, roms, fixes, version),
 	m_player(m_core.machine(), m_core.midi())
 {
 	if (!midi_file.empty())

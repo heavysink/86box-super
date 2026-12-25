@@ -267,7 +267,8 @@ Config::add(int id, Match match, bool scanned)
     c.firmware = version(out.device, match);
     if (c.manual) {
         match.folder = manualFolders.value(qMakePair(id, match.model));
-        if (match.folder != out.current.folder)
+        // Where the revision picks the files, "default" names none: the device takes the newest in the folder.
+        if (match.folder != out.current.folder || match.revisionPicksFiles())
             match.revision.clear();
         c.firmware = tr("Manual / default");
     } else if (c.firmware.isEmpty())
@@ -330,6 +331,17 @@ Config::rebuild()
                 add(it.key(), choice, false);
             }
         } else {
+            // A saved firmware version that this scan did not find: it stays a choice of its own, and is checked.
+            if (!found && saved.revisionPicksFiles() && !saved.revision.isEmpty()) {
+                add(it.key(), saved, true);
+                // A version name the model does not have (a settings file edited by hand): no scan can find it.
+                const bool known = std::any_of(native.begin(), native.end(), [&](const RolandRomSet &set) {
+                    return saved.device == set.device && saved.revision == set.name;
+                });
+                if (choices.last().reason.isEmpty() && !saved.verifyNative(native))
+                    choices.last().reason = known ? tr("These ROMs have changed or are missing. Scan again.")
+                                                  : tr("Choose an available firmware version or Manual / default.");
+            }
             if (!found || !saved.isMunt())
                 add(it.key(), saved, false);
             if (!saved.control.isEmpty())
@@ -558,7 +570,7 @@ Config::accept()
     if (selected.match.isMunt() && !selected.match.control.isEmpty() && !selected.match.verifyMunt())
         selected.reason = tr("These Munt ROMs have changed or are missing. Scan again.");
     // A set from an earlier scan. The device checks it too, but only after the settings are saved.
-    else if (selected.found && !selected.match.verifyNative(native))
+    else if (selected.found && selected.reason.isEmpty() && !selected.match.verifyNative(native))
         selected.reason = tr("These ROMs have changed or are missing. Scan again.");
     // The user asked for this set. The scan that follows must not put another choice in its place.
     keepSelection |= !selected.reason.isEmpty();

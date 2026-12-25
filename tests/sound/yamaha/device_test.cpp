@@ -20,6 +20,7 @@
 namespace {
 std::map<std::string, std::vector<uint8_t>> rom_files; // what rom_fopen finds below roms/sound/yamaha/
 std::string rom_folder;                                // the device's "ROM folder" setting
+std::string rom_revision;                              // and its "Firmware" setting
 int output_rate, output_samples, audio_buffers;
 std::vector<int16_t> audio; // every block given to the mixer
 int error_count, overflow_count;
@@ -34,7 +35,7 @@ int            device_available(const device_t *) { return 1; }
 void           device_close(const device_t *) { abort(); }
 const char    *device_get_internal_name(const device_t *dev) { return dev->internal_name; }
 void          *device_add(const device_t *) { return nullptr; }
-const char    *device_get_config_string(const char *name) { return !strcmp(name, "rom_path") ? rom_folder.c_str() : nullptr; }
+const char    *device_get_config_string(const char *name) { return !strcmp(name, "rom_path") ? rom_folder.c_str() : !strcmp(name, "rom_revision") ? rom_revision.c_str() : ""; }
 void           sound_output_init(void) { abort(); }
 void           sound_output_close(void) { abort(); }
 uint32_t       plat_get_ticks(void) { return 0; }
@@ -115,6 +116,7 @@ protected:
         timer_cb_active   = 0;
         next_poll         = 10000;
         rom_folder.clear();
+        rom_revision.clear();
         rom_files.clear();
         output_rate = output_samples = audio_buffers = 0;
         audio.clear();
@@ -190,6 +192,8 @@ struct stand_in {
     std::vector<size_t>  byte_frames;
     size_t               frames = 0;
     size_t               space  = 1 << 20; // how many more bytes midi_in() takes
+    int                  program = -1;     // the first byte of the program ROM it was given
+    int                  version = -1;     // and the firmware version it was told that is
     std::string          error;                          // what error() says
 };
 stand_in fake;
@@ -201,25 +205,39 @@ constexpr char wave1[]     = "11111111111111111111111111111111111111111111111111
 constexpr char wave2[]     = "2222222222222222222222222222222222222222222222222222222222222222";
 constexpr xg_rom_file db50xg_files[3] = { { "xr253a0.ic7", 8, program50 }, { "xq730b0.ic9", 16, wave1 }, { "xq731b0.ic10", 16, wave2 } };
 constexpr xg_rom_file db60xg_files[3] = { { "xr560b0.ic7", 8, program60 }, { "xq730b0.ic9", 16, wave1 }, { "xq731b0.ic10", 16, wave2 } };
+// Three firmware versions of the MU50, newest first.
+constexpr const char *mu50_versions[] = { "v1.06", "v1.05", "v1.04" };
+constexpr xg_rom_file mu50_files[3][3] = {
+    { { "Yamaha MU50 (1.06) [27C4096].bin", 8, program60 }, { "xq057c0.ic18", 16, wave1 }, { "xq058c0.ic19", 16, wave2 } },
+    { { "xr174c0.ic7", 8, program50 }, { "xq057c0.ic18", 16, wave1 }, { "xq058c0.ic19", 16, wave2 } },
+    { { "yamaha_mu50.bin", 8, wave1 }, { "xq057c0.ic18", 16, wave1 }, { "xq058c0.ic19", 16, wave2 } },
+};
 
 } // namespace
 
 struct xg_synth::impl { };
 
+int         xg_versions(xg_model model) { return model == xg_model::mu50 ? 3 : 1; }
+const char *xg_version_name(xg_model model, int version) { return model == xg_model::mu50 ? mu50_versions[version] : ""; }
+
 std::span<const xg_rom_file, 3>
-xg_rom_files(xg_model model)
+xg_rom_files(xg_model model, int version)
 {
+    if (model == xg_model::mu50)
+        return mu50_files[version];
     return model == xg_model::db60xg ? db60xg_files : db50xg_files;
 }
 
-xg_synth::xg_synth(xg_model model, const std::array<std::vector<std::uint8_t>, 3> &roms)
+xg_synth::xg_synth(xg_model model, const std::array<std::vector<std::uint8_t>, 3> &roms, int version)
 {
-    const auto files = xg_rom_files(model);
+    const auto files = xg_rom_files(model, version);
     for (size_t i = 0; i < files.size(); i++)
         if (roms[i].size() != files[i].size)
             throw std::runtime_error(std::string(files[i].name) + " is not the expected ROM file");
-    fake       = {};
-    fake.model = model;
+    fake         = {};
+    fake.model   = model;
+    fake.program = roms[0][0];
+    fake.version = version;
     ++fake.created;
 }
 xg_synth::~xg_synth() = default;
@@ -289,11 +307,22 @@ protected:
 // and hash must reach them as the core has them.
 TEST_F(Device, ListsBothBoardsFilesForTheRomScan)
 {
-    const auto sets = yamaha_rom_sets();
-    ASSERT_EQ(sets.size(), 2u);
+    auto sets = yamaha_rom_sets();
+    ASSERT_EQ(sets.size(), 5u);
+    // One set for each firmware version of the MU50, named by the version.
+    for (int version = 0; version < 3; version++) {
+        const auto &set = sets[2 + version];
+        EXPECT_STREQ(set.device, "mu50");
+        EXPECT_STREQ(set.name, mu50_versions[version]);
+        ASSERT_EQ(set.chips.size(), 3u);
+        EXPECT_STREQ(set.chips[0].filename, mu50_files[version][0].name);
+        EXPECT_STREQ(set.chips[2].filename, "xq058c0.ic19");
+    }
+    sets.resize(2);
     EXPECT_STREQ(sets[0].device, "db50xg");
     EXPECT_STREQ(sets[1].device, "db60xg");
     for (const auto &set : sets) {
+        EXPECT_STREQ(set.name, "");
         ASSERT_EQ(set.chips.size(), 3u);
         EXPECT_STREQ(set.chips[1].filename, "xq730b0.ic9");
         EXPECT_STREQ(set.chips[2].filename, "xq731b0.ic10");
@@ -588,6 +617,77 @@ TEST_F(Device, MissingRomsAreNamedAndNothingStarts)
     EXPECT_EQ(fake.created, 0);
 }
 
+// The MU50 has several firmware versions, each with a program ROM of its own
+// name, and one folder may hold more than one of them.
+TEST_F(Device, TheMu50TakesTheFirmwareTheSettingsNameOrElseTheNewestThere)
+{
+    const auto put = [](const char *name, uint8_t mark) { rom_files[std::string("mu50/") + name].assign(8, mark); };
+    rom_files["mu50/xq057c0.ic18"].assign(16, 0);
+    rom_files["mu50/xq058c0.ic19"].assign(16, 0);
+    put("xr174c0.ic7", 5);
+    put("yamaha_mu50.bin", 4);
+
+    ASSERT_TRUE(Start(mu50_device)) << last_error;
+    EXPECT_EQ(int(fake.model), int(xg_model::mu50));
+    EXPECT_EQ(fake.program, 5) << "v1.05 is the newest of the two";
+    EXPECT_EQ(fake.version, 1) << "and the core is told so, to check the file against that version";
+    Stop();
+    rom_revision = "v1.04";
+    ASSERT_TRUE(Start(mu50_device)) << last_error;
+    EXPECT_EQ(fake.program, 4);
+    EXPECT_EQ(fake.version, 2);
+    Stop();
+    put("Yamaha MU50 (1.06) [27C4096].bin", 6);
+    ASSERT_TRUE(Start(mu50_device)) << last_error;
+    EXPECT_EQ(fake.program, 4) << "a newer file in the folder does not override the setting";
+    Stop();
+    rom_revision.clear();
+    ASSERT_TRUE(Start(mu50_device)) << last_error;
+    EXPECT_EQ(fake.program, 6);
+    EXPECT_EQ(fake.version, 0);
+    Stop();
+    EXPECT_EQ(error_count, 0) << last_error;
+
+    // The version the settings name is not there: no other one is taken in its place.
+    rom_files.erase("mu50/yamaha_mu50.bin");
+    rom_revision = "v1.04";
+    EXPECT_FALSE(Start(mu50_device));
+    EXPECT_EQ(error_count, 1);
+    EXPECT_NE(last_error.find("Could not open yamaha_mu50.bin"), std::string::npos) << last_error;
+    EXPECT_NE(last_error.find("needs a program ROM (Yamaha MU50 (1.06) [27C4096].bin for v1.06, xr174c0.ic7 for v1.05, yamaha_mu50.bin for v1.04), "
+                              "xq057c0.ic18 and xq058c0.ic19"),
+              std::string::npos)
+        << last_error;
+    EXPECT_NE(last_error.find("sound/yamaha/mu50 under the 86Box ROM folder"), std::string::npos) << last_error;
+
+    // No program ROM at all: the newest is the one asked for.
+    rom_revision.clear();
+    rom_files.erase("mu50/xr174c0.ic7");
+    rom_files.erase("mu50/Yamaha MU50 (1.06) [27C4096].bin");
+    EXPECT_FALSE(Start(mu50_device));
+    EXPECT_NE(last_error.find("Could not open Yamaha MU50 (1.06) [27C4096].bin"), std::string::npos) << last_error;
+}
+
+// A version name the model does not have, for example after an edit of the
+// settings file by hand, must not turn into some other firmware.
+TEST_F(Device, AnUnknownFirmwareNameIsRefused)
+{
+    for (const auto *name : { "Yamaha MU50 (1.06) [27C4096].bin", "xr174c0.ic7", "yamaha_mu50.bin" })
+        rom_files[std::string("mu50/") + name].assign(8, 0);
+    rom_files["mu50/xq057c0.ic18"].assign(16, 0);
+    rom_files["mu50/xq058c0.ic19"].assign(16, 0);
+    rom_revision = "v1.03";
+    EXPECT_FALSE(Start(mu50_device));
+    EXPECT_EQ(fake.created, 0);
+    EXPECT_EQ(error_count, 1);
+    EXPECT_NE(last_error.find("v1.03"), std::string::npos) << last_error;
+    EXPECT_NE(last_error.find("xr174c0.ic7 for v1.05"), std::string::npos) << last_error;
+    Stop();
+    // The boards have one firmware and no name for it.
+    EXPECT_FALSE(Start(db50xg_device));
+    EXPECT_EQ(fake.created, 0);
+}
+
 TEST_F(Device, AWrongRomIsNamedAndNothingStarts)
 {
     rom_files["db50xg/xq731b0.ic10"].push_back(0); // one byte too long
@@ -725,6 +825,69 @@ TEST_F(DeviceRom, AGuestNotePlaysAndEndsOnBothBoards)
         Stop();
         DeviceTest::SetUp();
     }
+}
+
+// The MU50 takes 8 s of its own time to start. With no version named it runs
+// the newest firmware in the folder. A library need not have every version.
+TEST_F(DeviceRom, TheMu50PlaysAGuestNoteOnEachFirmware)
+{
+    // A version is there with all three of its files: the wave ROMs can be missing too.
+    const std::string        folder = std::string(getenv("YAMAHA_ROM_DIR")) + "/mu50/";
+    std::vector<std::string> revisions;
+    for (int version = 0; version < xg_versions(xg_model::mu50); version++) {
+        const auto files = xg_rom_files(xg_model::mu50, version);
+        if (std::all_of(files.begin(), files.end(), [&](const xg_rom_file &file) { return std::filesystem::exists(folder + file.name); }))
+            revisions.push_back(xg_version_name(xg_model::mu50, version));
+    }
+    if (revisions.empty())
+        GTEST_SKIP() << "YAMAHA_ROM_DIR/mu50 has no complete firmware version of the MU50";
+    revisions.push_back(""); // no version named
+    for (const std::string &revision : revisions) {
+        SCOPED_TRACE(revision);
+        rom_revision = revision;
+        ASSERT_TRUE(StartWithRoms(mu50_device)) << last_error;
+        Advance(100000);
+        EXPECT_EQ(Peak(0, Now()), 0) << "silent until the guest plays";
+        EXPECT_GT(NotePeak(), 200);
+        Advance(4000000);
+        EXPECT_EQ(Peak(Now() - 1, Now()), 0) << "the released note has ended";
+        EXPECT_EQ(error_count, 0) << last_error;
+        Stop();
+        DeviceTest::SetUp();
+    }
+}
+
+// A file can be replaced after the settings chose it. The MU50 must then not
+// run a firmware other than the one the settings, or the file's name, say.
+TEST_F(DeviceRom, TheMu50RefusesAnotherVersionsProgramUnderTheChosenName)
+{
+    namespace fs = std::filesystem;
+    const fs::path roms = fs::path(getenv("YAMAHA_ROM_DIR")) / "mu50";
+    for (const auto *name : { "yamaha_mu50.bin", "xq057c0.ic18", "xq058c0.ic19" })
+        if (!fs::exists(roms / name))
+            GTEST_SKIP() << "YAMAHA_ROM_DIR/mu50 has no " << name;
+    const fs::path mixed = fs::temp_directory_path() / ("yamaha-mu50-mixed-" + std::to_string(getpid()));
+    fs::create_directories(mixed);
+    fs::copy_file(roms / "yamaha_mu50.bin", mixed / "xr174c0.ic7", fs::copy_options::overwrite_existing); // v1.04 as v1.05
+    fs::copy_file(roms / "xq057c0.ic18", mixed / "xq057c0.ic18", fs::copy_options::overwrite_existing);
+    fs::copy_file(roms / "xq058c0.ic19", mixed / "xq058c0.ic19", fs::copy_options::overwrite_existing);
+    rom_folder = mixed.string();
+    for (const char *revision : { "v1.05", "" }) {
+        SCOPED_TRACE(revision);
+        rom_revision = revision;
+        EXPECT_FALSE(Start(mu50_device));
+        EXPECT_NE(last_error.find("xr174c0.ic7 is not the expected ROM file"), std::string::npos) << last_error;
+        Stop();
+    }
+    // Under its own name the same file is v1.04, pinned or not.
+    fs::rename(mixed / "xr174c0.ic7", mixed / "yamaha_mu50.bin");
+    for (const char *revision : { "v1.04", "" }) {
+        SCOPED_TRACE(revision);
+        rom_revision = revision;
+        EXPECT_TRUE(Start(mu50_device)) << last_error;
+        Stop();
+    }
+    fs::remove_all(mixed);
 }
 
 // XG master volume, a parameter change by System Exclusive.

@@ -4,6 +4,8 @@
 // these tests are skipped.
 #include <gtest/gtest.h>
 
+#include <filesystem>
+
 #include "session.h"
 
 struct xg_synth_test_access {
@@ -14,9 +16,36 @@ namespace {
 
 constexpr int RATE = 44100;
 
-xg_rom_images roms_of(xg_model model)
+const char *folder_of(xg_model model)
 {
-	return xg_load_roms(std::string(getenv("YAMAHA_ROM_DIR")) + (model == xg_model::db60xg ? "/db60xg" : "/db50xg"), model);
+	return model == xg_model::mu50 ? "mu50" : model == xg_model::db60xg ? "db60xg" : "db50xg";
+}
+
+xg_rom_images roms_of(xg_model model, int version = 0)
+{
+	return xg_load_roms(std::string(getenv("YAMAHA_ROM_DIR")) + "/" + folder_of(model), model, version);
+}
+
+// Whether the three files of one firmware version are there. A ROM library
+// need not have the MU50, nor all of its versions: MAME's set has three of the four.
+bool has_roms(xg_model model, int version = 0)
+{
+	if (!getenv("YAMAHA_ROM_DIR"))
+		return false;
+	for (const xg_rom_file &file : xg_rom_files(model, version))
+		if (!std::filesystem::exists(std::string(getenv("YAMAHA_ROM_DIR")) + "/" + folder_of(model) + "/" + file.name))
+			return false;
+	return true;
+}
+
+// The firmware versions of a model that are there, newest first.
+std::vector<int> installed(xg_model model)
+{
+	std::vector<int> versions;
+	for (int version = 0; version < xg_versions(model); version++)
+		if (has_roms(model, version))
+			versions.push_back(version);
+	return versions;
 }
 
 class WithRoms : public testing::Test {
@@ -32,9 +61,9 @@ protected:
 //  the reference arrangement: a MIDI file, compared with MAME
 // ======================================================================
 
-std::vector<s16> play(xg_model model, const char *midi, double seconds, int fixes)
+std::vector<s16> play(xg_model model, const char *midi, double seconds, int fixes, int version = 0)
 {
-	xg_session session(model, roms_of(model), xg_read_file(std::string(TEST_DATA_DIR) + "/" + midi + ".mid"), fixes);
+	xg_session session(model, roms_of(model, version), xg_read_file(std::string(TEST_DATA_DIR) + "/" + midi + ".mid"), fixes, version);
 	std::vector<s16> pcm;
 	session.render_until(seconds, pcm);
 	return pcm;
@@ -67,6 +96,7 @@ struct run {
 	u64 fixed; // fingerprint of this program's output with both fixes, as reviewed on 2026-12-24
 	// note patterns only: 16 single notes, the first at 19 s
 	double step = 0, hold = 0;
+	int version = 0; // of the firmware; 0 is the newest
 };
 
 const run runs[] = {
@@ -80,21 +110,31 @@ const run runs[] = {
 	{ xg_model::db60xg, "strings-short", 28, 0x7b20414cd8ab7cef, 0x9771fce658e56420, 0.25, 0.24 },
 	{ xg_model::db60xg, "flute-long", 40, 0x97b130bf4346d5f8, 0xb768a207d3008983, 1.0, 0.9 },
 	{ xg_model::db60xg, "flute-short", 28, 0xd998ef5059d1fa22, 0x93cc4a806c552f06, 0.25, 0.24 },
+	// The MU50, from empty battery RAM. v1.06 is not in MAME 0.289's list: its recordings are of "mu50 -bios bios0"
+	// with the v1.06 program under that version's file name. Then the song on bios0, bios1 and bios2.
+	{ xg_model::mu50, "song", 33, 0xdfce70b2ef7bcca9, 0x4b782ef86d065cea },
+	{ xg_model::mu50, "strings-long", 40, 0x496fa4b2cf06b5d7, 0xfd160657f2bf7cc2, 1.0, 0.9 },
+	{ xg_model::mu50, "strings-short", 28, 0xba3623c4187ecae0, 0x4891aff6e834936f, 0.25, 0.24 },
+	{ xg_model::mu50, "flute-long", 40, 0x2055a312ce360a8a, 0x0b15ddf65c8bfc1d, 1.0, 0.9 },
+	{ xg_model::mu50, "flute-short", 28, 0xe359bb93b75ed0d6, 0x97718fc83815ca27, 0.25, 0.24 },
+	{ xg_model::mu50, "song", 33, 0x73c32798ed6d3a2a, 0xe0ba358a0f374a9a, 0, 0, 1 },
+	{ xg_model::mu50, "song", 33, 0x8e04e74c3ae35566, 0x70cefb92c4d2be37, 0, 0, 2 },
+	{ xg_model::mu50, "song", 33, 0x720b10826f23c478, 0xaff330868ddb845c, 0, 0, 3 },
 };
 
 class Board : public testing::TestWithParam<run> {
 protected:
 	void SetUp() override
 	{
-		if (!getenv("YAMAHA_ROM_DIR"))
-			GTEST_SKIP() << "Set YAMAHA_ROM_DIR to the parent of db50xg/ and db60xg/";
+		if (!has_roms(GetParam().model, GetParam().version))
+			GTEST_SKIP() << "Set YAMAHA_ROM_DIR to the parent of db50xg/, db60xg/ and mu50/; this firmware version is not there";
 	}
 };
 
 TEST_P(Board, WithoutFixesMatchesMameSampleForSample)
 {
 	const run &r = GetParam();
-	const std::vector<s16> pcm = play(r.model, r.midi, r.seconds, 0);
+	const std::vector<s16> pcm = play(r.model, r.midi, r.seconds, 0, r.version);
 	EXPECT_EQ(pcm.size(), std::size_t(r.seconds * RATE + 1) * 2);
 	EXPECT_EQ(fingerprint(pcm), r.mame) << "0x" << std::hex << fingerprint(pcm);
 }
@@ -105,15 +145,15 @@ TEST_P(Board, WithoutFixesMatchesMameSampleForSample)
 TEST_P(Board, WithFixesSoundsAsReviewed)
 {
 	const run &r = GetParam();
-	const std::vector<s16> pcm = play(r.model, r.midi, r.seconds, 3);
+	const std::vector<s16> pcm = play(r.model, r.midi, r.seconds, 3, r.version);
 	EXPECT_EQ(fingerprint(pcm), r.fixed) << "0x" << std::hex << fingerprint(pcm);
 }
 
 TEST_P(Board, WithFixesEveryNoteSoundsAndEnds)
 {
 	const run &r = GetParam();
-	const std::vector<s16> plain = play(r.model, r.midi, r.seconds, 0);
-	const std::vector<s16> fixed = play(r.model, r.midi, r.seconds, 3);
+	const std::vector<s16> plain = play(r.model, r.midi, r.seconds, 0, r.version);
+	const std::vector<s16> fixed = play(r.model, r.midi, r.seconds, 3, r.version);
 
 	if (r.step == 0) {
 		// the song: its last MIDI event is at 30 s; one second later all must be quiet
@@ -139,8 +179,14 @@ TEST_P(Board, WithFixesEveryNoteSoundsAndEnds)
 }
 
 INSTANTIATE_TEST_SUITE_P(Runs, Board, testing::ValuesIn(runs), [](const testing::TestParamInfo<run> &info) {
-	std::string name = std::string(info.param.model == xg_model::db60xg ? "db60xg_" : "db50xg_") + info.param.midi;
-	std::replace(name.begin(), name.end(), '-', '_');
+	const run &r = info.param;
+	std::string name = folder_of(r.model);
+	if (*xg_version_name(r.model, r.version))
+		name += std::string("_") + xg_version_name(r.model, r.version);
+	name += std::string("_") + r.midi;
+	for (char &c : name)
+		if (c == '-' || c == '.')
+			c = '_';
 	return name;
 });
 
@@ -191,8 +237,11 @@ int peak(const std::vector<s16> &pcm)
 
 TEST_F(Synth, PlaysAndReleasesALiveNote)
 {
-	for (xg_model model : { xg_model::db50xg, xg_model::db60xg }) {
-		xg_synth synth(model, roms_of(model));
+	for (xg_model model : { xg_model::db50xg, xg_model::db60xg, xg_model::mu50 }) {
+		if (installed(model).empty())
+			continue;
+		const int version = installed(model).front();
+		xg_synth synth(model, roms_of(model, version), version);
 		EXPECT_EQ(peak(render(synth, 441)), 0) << "nothing sounds after start-up";
 		send(synth, { 0x90, 0x3c, 0x64 });
 		EXPECT_GT(peak(render(synth, RATE / 2)), 200);
@@ -238,7 +287,7 @@ TEST_F(Synth, FirmwareReceivesEveryByteInOrder)
 	for (xg_model model : { xg_model::db50xg, xg_model::db60xg }) {
 		xg_synth synth(model, roms_of(model));
 		std::vector<u8> received;
-		xg_synth_test_access::core(synth).board().cpu().space(AS_PROGRAM).set_read_tap(0xffffb5, 0xffffb5, [&](offs_t, u8 data) { received.push_back(data); });
+		xg_synth_test_access::core(synth).cpu().space(AS_PROGRAM).set_read_tap(0xffffb5, 0xffffb5, [&](offs_t, u8 data) { received.push_back(data); });
 
 		std::vector<u8> sent = { 0xf0, 0x43, 0x10, 0x4c, 0x00, 0x00, 0x7e, 0x00, 0xf7 }; // XG reset
 		for (u8 byte : sent)
@@ -263,7 +312,7 @@ TEST_F(Synth, FirmwareHasEachPacedByteAThirdOfAMillisecondLater)
 		xg_core core(model, roms_of(model));
 		std::vector<attotime> sends, reads;
 		std::vector<u8> sent, received;
-		core.board().cpu().space(AS_PROGRAM).set_read_tap(0xffffb5, 0xffffb5, [&](offs_t, u8 data) {
+		core.cpu().space(AS_PROGRAM).set_read_tap(0xffffb5, 0xffffb5, [&](offs_t, u8 data) {
 			reads.push_back(core.machine().time());
 			received.push_back(data);
 		});
@@ -328,9 +377,9 @@ TEST_F(Synth, SameSoundWhateverTheBlockSizes)
 
 TEST_F(Synth, RefusesRomsOfTheWrongBoardOrInTheWrongOrder)
 {
-	const auto refused = [](xg_model model, const xg_rom_images &roms) -> std::string {
+	const auto refused = [](xg_model model, const xg_rom_images &roms, int version = 0) -> std::string {
 		try {
-			xg_synth synth(model, roms);
+			xg_synth synth(model, roms, version);
 		} catch (const std::runtime_error &error) {
 			return error.what();
 		}
@@ -344,6 +393,21 @@ TEST_F(Synth, RefusesRomsOfTheWrongBoardOrInTheWrongOrder)
 	xg_rom_images longer = db50;
 	longer[2].push_back(0);
 	EXPECT_EQ(refused(xg_model::db50xg, longer), "DB50XG: xq731b0.ic10 is not the expected ROM file");
+
+	// The MU50 has several firmware versions. A program ROM passes only as the
+	// version it is, so that the unit never runs another than the one chosen.
+	const std::vector<int> versions = installed(xg_model::mu50);
+	if (versions.size() < 2)
+		return;
+	const int newer = versions[0], older = versions[1];
+	const xg_rom_images mu50 = roms_of(xg_model::mu50, newer);
+	const std::string program = xg_rom_files(xg_model::mu50, newer)[0].name;
+	EXPECT_EQ(refused(xg_model::mu50, roms_of(xg_model::mu50, older), older), "accepted");
+	EXPECT_EQ(refused(xg_model::mu50, roms_of(xg_model::mu50, older), newer), "MU50: " + program + " is not the expected ROM file");
+	EXPECT_EQ(refused(xg_model::mu50, { db50[0], mu50[1], mu50[2] }, newer), "MU50: " + program + " is not the expected ROM file");
+	EXPECT_EQ(refused(xg_model::db50xg, { mu50[0], db50[1], db50[2] }), "DB50XG: xr253a0.ic7 is not the expected ROM file");
+	EXPECT_EQ(refused(xg_model::mu50, { mu50[0], mu50[1], db50[0] }, newer), "MU50: xq058c0.ic19 is not the expected ROM file");
+	EXPECT_EQ(refused(xg_model::mu50, mu50, xg_versions(xg_model::mu50)), "MU50: there is no such firmware version");
 }
 
 TEST_F(Synth, MidiQueueIsBounded)
@@ -362,7 +426,7 @@ TEST_F(Synth, AFailureSilencesTheSynthAndIsReported)
 {
 	xg_synth synth(xg_model::db50xg, roms_of(xg_model::db50xg));
 	send(synth, { 0x90, 0x3c, 0x64 });
-	xg_synth_test_access::core(synth).board().cpu().space(AS_PROGRAM).set_read_tap(0xffffb5, 0xffffb5, [](offs_t, u8) {
+	xg_synth_test_access::core(synth).cpu().space(AS_PROGRAM).set_read_tap(0xffffb5, 0xffffb5, [](offs_t, u8) {
 		throw emu_fatalerror("injected fault");
 	});
 

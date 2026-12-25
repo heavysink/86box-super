@@ -162,6 +162,7 @@ extern const device_t jv880_device;
 #    ifdef USE_YAMAHA
 extern const device_t db50xg_device;
 extern const device_t db60xg_device;
+extern const device_t mu50_device;
 #    endif
 extern const device_t rtmidi_output_device;
 extern const device_t rtmidi_input_device;

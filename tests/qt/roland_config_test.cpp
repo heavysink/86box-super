@@ -23,7 +23,7 @@ const device_config_t mpuOptions[] = {
 const device_config_t pluginOptions[] = {
     { "model", "Model", CONFIG_SELECTION, nullptr, 0, nullptr, {},
       { { "SC-55", 0 }, { "SC-55mkII", 1 }, { "SCC-1A", 3 }, { "SCB-55", 5 },
-        { "VE-GS Pro", 14 }, { "MC-80EX", 29 } } },
+        { "VE-GS Pro", 14 }, { "MT-32 1.x", 18 }, { "MT-32 2.x", 19 }, { "MC-80EX", 29 } } },
     { "output_gain", "Gain", CONFIG_SPINNER, nullptr, 100, nullptr, { 0, 400, 1 } },
     { "", "", CONFIG_END }
 };
@@ -98,6 +98,29 @@ TEST(RolandConfig, HardwareFirstWithExplicitEngineAndStagedGain)
     EXPECT_EQ(Roland::displayName(&munt, -1, {}), "MT-32 (Old) (Munt)");
     const auto clap = device("Sound Canvas", "soundcanvas");
     EXPECT_EQ(Roland::displayName(&clap, 0, {}), "SC-55 (Sound Canvas CLAP)");
+}
+
+TEST(RolandConfig, Mt32RemainsVisibleWithoutPackagedRomsOrAdvancedOptions)
+{
+    QTemporaryDir dir;
+    RolandRoms::ScanCache cache{ dir.path(), { { "sc55", "mk1-v1.21", dir.path() } } };
+    auto outputs = devices;
+    outputs[4].packaged = outputs[5].packaged = false;
+    Roland::Config dialog(nullptr, outputs, 0, dir.path(), cache, {});
+    auto *model = dialog.findChild<QComboBox *>("model");
+    EXPECT_FALSE(dialog.findChild<QCheckBox *>()->isChecked());
+    EXPECT_EQ(model->currentText(), "SC-55");
+    EXPECT_EQ(model->findText("SC-55mkII"), -1);
+    model->setCurrentText("MT-32 (Old)");
+    EXPECT_EQ(dialog.match().model, 18);
+    EXPECT_NE(dialog.findChild<FileField *>("rom_path"), nullptr);
+    model->setCurrentText("MT-32 (New)");
+    EXPECT_EQ(dialog.match().model, 19);
+    EXPECT_EQ(dialog.findChild<QComboBox *>("firmware")->currentText(), "Manual / default");
+
+    outputs[3].models = 0;
+    Roland::Config missing(nullptr, outputs, 0, dir.path(), cache, {});
+    EXPECT_EQ(missing.findChild<QComboBox *>("model")->findText("MT-32 (Old)"), -1);
 }
 
 TEST(RolandConfig, RestoresFixedFirmwareAndRequiresAChoiceForRetiredHardware)

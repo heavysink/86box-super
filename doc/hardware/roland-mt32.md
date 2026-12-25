@@ -22,8 +22,9 @@ Firmware service modes require 88emu.
 
 ## 88emu
 
-With `SOUNDCANVAS=ON`, open **Roland → Configure**, show manual options and choose
-**MT-32 (Old, experimental)** or **MT-32 (New)** with **88emu**. Set **ROM folder** to the parent
+With `SOUNDCANVAS=ON`, open **Roland → Configure** and choose
+**MT-32 (Old)** or **MT-32 (New)**. Select **Manual / default** firmware for
+**88emu**. The old model is experimental. Set **ROM folder** to the parent
 of `mt32old` or `mt32new`. The tested 1.07 set in `mt32old` contains
 `mt32_1.0.7.ic27.bin`, `mt32_1.0.7.ic26.bin`, `r15179857.ic13.bin` and
 `r15449121.ic37.bin`.

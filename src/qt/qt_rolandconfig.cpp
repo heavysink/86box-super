@@ -363,8 +363,12 @@ Config::refresh()
         const auto &c = choices.at(i);
         if (type->currentIndex() != category(c.match))
             continue;
-        if (!advanced->isChecked() && (c.advanced || (ready && i != restored && (c.manual || !c.reason.isEmpty()))))
-            continue;
+        if (!advanced->isChecked()) {
+            // Only Munt can verify MT-32 sets here. Keep the 88emu folder picker accessible.
+            const bool mt32 = c.match.device == "88emu" && (c.match.model == 18 || c.match.model == 19);
+            if (c.advanced || (ready && i != restored && (!c.reason.isEmpty() || (c.manual && !mt32))))
+                continue;
+        }
         visible.append(i);
         if (model->findText(c.model) < 0)
             model->addItem(c.model);

@@ -19,9 +19,6 @@ add_library(nuked_sc55 STATIC
     backend/standard_romsets.cpp
     backend/submcu.cpp
 
-    backend/sha/sha-private.h
-    backend/sha/sha.h
-    backend/sha/sha224-256.c
     backend/decoder2/address_modes.cpp
     backend/decoder2/cache.cpp
     backend/decoder2/disassemble.cpp
@@ -46,3 +43,5 @@ target_include_directories(nuked_sc55 PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/backend
     ${CMAKE_CURRENT_BINARY_DIR}/backend)
 target_compile_features(nuked_sc55 PRIVATE cxx_std_23)
+# backend/sha is built once, in ../CMakeLists.txt, for this and the Yamaha ROM check.
+target_link_libraries(nuked_sc55 PRIVATE rom_sha256)

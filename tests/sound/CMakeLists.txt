@@ -12,6 +12,10 @@ if(BUILD_TESTING AND SCC1)
     gtest_discover_tests(scc1_tests)
 endif()
 
+if(BUILD_TESTING AND YAMAHA)
+    add_subdirectory(yamaha)
+endif()
+
 if(BUILD_TESTING)
     include(../test_ipo.cmake)
     add_executable(io_conflict_tests io_conflict_test.c ../../src/io.c)

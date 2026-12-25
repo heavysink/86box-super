@@ -129,6 +129,10 @@ static const MIDI_OUT_DEVICE midi_out_devices[] = {
     { &sc155mk2_device      },
     { &jv880_device         },
 #endif
+#ifdef USE_YAMAHA
+    { &db50xg_device        },
+    { &db60xg_device        },
+#endif
     { NULL                  }
     // clang-format on
 };

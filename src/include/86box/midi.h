@@ -159,6 +159,10 @@ extern const device_t sc55_device;
 extern const device_t sc155mk2_device;
 extern const device_t jv880_device;
 #    endif
+#    ifdef USE_YAMAHA
+extern const device_t db50xg_device;
+extern const device_t db60xg_device;
+#    endif
 extern const device_t rtmidi_output_device;
 extern const device_t rtmidi_input_device;
 extern const device_t opl4_midi_device;

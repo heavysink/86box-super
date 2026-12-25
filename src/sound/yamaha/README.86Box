@@ -1,0 +1,47 @@
+Yamaha DB50XG / DB60XG synthesizer core for 86Box.
+User and maintenance notes: doc/hardware/yamaha-xg.md
+
+mame/ holds files of MAME 0.289 (tag mame0289, https://github.com/mamedev/mame),
+BSD-3-Clause, see LICENSE. Each file names its copyright holders.
+  mame/cpu/h8/    from src/devices/cpu/h8/    the files an H8/3002 needs
+  mame/sound/     from src/devices/sound/     swp00.cpp, swp00.h
+  mame/emu/       from src/emu/               attotime.cpp, attotime.h
+
+Local changes to MAME's files. Every changed place is marked "86Box:".
+- sound/swp00.cpp, swp00.h: two fixes for notes that never fade or never end.
+  Each chip has its own switch for them (set_hang_fixes), off unless a board
+  turns it on. The decay is started again when a quieter target arrives after
+  it was marked done, and an attacking voice never reports an attenuation
+  above 0x37.
+- cpu/h8/h8.lst: mulxu.w multiplied two u16 as int, which can overflow. One
+  operand is cast to u32.
+- cpu/h8/h8_timer16.cpp, h8_sci.cpp, h8_adc.cpp: five calls of exit() or
+  abort() on unsupported states throw emu_fatalerror instead, so that the
+  device can stop the synthesizer without ending 86Box.
+All other files in mame/ are unchanged.
+
+generated/cpu/h8/h8.hxx and h8h.hxx are the opcode tables that MAME's build
+makes from h8.lst with h8make.py. They are checked in so that building 86Box
+needs no Python. After a change to h8.lst make them again, from this folder:
+  python3 mame/cpu/h8/h8make.py mame/cpu/h8/h8.lst s o generated/cpu/h8/h8.hxx
+  python3 mame/cpu/h8/h8make.py mame/cpu/h8/h8.lst s h generated/cpu/h8/h8h.hxx
+The test Yamaha.H8TablesMatchTheirGenerator fails when they are out of date.
+
+compat/ was written for 86Box, under BSD-3-Clause too so that it can sit beside
+MAME's files. It stands in for the parts of MAME's core that the files above
+use (emu.h): devices, timers and the CPU time slice, a 16-bit big-endian
+memory map and one sound stream per chip. Where timing depends on it, it
+follows MAME's schedule.cpp, diexec.cpp and device.cpp. It has no save
+states, debugger or input ports, and runs one CPU per machine.
+
+board.*, midi_serial.*, xg_core.h and yamaha_xg.* are the board, its MIDI
+input and the interface 86Box uses.
+
+The headers here reuse MAME's names (device_t, emu_timer and others), which
+clash with 86Box's own. 86Box code includes yamaha_xg.h only, and the build
+keeps the other folders private to this library.
+
+The ROM check uses the RFC 6234 SHA-256 code in ../nuked_sc55/backend/sha,
+built once as rom_sha256 for both synthesizers.
+
+Needs C++20 and unsigned __int128, which 86Box's timer.h needs as well.

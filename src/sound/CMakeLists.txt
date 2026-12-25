@@ -298,3 +298,19 @@ if(SCC1)
     target_link_libraries(scc1 PRIVATE nuked_sc55)
     target_link_libraries(86Box scc1 nuked_sc55)
 endif()
+
+if(SCC1 OR YAMAHA)
+    # RFC 6234 SHA-256 for checking synthesizer ROM files. It came with
+    # Nuked-SC55 and stays in its folder; both ROM checks use this one build.
+    add_library(rom_sha256 STATIC nuked_sc55/backend/sha/sha224-256.c)
+    target_include_directories(rom_sha256 PUBLIC nuked_sc55/backend/sha)
+endif()
+
+if(YAMAHA)
+    target_compile_definitions(snd PRIVATE USE_YAMAHA)
+    add_subdirectory(yamaha)
+    add_library(midi_yamaha OBJECT midi_yamaha.cpp)
+    target_compile_definitions(midi_yamaha PRIVATE USE_YAMAHA)
+    target_compile_features(midi_yamaha PRIVATE cxx_std_20)
+    target_link_libraries(86Box midi_yamaha yamaha_xg)
+endif()

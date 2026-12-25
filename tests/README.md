@@ -40,6 +40,24 @@ With either value of `SCC1`, build `io_conflict_tests` and `mpu401_config_tests`
 to check port registration order, remapping and standalone MPU preference
 migration. Run `ctest --test-dir build -R '^(io_conflict|mpu401_config)$' --output-on-failure`.
 
+# Yamaha DB50XG and DB60XG
+
+Build with `BUILD_TESTING=ON` and `YAMAHA=ON`, then run
+`ctest --test-dir build -R '^Yamaha\.' --output-on-failure`.
+Without ROMs the tests cover the stand-in for MAME's core, the two SWP00
+fixes for notes that never fade or never end, the MIDI transmitter, and the
+86Box device on a stand-in for the synthesizer: its timing within a poll,
+message boundaries, a full queue, a port reset, missing ROMs, a failed core
+and a restart.
+Set `YAMAHA_ROM_DIR` to a folder that holds `db50xg/` and `db60xg/`, each with
+the three files of MAME's ROM set, for the tests that run the firmware: the
+output against fingerprints of MAME 0.289's recordings, the note patterns
+that used to hang, a held piano and the drums, and the device on the real
+core.
+`Yamaha.H8TablesMatchTheirGenerator` needs Python 3 and is left out without it.
+See [Yamaha DB50XG and DB60XG](../doc/hardware/yamaha-xg.md) for the ROMs
+and for what was checked against MAME.
+
 # Roland MT-32 and SC-55mkII panels
 
 Build `sc55_panel_tests` for both Qt panels and `mt32_controls_tests` for the

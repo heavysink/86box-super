@@ -1068,10 +1068,10 @@ VMManagerSystem::setupVars()
         auto midi_out_device = QString(audio_config["midi_device"]);
         auto midi_device_int = midi_out_device_get_from_internal_name(midi_out_device.toUtf8().data());
         auto midi_out        = midi_out_device_getdevice(midi_device_int);
-        if (Models::IsRolandOutput(midi_device_int)) {
+        if (const auto brand = Models::MidiOutBrand(midi_device_int); brand != Models::NoBrand) {
             const auto section = getCategory(midi_out->name);
-            midiOutDev = "Roland " + Roland::displayName(midi_out, section.value("model").toInt(),
-                                                       section.value("rom_revision"));
+            midiOutDev = Models::BrandName(brand) + " " + Roland::displayName(midi_out, section.value("model").toInt(),
+                                                                              section.value("rom_revision"));
         } else if (auto midiDevName = QString(midi_out->name); !midiDevName.isEmpty())
             midiOutDev = midiDevName;
     }

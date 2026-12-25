@@ -296,8 +296,25 @@ fileDigest(const QFileInfo &info)
     return hash.result();
 }
 
+// The file the native backend opens for this chip, by size and content.
+static bool
+chipInFolder(const QString &folder, const RolandRomSet::Chip &chip)
+{
+    const QFileInfo file(QDir(folder), chip.filename);
+    return file.size() == qint64(chip.size) && fileDigest(file) == digestOf(chip);
+}
+
+bool
+Match::verifyNative(const std::vector<RolandRomSet> &sets) const
+{
+    return std::any_of(sets.begin(), sets.end(), [&](const RolandRomSet &set) {
+        return device == set.device && revision == set.name &&
+               std::all_of(set.chips.begin(), set.chips.end(), [&](const auto &chip) { return chipInFolder(folder, chip); });
+    });
+}
+
 QList<Match>
-scan(const QString &root, const std::vector<RolandRomSet> &native, const std::vector<PluginChip> &plugin)
+scan(const QString &root, const std::vector<RolandRomSet> &native, const std::vector<PluginChip> &plugin, bool munt)
 {
     if (root.isEmpty() || !QDir(root).exists())
         return {};
@@ -352,7 +369,7 @@ scan(const QString &root, const std::vector<RolandRomSet> &native, const std::ve
 #ifdef USE_MUNT
             // Munt identifies chips by content. Old and new MT-32 controls share the same PCM.
             QString revision;
-            const auto id = identifyMunt(info, &revision);
+            const auto id = munt ? identifyMunt(info, &revision) : QByteArray();
             if (!id.isEmpty()) {
                 const auto file = info.absoluteFilePath();
                 if (!muntFiles.contains(id) || file.size() < muntFiles.value(id).size())
@@ -386,10 +403,7 @@ scan(const QString &root, const std::vector<RolandRomSet> &native, const std::ve
                 if (files.contains(chip.filename))
                     return files.value(chip.filename) == expected;
                 // Let the filesystem resolve the same spelling the native backend opens.
-                if (!local.hashes.contains(expected))
-                    return false;
-                const QFileInfo file(QDir(path), chip.filename);
-                return file.size() == qint64(chip.size) && fileDigest(file) == expected;
+                return local.hashes.contains(expected) && chipInFolder(path, chip);
             };
             if (std::all_of(set.chips.begin(), set.chips.end(), matches))
                 results.append({ set.device, set.name, path });

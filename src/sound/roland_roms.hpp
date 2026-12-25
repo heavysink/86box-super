@@ -18,3 +18,5 @@ struct RolandRomSet {
 };
 
 std::vector<RolandRomSet> roland_rom_sets();
+// The same for the Yamaha boards (midi_yamaha.cpp).
+std::vector<RolandRomSet> yamaha_rom_sets();

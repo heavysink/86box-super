@@ -16,6 +16,7 @@
 
 /* Only this header of the core: its other headers reuse names such as device_t. */
 #include "yamaha/yamaha_xg.h"
+#include "roland_roms.hpp"
 
 extern "C" {
 #include <86box/86box.h>
@@ -332,3 +333,21 @@ yamaha_device(const char *name, const char *id, uintptr_t model)
 
 extern const device_t db50xg_device = yamaha_device("Yamaha DB50XG", "db50xg", (uintptr_t) xg_model::db50xg);
 extern const device_t db60xg_device = yamaha_device("Yamaha DB60XG", "db60xg", (uintptr_t) xg_model::db60xg);
+
+/* The files of both boards, for the ROM scan of the settings. */
+std::vector<RolandRomSet>
+yamaha_rom_sets()
+{
+    std::vector<RolandRomSet> result;
+    for (const auto *device : { &db50xg_device, &db60xg_device }) {
+        RolandRomSet set { device->internal_name, "", {} };
+        for (const auto &file : xg_rom_files(static_cast<xg_model>(device->local))) {
+            RolandRomSet::Chip chip { file.name, file.size, {} };
+            for (size_t i = 0; i < chip.sha256.size(); i++)
+                sscanf(file.sha256 + i * 2, "%2hhx", &chip.sha256[i]);
+            set.chips.push_back(chip);
+        }
+        result.push_back(std::move(set));
+    }
+    return result;
+}

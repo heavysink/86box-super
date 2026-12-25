@@ -57,7 +57,11 @@ using AvailableFn = int (*)(int);
    the names carry their bus, and the buses keep the order in which the
    table first has each one, so the cards are sorted within their bus. */
 const QVector<Device> &Devices(DeviceFn device, NameFn internalName, AvailableFn available, int bus);
-bool IsRolandOutput(int id);
+/* The makers whose MIDI outputs share one entry in the settings, with a
+   dialog of its own, and one submenu of the MIDI menu. */
+enum Brand { NoBrand = -1, RolandBrand, YamahaBrand, Brands };
+Brand   MidiOutBrand(int id);
+QString BrandName(Brand brand);
 const QVector<Device> &MidiOutDevices(uint64_t *installed88 = nullptr, int *soundCanvas = nullptr);
 void                   ClearDevices();
 

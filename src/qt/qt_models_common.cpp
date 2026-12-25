@@ -197,25 +197,35 @@ Models::NameLess(const QString &a, const QString &b)
     return collator.compare(a, b) < 0;
 }
 
-bool
-Models::IsRolandOutput(int id)
+Models::Brand
+Models::MidiOutBrand(int id)
 {
     const auto *device = midi_out_device_getdevice(id);
     if (!device)
-        return false;
+        return NoBrand;
 #ifdef USE_MUNT
     if (device == &mt32_old_device || device == &mt32_new_device || device == &cm32l_device || device == &cm32ln_device)
-        return true;
+        return RolandBrand;
 #endif
 #ifdef USE_SCC1
     if (device == &scc1_device || device == &sc55_device || device == &sc155mk2_device || device == &jv880_device)
-        return true;
+        return RolandBrand;
 #endif
 #ifdef USE_SOUNDCANVAS
     if (device == &soundcanvas_device || device == &emu88_device)
-        return true;
+        return RolandBrand;
 #endif
-    return false;
+#ifdef USE_YAMAHA
+    if (device == &db50xg_device || device == &db60xg_device)
+        return YamahaBrand;
+#endif
+    return NoBrand;
+}
+
+QString
+Models::BrandName(Brand brand)
+{
+    return brand == YamahaBrand ? "Yamaha" : "Roland";
 }
 
 static std::optional<uint64_t> emu88Models;

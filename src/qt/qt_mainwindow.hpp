@@ -206,7 +206,7 @@ private:
     std::shared_ptr<MediaMenu>     mm;
     QByteArray                    appliedVideoInputFfmpegPath;
     QMenu                         *dynarecMenu  = nullptr;
-    QMenu                         *rolandMenu = nullptr;
+    QMenu                         *brandMenus[2] = {}; /* Roland, Yamaha */
     QActionGroup                  *midiOutGroup = nullptr;
     QActionGroup                  *mainMonitorActions = nullptr;
     // Blit workers read monitor-to-window bindings while the GUI can swap them.

@@ -55,6 +55,8 @@ output against fingerprints of MAME 0.289's recordings, the note patterns
 that used to hang, a held piano and the drums, and the device on the real
 core.
 `Yamaha.H8TablesMatchTheirGenerator` needs Python 3 and is left out without it.
+The Yamaha entry of the settings is tested with the Roland dialog it shares:
+`sc55_panel_tests --gtest_filter='RolandConfig.Yamaha*:RolandRoms.FindsBoards*'`.
 See [Yamaha DB50XG and DB60XG](../doc/hardware/yamaha-xg.md) for the ROMs
 and for what was checked against MAME.
 

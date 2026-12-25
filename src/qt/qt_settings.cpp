@@ -452,10 +452,10 @@ Settings::accept()
     int changed = 0;
 
     sound->listMidiDevices();
-    if (!sound->validateMidiOutput()) {
+    if (const auto brand = sound->validateMidiOutput(); brand != Models::NoBrand) {
         showPage(PAGE_SOUND);
-        QMessageBox::warning(this, tr("Roland MIDI output"),
-                             tr("Click Configure to choose a Roland model or select another MIDI output."));
+        QMessageBox::warning(this, tr("%1 MIDI output").arg(Models::BrandName(brand)),
+                             tr("Click Configure to choose a %1 model or select another MIDI output.").arg(Models::BrandName(brand)));
         return;
     }
     /* A controller that cannot have the IDE channels it needs (two cards

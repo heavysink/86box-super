@@ -3,6 +3,7 @@
 
 #include <QMap>
 #include <QWidget>
+#include "qt_models_common.hpp"
 #include "qt_rolandroms.hpp"
 
 #include <vector>
@@ -23,7 +24,8 @@ public:
     ~SettingsSound();
 
     int  changed();
-    bool validateMidiOutput();
+    /* The maker whose entry is selected with no model chosen, or NoBrand. */
+    Models::Brand validateMidiOutput();
 
     void restore();
     void save(int soft);
@@ -86,12 +88,14 @@ private:
     bool standaloneMpuEnabled() const;
     void updateMpu401Enabled();
     int mpu401Enabled;
-    bool needsRolandModel() const;
-    void configureRoland();
-    int rolandRow = -1;
-    int rolandOutput = 0;
+    Models::Brand selectedBrand() const;
+    Models::Brand needsModel() const;
+    void configureBrand(Models::Brand brand);
+    /* For each maker: its row in the MIDI output list, the output chosen for it and its last ROM scan. */
+    int brandRow[Models::Brands] = { -1, -1 };
+    int brandOutput[Models::Brands] = {};
+    RolandRoms::ScanCache scanCache[Models::Brands];
     QMap<int, QMap<QByteArray, int>> rolandOptions;
-    RolandRoms::ScanCache scanCache;
     QMap<int, RolandRoms::Match> pendingRoms;
     int midiOutCurrent;
     int midiInCurrent;

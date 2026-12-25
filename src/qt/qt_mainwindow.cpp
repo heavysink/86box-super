@@ -3132,8 +3132,11 @@ MainWindow::refreshMidiOutMenu()
     for (QAction *action : midiOutGroup->actions())
         delete action;
 
-    delete rolandMenu;
-    rolandMenu = nullptr;
+    static_assert(sizeof(brandMenus) / sizeof(*brandMenus) == Models::Brands, "one menu for each maker");
+    for (auto *&menu : brandMenus) {
+        delete menu;
+        menu = nullptr;
+    }
 
     /* The devices go above the separator and "Restart device" from the .ui. */
     QAction   *first      = ui->menuMIDI->actions().value(0);
@@ -3145,12 +3148,13 @@ MainWindow::refreshMidiOutMenu()
 
     const auto addEntry = [&](const QString &name, int device, int port, bool current) {
         auto *action = new QAction(name, ui->menuMIDI);
-        if (Models::IsRolandOutput(device)) {
-            if (!rolandMenu) {
-                rolandMenu = new QMenu(tr("Roland"), ui->menuMIDI);
-                ui->menuMIDI->insertMenu(first, rolandMenu);
+        if (const auto brand = Models::MidiOutBrand(device); brand != Models::NoBrand) {
+            auto *&menu = brandMenus[brand];
+            if (!menu) {
+                menu = new QMenu(Models::BrandName(brand), ui->menuMIDI);
+                ui->menuMIDI->insertMenu(first, menu);
             }
-            rolandMenu->addAction(action);
+            menu->addAction(action);
         } else
             ui->menuMIDI->insertAction(first, action);
         action->setCheckable(true);
@@ -3197,7 +3201,7 @@ MainWindow::refreshMidiOutMenu()
         }
 #endif
         QString name = midi.name;
-        if (Models::IsRolandOutput(midi.id)) {
+        if (Models::MidiOutBrand(midi.id) != Models::NoBrand) {
             const auto match = Roland::configured(midi.dev);
             name = Roland::displayName(midi.dev, match.model, match.revision);
         }

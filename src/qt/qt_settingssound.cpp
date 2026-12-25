@@ -74,8 +74,8 @@ SettingsSound::SettingsSound(QWidget *parent)
     midi_input_device_cfg_changed  = 0;
 
     midiOutCurrent = midi_output_device_current;
-    if (Models::IsRolandOutput(midiOutCurrent))
-        rolandOutput = midiOutCurrent;
+    if (const auto brand = Models::MidiOutBrand(midiOutCurrent); brand != Models::NoBrand)
+        brandOutput[brand] = midiOutCurrent;
     midiInCurrent  = midi_input_device_current;
     mpu401Enabled  = mpu401_standalone_enable;
 
@@ -481,17 +481,19 @@ SettingsSound::onCurrentMachineChanged(const int machineId)
         int selectedRow      = 0;
 
         Models::Batch midiOutRows(model);
-        const bool pendingRoland = needsRolandModel();
-        rolandRow = -1;
-        if (rolandOutput && !device_is_valid(midi_out_device_getdevice(rolandOutput), machineId))
-            rolandOutput = 0;
+        const auto pending = needsModel();
+        for (int brand = 0; brand < Models::Brands; ++brand) {
+            brandRow[brand] = -1;
+            if (brandOutput[brand] && !device_is_valid(midi_out_device_getdevice(brandOutput[brand]), machineId))
+                brandOutput[brand] = 0;
+        }
         for (const auto &midi : Models::MidiOutDevices()) {
-            if (Models::IsRolandOutput(midi.id)) {
-                if (rolandRow < 0) {
-                    rolandRow = midiOutRows.add(tr("Roland"), rolandOutput) - removeRows;
-                    scMidiOut->addDevice(nullptr, tr("Roland"));
-                    if (pendingRoland || (rolandOutput && rolandOutput == midiOutCurrent))
-                        selectedRow = rolandRow;
+            if (const auto brand = Models::MidiOutBrand(midi.id); brand != Models::NoBrand) {
+                if (brandRow[brand] < 0) {
+                    brandRow[brand] = midiOutRows.add(Models::BrandName(brand), brandOutput[brand]) - removeRows;
+                    scMidiOut->addDevice(nullptr, Models::BrandName(brand));
+                    if (pending == brand || (brandOutput[brand] && brandOutput[brand] == midiOutCurrent))
+                        selectedRow = brandRow[brand];
                 }
                 continue;
             }
@@ -685,20 +687,32 @@ SettingsSound::updateMpu401Enabled()
     ui->pushButtonConfigureMPU401->setEnabled(!required && allowed && ui->checkBoxMPU401->isChecked());
 }
 
-bool
-SettingsSound::needsRolandModel() const
+Models::Brand
+SettingsSound::selectedBrand() const
 {
-    return rolandRow >= 0 && ui->comboBoxMidiOut->currentIndex() == rolandRow && !rolandOutput;
+    const int row = ui->comboBoxMidiOut->currentIndex();
+    for (int brand = 0; brand < Models::Brands; ++brand)
+        if (row >= 0 && row == brandRow[brand])
+            return Models::Brand(brand);
+    return Models::NoBrand;
 }
 
-bool
+Models::Brand
+SettingsSound::needsModel() const
+{
+    const auto brand = selectedBrand();
+    return brand != Models::NoBrand && !brandOutput[brand] ? brand : Models::NoBrand;
+}
+
+Models::Brand
 SettingsSound::validateMidiOutput()
 {
-    if (!needsRolandModel())
-        return true;
-    ui->tabWidgetSound->setCurrentWidget(ui->tabMIDI);
-    ui->pushButtonConfigureMidiOut->setFocus();
-    return false;
+    const auto brand = needsModel();
+    if (brand != Models::NoBrand) {
+        ui->tabWidgetSound->setCurrentWidget(ui->tabMIDI);
+        ui->pushButtonConfigureMidiOut->setFocus();
+    }
+    return brand;
 }
 
 void
@@ -707,16 +721,17 @@ SettingsSound::on_comboBoxMidiOut_currentIndexChanged(int index)
     if (index < 0)
         return;
 
-    const bool roland = index == rolandRow;
-    ui->labelRolandModel->setVisible(roland);
-    if (needsRolandModel())
+    const auto brand   = selectedBrand();
+    const bool branded = brand != Models::NoBrand;
+    ui->labelRolandModel->setVisible(branded);
+    if (needsModel() != Models::NoBrand)
         ui->labelRolandModel->setText(tr("No model selected. Click Configure."));
-    else if (roland) {
-        const auto *dev = midi_out_device_getdevice(rolandOutput);
-        const auto match = pendingRoms.value(rolandOutput, Roland::configured(dev));
+    else if (branded) {
+        const auto *dev = midi_out_device_getdevice(brandOutput[brand]);
+        const auto match = pendingRoms.value(brandOutput[brand], Roland::configured(dev));
         ui->labelRolandModel->setText(Roland::displayName(dev, match.model, match.revision));
     }
-    ui->pushButtonConfigureMidiOut->setEnabled(roland || midi_out_device_has_config(ui->comboBoxMidiOut->currentData().toInt()));
+    ui->pushButtonConfigureMidiOut->setEnabled(branded || midi_out_device_has_config(ui->comboBoxMidiOut->currentData().toInt()));
     updateMpu401Enabled();
 
     if (!inMachineChange)
@@ -726,8 +741,8 @@ SettingsSound::on_comboBoxMidiOut_currentIndexChanged(int index)
 void
 SettingsSound::on_pushButtonConfigureMidiOut_clicked()
 {
-    if (ui->comboBoxMidiOut->currentIndex() == rolandRow)
-        configureRoland();
+    if (const auto brand = selectedBrand(); brand != Models::NoBrand)
+        configureBrand(brand);
     else
         midi_output_device_cfg_changed |= DeviceConfig::ConfigureDevice(midi_out_device_getdevice(midiOutCurrent));
 }
@@ -793,33 +808,34 @@ SettingsSound::on_pushButtonFMRadio_clicked()
 }
 
 static QString
-rolandScanRoot()
+scanRoot(Models::Brand brand)
 {
-    QString root = QString::fromUtf8(config_get_roland_rom_root());
+    const bool yamaha = brand == Models::YamahaBrand;
+    QString root = QString::fromUtf8(yamaha ? config_get_yamaha_rom_root() : config_get_roland_rom_root());
     // Import the old Qt preference only for the default, non-portable profile.
     const QDir configDir(QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation));
-    if (root.isEmpty() && !portable_mode && QFileInfo(global_cfg_path) == QFileInfo(configDir, GLOBAL_CONFIG_FILE))
+    if (!yamaha && root.isEmpty() && !portable_mode && QFileInfo(global_cfg_path) == QFileInfo(configDir, GLOBAL_CONFIG_FILE))
         root = QSettings("86Box", "86Box").value("Roland/ROMRoot").toString();
 
     if (RolandRoms::scanRootError(root).isEmpty())
         return root;
     for (auto *rom = &rom_paths; rom; rom = rom->next) {
-        const QFileInfo candidate(QDir(QString::fromUtf8(rom->path)), "sound/roland");
+        const QFileInfo candidate(QDir(QString::fromUtf8(rom->path)), yamaha ? "sound/yamaha" : "sound/roland");
         const auto folder = candidate.absoluteFilePath();
         if (RolandRoms::scanRootError(folder).isEmpty())
             return folder;
     }
-    return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/86Box/roms/sound/roland";
+    return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/86Box/roms/sound/" + (yamaha ? "yamaha" : "roland");
 }
 
 void
-SettingsSound::configureRoland()
+SettingsSound::configureBrand(Models::Brand brand)
 {
     QMap<int, Roland::Output> outputs;
     uint64_t installed88 = 0;
     int soundCanvas = 0;
     for (const auto &midi : Models::MidiOutDevices(&installed88, &soundCanvas)) {
-        if (!Models::IsRolandOutput(midi.id))
+        if (Models::MidiOutBrand(midi.id) != brand)
             continue;
         const auto match = pendingRoms.value(midi.id, Roland::configured(midi.dev));
         bool packaged = false;
@@ -834,18 +850,25 @@ SettingsSound::configureRoland()
     }
     std::vector<RolandRomSet> native;
 #ifdef USE_SCC1
-    native = roland_rom_sets();
+    if (brand == Models::RolandBrand)
+        native = roland_rom_sets();
 #endif
-    Roland::Config dialog(this, outputs, rolandOutput, rolandScanRoot(), scanCache, native);
+#ifdef USE_YAMAHA
+    if (brand == Models::YamahaBrand)
+        native = yamaha_rom_sets();
+#endif
+    int &output = brandOutput[brand];
+    Roland::Config dialog(this, outputs, output, scanRoot(brand), scanCache[brand], native);
+    dialog.setWindowTitle(tr("%1 configuration").arg(Models::BrandName(brand)));
     if (dialog.exec() != QDialog::Accepted)
         return;
 
-    rolandOutput = dialog.output();
-    pendingRoms.insert(rolandOutput, dialog.match());
-    rolandOptions.insert(rolandOutput, dialog.edits());
+    output = dialog.output();
+    pendingRoms.insert(output, dialog.match());
+    rolandOptions.insert(output, dialog.edits());
     const auto root = dialog.root();
     if (RolandRoms::scanRootError(root).isEmpty())
-        config_set_roland_rom_root(root.toUtf8().constData());
-    ui->comboBoxMidiOut->setItemData(rolandRow, rolandOutput);
-    on_comboBoxMidiOut_currentIndexChanged(rolandRow);
+        (brand == Models::YamahaBrand ? config_set_yamaha_rom_root : config_set_roland_rom_root)(root.toUtf8().constData());
+    ui->comboBoxMidiOut->setItemData(brandRow[brand], output);
+    on_comboBoxMidiOut_currentIndexChanged(brandRow[brand]);
 }

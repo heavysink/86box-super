@@ -47,6 +47,8 @@ category(const Match &match)
 {
     if (match.device == "scc1" || (match.device == "88emu" && match.model == 3))
         return Card;
+    if (match.device == "db50xg" || match.device == "db60xg")
+        return Daughterboard;
     return match.device == "88emu" && match.model == 5 ? Daughterboard : Module;
 }
 
@@ -74,7 +76,7 @@ hardware(const device_t *dev, const Match &match)
                 return entry.description;
         }
     }
-    return QString::fromUtf8(dev->name).remove("Roland ").remove(" Emulation").section(" v", 0, 0);
+    return QString::fromUtf8(dev->name).remove("Roland ").remove("Yamaha ").remove(" Emulation").section(" v", 0, 0);
 }
 
 static QString
@@ -171,6 +173,12 @@ Config::Config(QWidget *parent, const QMap<int, Output> &devices, int current,
         selected.match = outputs[current].current;
         type->setCurrentIndex(category(selected.match));
         advanced->setChecked(selected.match.device == "88emu" && selected.match.model == 3);
+    } else {
+        // Open on the first type this maker has: the Yamaha boards are all daughterboards.
+        int first = Card;
+        for (const auto &out : outputs)
+            first = std::min<int>(first, category(out.current));
+        type->setCurrentIndex(first);
     }
     for (auto it = outputs.cbegin(); it != outputs.cend(); ++it) {
         const auto &m = it.value().current;
@@ -215,21 +223,26 @@ Config::scan()
         status->setText(error);
         return;
     }
+    scanning = true;
+    ok->setEnabled(false);
     scanButton->setEnabled(false);
     path->setEnabled(false);
     status->setText(tr("Checking ROM images…"));
+    // Read only what this dialog can offer: a Yamaha scan has no use for the Roland plugin's or Munt's images.
+    bool plugin = false, munt = false;
+    for (const auto &out : outputs) {
+        plugin |= out.current.device == "88emu";
+        munt |= out.current.isMunt();
+    }
     auto result = std::make_shared<QList<Match>>();
-    auto *worker = QThread::create([result, folder, sets = native] {
-#ifdef USE_SOUNDCANVAS
-        *result = RolandRoms::scan(folder, sets);
-#else
-        *result = RolandRoms::scan(folder, sets, {});
-#endif
+    auto *worker = QThread::create([result, folder, sets = native, plugin, munt] {
+        *result = RolandRoms::scan(folder, sets, plugin ? RolandRoms::emu88Chips : std::vector<RolandRoms::PluginChip>(), munt);
     });
     connect(this, &QDialog::finished, worker, [worker] { worker->requestInterruption(); });
     connect(worker, &QThread::finished, worker, &QObject::deleteLater);
     connect(worker, &QThread::finished, this, [this, folder, result] {
         cache = { folder, *result };
+        scanning = false;
         path->setEnabled(true);
         scanButton->setEnabled(true);
         rebuild();
@@ -249,6 +262,7 @@ Config::add(int id, Match match, bool scanned)
     c.model = hardware(out.device, match);
     c.engine = engineName(match);
     c.manual = !scanned && !clap && !munt;
+    c.found = scanned && !emu && !clap && !munt;
     c.advanced = emu && match.model == 3;
     c.firmware = version(out.device, match);
     if (c.manual) {
@@ -289,6 +303,7 @@ Config::rebuild()
 {
     choices.clear();
     const bool cached = !cache.root.isEmpty() && cache.root == root();
+    int sets = 0; // A folder may also hold sets of the other maker, which this dialog does not offer.
     for (auto it = outputs.cbegin(); it != outputs.cend(); ++it) {
         const auto &out = it.value();
         const auto &saved = out.current;
@@ -298,6 +313,7 @@ Config::rebuild()
                 if (match.device != saved.device)
                     continue;
                 add(it.key(), match, true);
+                ++sets;
                 found |= sameSet(saved, match);
             }
         }
@@ -333,7 +349,7 @@ Config::rebuild()
         return priority(a) < priority(b);
     });
     if (cached)
-        status->setText(tr("Found %n ROM set(s).", nullptr, cache.matches.size()));
+        status->setText(tr("Found %n ROM set(s).", nullptr, sets));
     refresh();
 }
 
@@ -355,7 +371,9 @@ Config::refresh()
         if (c.reason.isEmpty() && !c.manual)
             ready = true;
         const bool sameManual = selected.manual && c.manual && selected.match.model == c.match.model;
-        if (keepSelection && selected.id == c.id && restored < 0 && (sameManual || sameSet(selected.match, c.match)))
+        // A found set whose files have gone must not come back as the unchecked folder of the same name.
+        if (keepSelection && selected.id == c.id && restored < 0 && (sameManual || sameSet(selected.match, c.match)) &&
+            !(selected.found && c.manual && !selected.match.verifyNative(native)))
             restored = i;
     }
     QList<int> visible;
@@ -518,7 +536,7 @@ Config::validate()
         if (!dir.isDir() || !dir.isReadable())
             error = tr("Choose an existing, readable ROM folder.");
     }
-    ok->setEnabled(error.isEmpty());
+    ok->setEnabled(error.isEmpty() && !scanning);
     if (!error.isEmpty())
         details->setText(error);
     else if (selected.advanced)
@@ -539,6 +557,11 @@ Config::accept()
         return;
     if (selected.match.isMunt() && !selected.match.control.isEmpty() && !selected.match.verifyMunt())
         selected.reason = tr("These Munt ROMs have changed or are missing. Scan again.");
+    // A set from an earlier scan. The device checks it too, but only after the settings are saved.
+    else if (selected.found && !selected.match.verifyNative(native))
+        selected.reason = tr("These ROMs have changed or are missing. Scan again.");
+    // The user asked for this set. The scan that follows must not put another choice in its place.
+    keepSelection |= !selected.reason.isEmpty();
     validate();
     if (ok->isEnabled())
         QDialog::accept();

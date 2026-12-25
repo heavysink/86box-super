@@ -4,7 +4,9 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QCryptographicHash>
 #include <QDialogButtonBox>
+#include <QDir>
 #include <QElapsedTimer>
 #include <QLabel>
 #include <QPushButton>
@@ -50,15 +52,21 @@ const QMap<int, Roland::Output> devices = {
     { 5, { &newer, &newer, true, true, 0, { "mt32_new" }, {} } }
 };
 
-bool rescan(Roland::Config &dialog)
+// Waits for the scan that is running.
+bool scanned(Roland::Config &dialog)
 {
     auto *button = dialog.findChild<QPushButton *>("scan");
-    button->click();
     QElapsedTimer timer;
     timer.start();
     while (!button->isEnabled() && timer.elapsed() < 5000)
         QApplication::processEvents(QEventLoop::AllEvents, 20);
     return button->isEnabled();
+}
+
+bool rescan(Roland::Config &dialog)
+{
+    dialog.findChild<QPushButton *>("scan")->click();
+    return scanned(dialog);
 }
 
 TEST(RolandConfig, HardwareFirstWithExplicitEngineAndStagedGain)
@@ -208,5 +216,351 @@ TEST(RolandConfig, CardCompatibilityIsExplicitAndBoardIsOnlyPartOfMC80)
     EXPECT_GE(model->findText("MC-80EX"), 0);
     EXPECT_EQ(Roland::displayName(&plugin, 14, {}), "VE-GS Pro (88emu)");
     EXPECT_EQ(Roland::displayName(&plugin, 29, {}), "MC-80EX (88emu)");
+}
+
+// The Yamaha outputs use the same dialog.
+const auto db50 = device("Yamaha DB50XG", "db50xg");
+const auto db60 = device("Yamaha DB60XG", "db60xg");
+const QMap<int, Roland::Output> boards = {
+    { 7, { &db50, &db50, true, false, 0, { "db50xg" }, {} } },
+    { 8, { &db60, &db60, true, false, 0, { "db60xg" }, {} } }
+};
+
+bool shows(const QDialog &dialog, const QString &text)
+{
+    for (const auto *label : dialog.findChildren<QLabel *>())
+        if (label->text() == text)
+            return true;
+    return false;
+}
+
+// Made-up ROM images for scans through the dialog: the scanner goes by name, size and SHA-256.
+const QMap<QString, QByteArray> romBytes = {
+    { "xr253a0.ic7", "program 50" }, { "xr560b0.ic7", "program 60" }, { "xq730b0.ic9", "wave 1" }, { "xq731b0.ic10", "wave 2" }
+};
+
+std::vector<RolandRomSet> boardRoms()
+{
+    std::vector<RolandRomSet> sets = { { "db50xg", "", {} }, { "db60xg", "", {} } };
+    for (auto &set : sets) {
+        for (const auto *name : { &set == &sets[0] ? "xr253a0.ic7" : "xr560b0.ic7", "xq730b0.ic9", "xq731b0.ic10" }) {
+            const auto bytes = romBytes.value(name);
+            RolandRomSet::Chip chip{ name, size_t(bytes.size()), {} };
+            const auto digest = QCryptographicHash::hash(bytes, QCryptographicHash::Sha256);
+            std::copy(digest.begin(), digest.end(), chip.sha256.begin());
+            set.chips.push_back(chip);
+        }
+    }
+    return sets;
+}
+
+bool putRom(const QString &folder, const QString &name, const QByteArray &bytes)
+{
+    QFile file(QDir(folder).filePath(name));
+    return file.open(QIODevice::WriteOnly | QIODevice::Truncate) && file.write(bytes) == bytes.size();
+}
+
+// A board's three files, named by its program ROM.
+bool putBoard(const QString &folder, const char *program)
+{
+    for (const auto *name : { program, "xq730b0.ic9", "xq731b0.ic10" })
+        if (!putRom(folder, name, romBytes.value(name)))
+            return false;
+    return true;
+}
+
+// The choices on show while a scan runs are about to be replaced. Here the
+// folder has the DB60XG only, and the first choice before the scan is the DB50XG.
+TEST(RolandConfig, OkWaitsForTheFirstScan)
+{
+    QTemporaryDir dir;
+    ASSERT_TRUE(putBoard(dir.path(), "xr560b0.ic7"));
+    RolandRoms::ScanCache cache;
+    Roland::Config dialog(nullptr, boards, 0, dir.path(), cache, boardRoms());
+    auto *buttons = dialog.findChild<QDialogButtonBox *>();
+    auto *ok = buttons->button(QDialogButtonBox::Ok);
+    EXPECT_FALSE(ok->isEnabled());
+    EXPECT_TRUE(buttons->button(QDialogButtonBox::Cancel)->isEnabled());
+    static_cast<QDialog &>(dialog).accept(); // the Enter key
+    EXPECT_EQ(dialog.result(), QDialog::Rejected);
+    ASSERT_TRUE(scanned(dialog));
+    EXPECT_TRUE(ok->isEnabled());
+    EXPECT_EQ(dialog.output(), 8);
+    EXPECT_EQ(dialog.match().folder, dir.path());
+    ok->click();
+    EXPECT_EQ(dialog.result(), QDialog::Accepted);
+}
+
+TEST(RolandConfig, OkWaitsForARescanWhateverIsChangedMeanwhile)
+{
+    QTemporaryDir first, second;
+    ASSERT_TRUE(putBoard(first.path(), "xr253a0.ic7"));
+    ASSERT_TRUE(putBoard(second.path(), "xr560b0.ic7"));
+    RolandRoms::ScanCache cache{ first.path(), { { "db50xg", {}, first.path() } } };
+    Roland::Config dialog(nullptr, boards, 0, first.path(), cache, boardRoms());
+    auto *ok = dialog.findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok);
+    ASSERT_TRUE(ok->isEnabled());
+    ASSERT_EQ(dialog.output(), 7);
+    dialog.findChild<FileField *>("romLocation")->setFileName(second.path());
+    dialog.findChild<QPushButton *>("scan")->click();
+    EXPECT_FALSE(ok->isEnabled());
+    dialog.findChild<QCheckBox *>()->setChecked(true); // shows the choices again
+    EXPECT_FALSE(ok->isEnabled());
+    static_cast<QDialog &>(dialog).accept();
+    EXPECT_EQ(dialog.result(), QDialog::Rejected);
+    ASSERT_TRUE(scanned(dialog));
+    EXPECT_TRUE(ok->isEnabled());
+    EXPECT_EQ(dialog.output(), 8);
+    EXPECT_EQ(dialog.match().folder, second.path());
+}
+
+// The device checks its ROMs when it starts, which is after the settings are
+// saved and the working device is closed. So a set found by an earlier scan
+// is checked once more.
+TEST(RolandConfig, AFoundSetIsCheckedAgainWhenItIsAccepted)
+{
+    for (const QByteArray damage : { "none", "missing", "replaced", "replaced, the other board is whole" }) {
+        SCOPED_TRACE(damage.constData());
+        QTemporaryDir dir;
+        ASSERT_TRUE(putBoard(dir.path(), "xr560b0.ic7"));
+        // A whole DB50XG in the same folder says nothing about the DB60XG.
+        if (damage.endsWith("whole")) {
+            ASSERT_TRUE(putBoard(dir.path(), "xr253a0.ic7"));
+        }
+        RolandRoms::ScanCache cache;
+        Roland::Config dialog(nullptr, boards, 0, dir.path(), cache, boardRoms());
+        ASSERT_TRUE(scanned(dialog));
+        dialog.findChild<QComboBox *>("model")->setCurrentText("DB60XG");
+        ASSERT_EQ(dialog.output(), 8);
+        // The folder stays. Only its program ROM goes, or becomes the other board's (the same size).
+        if (damage == "missing") {
+            ASSERT_TRUE(QFile::remove(dir.filePath("xr560b0.ic7")));
+        } else if (damage.startsWith("replaced")) {
+            ASSERT_TRUE(putRom(dir.path(), "xr560b0.ic7", romBytes.value("xr253a0.ic7")));
+        }
+        auto *ok = dialog.findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok);
+        ok->click();
+        const bool intact = damage == "none";
+        EXPECT_EQ(dialog.result(), intact ? QDialog::Accepted : QDialog::Rejected);
+        EXPECT_EQ(ok->isEnabled(), intact);
+        EXPECT_EQ(dialog.findChild<QLabel *>("details")->text().contains("Scan again"), !intact);
+        if (intact)
+            continue;
+        // A folder given by hand is still taken unchecked.
+        auto *advanced = dialog.findChild<QCheckBox *>();
+        advanced->setChecked(true);
+        dialog.findChild<QComboBox *>("firmware")->setCurrentText("Manual / default");
+        auto *folder = dialog.findChild<FileField *>("rom_path");
+        ASSERT_NE(folder, nullptr);
+        folder->setFileName(dir.path());
+        ok->click();
+        EXPECT_EQ(dialog.result(), QDialog::Accepted);
+        EXPECT_EQ(dialog.match().folder, dir.path());
+    }
+}
+
+// After OK has refused a found set, the scan that follows must not choose for
+// the user. Here the saved DB60XG moves into a subfolder: its old folder is
+// still there, and the saved board with that folder is also a manual choice.
+TEST(RolandConfig, AfterARefusedSetNothingIsChosenUnasked)
+{
+    QTemporaryDir dir;
+    ASSERT_TRUE(putBoard(dir.path(), "xr560b0.ic7"));
+    auto saved = boards;
+    saved[8].current.folder = dir.path();
+    RolandRoms::ScanCache cache;
+    Roland::Config dialog(nullptr, saved, 8, dir.path(), cache, boardRoms());
+    ASSERT_TRUE(scanned(dialog));
+    auto *ok = dialog.findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok);
+    auto *model = dialog.findChild<QComboBox *>("model");
+    auto *firmware = dialog.findChild<QComboBox *>("firmware");
+    auto *advanced = dialog.findChild<QCheckBox *>();
+    ASSERT_EQ(firmware->currentText(), "Auto-detect");
+    ASSERT_TRUE(QDir(dir.path()).mkdir("moved"));
+    for (const auto *name : { "xr560b0.ic7", "xq730b0.ic9", "xq731b0.ic10" })
+        ASSERT_TRUE(QFile::rename(dir.filePath(name), dir.filePath(QString("moved/") + name)));
+    ok->click();
+    ASSERT_EQ(dialog.result(), QDialog::Rejected);
+    ASSERT_TRUE(rescan(dialog));
+    ASSERT_EQ(cache.matches.size(), 1);
+    EXPECT_EQ(cache.matches.first().folder, dir.filePath("moved"));
+
+    // Neither the old folder as a manual one, nor the new place, nor after the choices are shown again.
+    for (int shown = 0; shown < 3; ++shown) {
+        EXPECT_EQ(model->currentIndex(), -1);
+        EXPECT_FALSE(ok->isEnabled());
+        static_cast<QDialog &>(dialog).accept();
+        EXPECT_EQ(dialog.result(), QDialog::Rejected);
+        advanced->setChecked(shown == 0);
+    }
+    // The user chooses the set where the scan found it,
+    model->setCurrentText("DB60XG");
+    EXPECT_EQ(firmware->currentText(), "Auto-detect");
+    EXPECT_EQ(dialog.match().folder, dir.filePath("moved"));
+    EXPECT_TRUE(ok->isEnabled());
+    // or the old folder, unchecked, by asking for it.
+    advanced->setChecked(true);
+    firmware->setCurrentText("Manual / default");
+    EXPECT_EQ(dialog.match().folder, dir.path());
+    ok->click();
+    EXPECT_EQ(dialog.result(), QDialog::Accepted);
+    EXPECT_EQ(dialog.match().folder, dir.path());
+}
+
+// The same with no saved board: the scan chose the DB60XG, its program ROM
+// goes, and the next scan finds nothing. The DB50XG on the default paths is
+// then one of the choices, not the answer.
+TEST(RolandConfig, AfterARefusedSetAnEmptyScanLeavesTheChoiceOpen)
+{
+    QTemporaryDir dir;
+    ASSERT_TRUE(putBoard(dir.path(), "xr560b0.ic7"));
+    RolandRoms::ScanCache cache;
+    Roland::Config dialog(nullptr, boards, 0, dir.path(), cache, boardRoms());
+    ASSERT_TRUE(scanned(dialog));
+    ASSERT_EQ(dialog.output(), 8);
+    auto *ok = dialog.findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok);
+    auto *model = dialog.findChild<QComboBox *>("model");
+    ASSERT_TRUE(QFile::remove(dir.filePath("xr560b0.ic7")));
+    ok->click();
+    ASSERT_EQ(dialog.result(), QDialog::Rejected);
+    ASSERT_TRUE(rescan(dialog));
+    ASSERT_TRUE(cache.matches.isEmpty());
+    EXPECT_EQ(model->currentIndex(), -1);
+    EXPECT_FALSE(ok->isEnabled());
+    static_cast<QDialog &>(dialog).accept();
+    EXPECT_EQ(dialog.result(), QDialog::Rejected);
+    model->setCurrentText("DB50XG");
+    EXPECT_EQ(dialog.output(), 7);
+    EXPECT_TRUE(ok->isEnabled());
+}
+
+// Putting the file back and scanning again is all a repair in place needs.
+// And a found set whose folder is only outside the new scan folder, not
+// broken, still stays chosen as the saved folder.
+TEST(RolandConfig, ARepairedOrMerelyUnscannedSetStaysChosen)
+{
+    QTemporaryDir dir, elsewhere;
+    ASSERT_TRUE(putBoard(dir.path(), "xr560b0.ic7"));
+    auto saved = boards;
+    saved[8].current.folder = dir.path();
+    RolandRoms::ScanCache cache;
+    Roland::Config dialog(nullptr, saved, 8, dir.path(), cache, boardRoms());
+    ASSERT_TRUE(scanned(dialog));
+    auto *ok = dialog.findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok);
+    auto *firmware = dialog.findChild<QComboBox *>("firmware");
+    ASSERT_TRUE(QFile::rename(dir.filePath("xr560b0.ic7"), dir.filePath("away")));
+    ok->click();
+    ASSERT_EQ(dialog.result(), QDialog::Rejected);
+    ASSERT_TRUE(QFile::rename(dir.filePath("away"), dir.filePath("xr560b0.ic7")));
+    ASSERT_TRUE(rescan(dialog));
+    EXPECT_EQ(dialog.output(), 8);
+    EXPECT_EQ(firmware->currentText(), "Auto-detect");
+    EXPECT_TRUE(ok->isEnabled());
+
+    dialog.findChild<FileField *>("romLocation")->setFileName(elsewhere.path());
+    ASSERT_TRUE(rescan(dialog));
+    EXPECT_EQ(dialog.output(), 8);
+    EXPECT_EQ(firmware->currentText(), "Manual / default");
+    EXPECT_EQ(dialog.match().folder, dir.path());
+    EXPECT_TRUE(ok->isEnabled());
+}
+
+#ifdef USE_MUNT
+// A Yamaha scan of a library that also holds Roland images does not read them
+// as Roland sets. A Roland scan of the same folder shows that they are there.
+TEST(RolandConfig, YamahaScanLeavesRolandImagesAlone)
+{
+    const QDir library(qEnvironmentVariable("ROLAND_ROM_DIR"));
+    if (!library.exists("mt32old") || !library.exists("cm32p"))
+        GTEST_SKIP() << "Set ROLAND_ROM_DIR to a local library that has mt32old/ (for Munt) and cm32p/ (for 88emu)";
+    QTemporaryDir dir;
+    for (const auto *set : { "mt32old", "cm32p" })
+        for (const auto &name : QDir(library.filePath(set)).entryList(QDir::Files))
+            ASSERT_TRUE(QFile::copy(library.filePath(QString(set) + "/" + name), dir.filePath(name)));
+    ASSERT_TRUE(putBoard(dir.path(), "xr253a0.ic7"));
+    ASSERT_TRUE(putBoard(dir.path(), "xr560b0.ic7"));
+    const auto devicesFound = [&](const QMap<int, Roland::Output> &outputs) {
+        RolandRoms::ScanCache cache;
+        Roland::Config dialog(nullptr, outputs, 0, dir.path(), cache, boardRoms());
+        EXPECT_TRUE(scanned(dialog));
+        QStringList found;
+        for (const auto &match : cache.matches)
+            found.append(match.device);
+        found.sort();
+        return found;
+    };
+    EXPECT_EQ(devicesFound(boards), (QStringList{ "db50xg", "db60xg" }));
+    const auto roland = devicesFound(devices);
+    EXPECT_TRUE(roland.contains("mt32"));
+    EXPECT_TRUE(roland.contains("88emu"));
+}
+#endif
+
+TEST(RolandConfig, YamahaOpensOnItsBoardsAndCountsOnlyItsOwnSets)
+{
+    QTemporaryDir dir;
+    // One ROM library for both makers: its SC-55 set is not for this dialog to offer.
+    RolandRoms::ScanCache cache{ dir.path(), { { "db50xg", {}, dir.path() }, { "sc55", "mk1-v1.21", dir.path() },
+                                             { "db60xg", {}, dir.path() } } };
+    Roland::Config dialog(nullptr, boards, 0, dir.path(), cache, {});
+    EXPECT_EQ(dialog.findChild<QComboBox *>("deviceType")->currentText(), "Wavetable daughterboard");
+    auto *model = dialog.findChild<QComboBox *>("model");
+    ASSERT_EQ(model->count(), 2);
+    EXPECT_EQ(model->itemText(0), "DB50XG");
+    EXPECT_EQ(model->itemText(1), "DB60XG");
+    EXPECT_TRUE(shows(dialog, "Found 2 ROM set(s)."));
+    EXPECT_TRUE(dialog.findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->isEnabled());
+    EXPECT_EQ(dialog.output(), 7);
+    EXPECT_EQ(dialog.match().folder, dir.path());
+    EXPECT_EQ(dialog.findChild<FileField *>("rom_path"), nullptr);
+    model->setCurrentIndex(1);
+    EXPECT_EQ(dialog.output(), 8);
+    dialog.match().save(db60.name);
+    EXPECT_EQ(Roland::configured(&db60).folder, dir.path());
+    EXPECT_EQ(Roland::displayName(&db60, -1, {}), "DB60XG (Native)");
+}
+
+TEST(RolandConfig, YamahaBoardWithoutFilesIsAManualOptionOnceTheOtherWasFound)
+{
+    QTemporaryDir dir;
+    RolandRoms::ScanCache cache{ dir.path(), { { "db50xg", {}, dir.path() } } };
+    Roland::Config dialog(nullptr, boards, 0, dir.path(), cache, {});
+    auto *model = dialog.findChild<QComboBox *>("model");
+    ASSERT_EQ(model->count(), 1);
+    EXPECT_EQ(model->currentText(), "DB50XG");
+    EXPECT_TRUE(shows(dialog, "Found 1 ROM set(s)."));
+    dialog.findChild<QCheckBox *>()->setChecked(true);
+    EXPECT_EQ(model->count(), 2);
+    model->setCurrentText("DB60XG");
+    EXPECT_EQ(dialog.findChild<QComboBox *>("firmware")->currentText(), "Manual / default");
+    EXPECT_NE(dialog.findChild<FileField *>("rom_path"), nullptr);
+}
+
+TEST(RolandConfig, YamahaKeepsTheSavedBoardAndTakesAFolderWhenNothingWasFound)
+{
+    QTemporaryDir dir, roms;
+    RolandRoms::ScanCache cache{ dir.path(), {} };
+    auto saved = boards;
+    saved[8].current.folder = roms.path();
+    Roland::Config dialog(nullptr, saved, 8, dir.path(), cache, {});
+    EXPECT_EQ(dialog.findChild<QComboBox *>("deviceType")->currentIndex(), 1);
+    auto *model = dialog.findChild<QComboBox *>("model");
+    EXPECT_EQ(model->currentText(), "DB60XG");
+    EXPECT_EQ(model->count(), 2);
+    EXPECT_EQ(dialog.findChild<QComboBox *>("firmware")->currentText(), "Manual / default");
+    auto *folder = dialog.findChild<FileField *>("rom_path");
+    ASSERT_NE(folder, nullptr);
+    EXPECT_EQ(folder->fileName(), roms.path());
+    auto *ok = dialog.findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok);
+    EXPECT_TRUE(ok->isEnabled());
+    folder->setFileName(roms.filePath("missing"));
+    EXPECT_FALSE(ok->isEnabled());
+    // The other board without a folder of its own: the default search paths.
+    model->setCurrentText("DB50XG");
+    EXPECT_EQ(dialog.output(), 7);
+    EXPECT_TRUE(ok->isEnabled());
+    EXPECT_TRUE(dialog.match().folder.isEmpty());
+    dialog.reject();
+    EXPECT_EQ(saved[8].current.folder, roms.path());
 }
 } // namespace

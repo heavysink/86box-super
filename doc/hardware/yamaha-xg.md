@@ -5,10 +5,15 @@ of a sound card. 86Box runs each board's own firmware on an emulated H8/3002
 processor and SWP00 sound chip, both taken from MAME 0.289, so the voices, the
 effects and the XG commands are the board's own.
 
-In **Settings → Sound**, choose **Yamaha DB50XG** or **Yamaha DB60XG** as the
-MIDI output device, then **Configure** to choose the ROM folder. The board
-plays what the guest sends to its MIDI port: the MPU-401 of a Sound Blaster 16
-or of another card, or the standalone MPU-401.
+In **Settings → Sound → MIDI**, choose **Yamaha** as the MIDI output device
+and click **Configure**. The dialog is the one the Roland outputs use. It
+looks for both boards' ROM files below the **ROM location** and lists the
+boards under **Wavetable daughterboard**; choose one and click **OK**. The
+board plays what the guest sends to its MIDI port: the MPU-401 of a Sound
+Blaster 16 or of another card, or the standalone MPU-401.
+
+While the machine runs, **Tools → Sound → MIDI output device → Yamaha**
+switches between the two boards.
 
 - The boards have no display, no buttons and no saved settings.
 - The sound passes through the sound card's MIDI volume and filters where the
@@ -31,9 +36,32 @@ the same on both boards.
 | `xq731b0.ic10` | both, wave ROM 2 | 2,097,152 bytes | `d01b1d4b435dd4c06ff3ceff07bdb471f2bafb864e82561cf66ac9af04d75558` |
 
 Put them in `sound/yamaha/db50xg/` or `sound/yamaha/db60xg/` under one of the
-usual 86Box ROM roots. To use another folder, choose it with **Configure**.
-This saves `rom_path` in `[Yamaha DB50XG]` or `[Yamaha DB60XG]` for that
-machine, and then only that folder is searched.
+usual 86Box ROM roots, or keep them anywhere and let **Configure** find them:
+
+- **Scan** checks every file below the ROM location by size and SHA-256. A
+  board is found where one folder holds its three files under the names
+  above. One folder with all four files serves both boards. The scan does not
+  open ZIP files, so extract them first. It reads only files of the boards'
+  two sizes and does not look for Roland sets. While it runs, **OK** is not
+  available.
+- With a found board chosen, **OK** here and then **OK** in Settings save its
+  folder as `rom_path` in `[Yamaha DB50XG]` or `[Yamaha DB60XG]` for that
+  machine, and then only that folder is searched. **OK** here also saves the
+  ROM location, once for all machines, as `yamaha_rom_root` in the global
+  configuration file.
+- A board that was not found is offered with the firmware **Manual /
+  default**: give its folder yourself, or leave the folder empty to use the
+  ROM roots. Once a board has been found, the others like this show only
+  with **Show manual, unavailable and sound-only options**.
+- **OK** checks the three files of the found board once more. If one has
+  gone or changed since the scan, it says so and asks for a new scan. If that
+  scan does not find the set in the same folder again, nothing is chosen for
+  you: choose the board where the scan found it, or ask for **Manual /
+  default** yourself. A folder given by hand is not checked: the board
+  checks it when it starts.
+- **Cancel** here changes nothing. **Cancel** in Settings afterwards drops
+  the board that was chosen, but keeps the ROM location that **OK** here
+  saved.
 
 The board starts only if all three files have the right size and SHA-256.
 Otherwise a message names the first file that is missing or wrong. Both
@@ -155,11 +183,12 @@ these tests).
 | --- | --- | --- |
 | `Swp00.*` | no | Each fix with it off, where the fault shows, and on: a release at every position within a sample, a quieter target after the decay, the next note's target left alone, an attack that never reads as dead. Two chips side by side keep their own setting |
 | `MidiSerial.*`, `Core.*` | no | The MIDI transmitter's bit times, and the stand-in core's timers and memory map |
-| `Device.*` | no | The 86Box device on a stand-in for the synthesizer: rendering up to each byte's time, host commands between messages, real-time bytes, a full queue, a port reset in the middle of a message, missing or wrong ROMs, a failed core, a restart, a restart 0, 5 and 9 ms into a sound block, the sound card's volume |
+| `Device.*` | no | The 86Box device on a stand-in for the synthesizer: rendering up to each byte's time, host commands between messages, real-time bytes, a full queue, a port reset in the middle of a message, missing or wrong ROMs, a failed core, a restart, a restart 0, 5 and 9 ms into a sound block, the sound card's volume, the list of ROM files given to the settings |
 | `H8TablesMatchTheirGenerator` | no | The checked-in opcode tables are what MAME's generator makes |
 | `Runs/Board.WithoutFixes*` | yes | With the fixes off, ten runs give the same samples as MAME 0.289: a 20 s song and four note patterns on each board |
 | `Runs/Board.WithFixes*`, `TwoBoards.*` | yes | With the fixes on, every note of the patterns sounds and ends, the output is the reviewed one, and two boards with different settings do not affect each other |
 | `Synth.*` | yes | The core's interface: a live note, a held piano note that fades, all 61 drums of the standard kit ending, 3,000 bytes in a row each read by the firmware 320 to 360 µs after it was sent, any block size, wrong ROMs, a bounded queue, a contained fault |
+| `RolandConfig.Yamaha*`, `RolandConfig.OkWaits*`, `RolandConfig.AFoundSet*`, `RolandConfig.AfterARefusedSet*`, `RolandConfig.ARepaired*`, `RolandRoms.FindsBoards*` | no | The settings, in `sc55_panel_tests` (`ctest -R '^Sc55Panel$'`): the dialog opens on the daughterboards, lists both boards, counts only Yamaha sets in a folder that also has Roland ones, keeps a saved board, takes a folder typed by hand, and once one board was found offers the other only with the manual options. **OK** is refused while a scan runs, at the first scan and at a later one, also after the choices are changed meanwhile. A found board whose program ROM has gone or become the other board's since the scan is refused, also with the other board whole in the same folder, and a folder given by hand is still taken. After such a refusal a scan that finds the set only in a subfolder, or not at all, leaves the model unchosen and **OK** off, also when the choices are shown again; the old folder does not come back as a manual one and no other board is chosen. The set can then be chosen where it was found, or the old folder by asking for the manual option. A set put back in place is chosen again by the scan, and a whole set that is only outside a new scan folder stays chosen as the saved folder. With `ROLAND_ROM_DIR` set, `RolandConfig.YamahaScanLeavesRolandImagesAlone` checks that a Yamaha scan of a folder with Munt and 88emu images reports the two boards only. The scan finds two boards that share their wave ROMs, in a folder each or in one folder, and not a board whose program ROM is the other board's |
 | `DeviceRom.*` | yes | The device on the real core: a guest note on both boards, a SysEx that changes the sound, All notes off from 86Box, also after a port reset inside a SysEx, a restart in the middle of a message, the other board's program refused |
 
 ## Checked in the running program
@@ -173,12 +202,37 @@ script that drives these runs is kept outside the repository.
 | --- | --- | --- |
 | Port writes | A note, an XG master volume SysEx and the note again, a hard reset in the middle of a SysEx with a note held, the note again | Silent before the first note. The SysEx makes the note 16 times quieter. Silent after the reset, and the note after it is as loud as the first. Silent at the end |
 | MS-DOS 6.22 | Roland's MPUPLAY plays the 20 s test song and then Roland's 143 s demo song for the SCC-1, "Martians in Love" | 186.7 s recorded for 186.7 s emulated. The loud and quiet parts of the test song fall where they do when the core plays it alone (correlation 0.997 and 0.995). No clipping, no lost bytes, and silence 8 s after the second song |
-
 | DOOM II 1.9 | The game's own General MIDI driver (DMX, port 330h) plays the title music, the level music of the first demo and, after **New Game**, the music of level 1. The music volume is then turned down to nothing and back up, and the game is left with **Quit** | All three songs play. With the volume at nothing the output is all zeros, which a voice left behind by one of the songs would not be. The music comes back with the volume. After Quit the sound dies away and is all zeros from 4 s on. No lost bytes and no clipping |
 
 The second run is where the drums that rang on were found. The test song and
 the note patterns had not shown them. The third run is one game with one
 sound driver; other games' drivers were not tried.
+
+The settings were operated the same day in a normal build with its window on
+a display that is not shown (gamescope's headless mode), with mouse and
+keyboard input and a copy of both boards' ROM files:
+
+| Step | Result |
+| --- | --- |
+| The MIDI output list | One **Yamaha** entry next to **Roland**. The two boards are no longer entries of their own |
+| **OK** with no board chosen | The message *Click Configure to choose a Yamaha model or select another MIDI output* |
+| **Configure**, a folder name with a mistake in it, **Scan** | *Choose a readable folder using an absolute path* |
+| The right folder, **Scan** | *Found 2 ROM set(s)*. Both boards are listed, each with its own folder |
+| **Cancel** | The machine's file and the global file are the same, byte for byte |
+| The DB60XG, **OK**, **OK** | `midi_device = db60xg`, its `rom_path`, and `yamaha_rom_root` are saved. The machine starts with the board and no message |
+| The MIDI menu | A **Yamaha** submenu with both boards and the current one marked |
+| A switch to the DB50XG, which had no files | The message that names the three files and the folder to put them in |
+| **Restart device** with the files in the default folder, moved away, and back | No message, the message, no message |
+| **Settings** again, **Configure** | The Yamaha entry is selected and shows the board. The dialog opens on the saved ROM location, already scanned, with the board still chosen |
+| **Configure** for Roland | Opens on its sound modules as before |
+| A found board, its program ROM moved away after the scan, **OK** | Refused with *These ROMs have changed or are missing. Scan again* |
+| The file put back, **Scan**, **OK**, **OK** | The board's own folder is saved as its `rom_path` |
+| The saved board's three files moved into a subfolder, **OK**, **Scan** | Refused, then *The previous selection is unavailable. Choose a model or cancel to keep your settings*, no model chosen and **OK** off. With the board chosen again, its new folder is shown and **OK** is on |
+| Another ROM location, **Scan**, the DB60XG, **OK**, then **Cancel** in Settings | The machine's file is the same, byte for byte. The new ROM location is in the global file |
+
+No sound was recorded in these runs, and the summary in the VM manager was
+not looked at. A scan of a local folder is over too soon to see **OK**
+unavailable in the window; the tests hold the scan open for that.
 
 ## Limits
 
@@ -190,6 +244,9 @@ sound driver; other games' drivers were not tried.
 - One CPU per machine and 16-bit big-endian buses only in `compat/`. The
   MU90 and MU100 would need more: their sound chip is a processor of its own.
 - No save states.
+- The settings dialog also lists the device types **Synthesizer / sound
+  module** and **MIDI card**, which have no Yamaha models. For a found board
+  its **Firmware** box says **Auto-detect**: each board has one firmware.
 
 ## Licences
 

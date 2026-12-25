@@ -45,6 +45,51 @@ TEST(RolandRoms, NativeRequiresOneCompleteDirectoryAndCorrectHashes)
     EXPECT_TRUE(RolandRoms::scan({}, { set }).isEmpty());
 }
 
+// The Yamaha DB50XG and DB60XG: the same two wave ROMs, another program ROM.
+TEST(RolandRoms, FindsBoardsThatShareFilesInTheirOwnFoldersAndInOneFolder)
+{
+    QTemporaryDir root;
+    ASSERT_TRUE(root.isValid());
+    QDir dir(root.path());
+    const auto chip = [](const char *name, const QByteArray &bytes) {
+        RolandRomSet::Chip chip{ name, size_t(bytes.size()), {} };
+        const auto digest = QCryptographicHash::hash(bytes, QCryptographicHash::Sha256);
+        std::copy(digest.begin(), digest.end(), chip.sha256.begin());
+        return chip;
+    };
+    const std::vector<RolandRomSet> sets = {
+        { "db50xg", "", { chip("xr253a0.ic7", "program 50"), chip("xq730b0.ic9", "wave 1"), chip("xq731b0.ic10", "wave 2") } },
+        { "db60xg", "", { chip("xr560b0.ic7", "program 60"), chip("xq730b0.ic9", "wave 1"), chip("xq731b0.ic10", "wave 2") } }
+    };
+    const auto write = [&](const QString &path, const QByteArray &bytes) {
+        QFile file(dir.filePath(path));
+        return dir.mkpath(QFileInfo(path).path()) && file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
+    };
+    for (const auto *folder : { "lib/db50xg/", "lib/db60xg/", "one/" }) {
+        ASSERT_TRUE(write(QString(folder) + "xq730b0.ic9", "wave 1"));
+        ASSERT_TRUE(write(QString(folder) + "xq731b0.ic10", "wave 2"));
+    }
+    ASSERT_TRUE(write("lib/db50xg/xr253a0.ic7", "program 50"));
+    ASSERT_TRUE(write("lib/db60xg/xr560b0.ic7", "program 60"));
+    ASSERT_TRUE(write("one/xr253a0.ic7", "program 50"));
+    ASSERT_TRUE(write("one/xr560b0.ic7", "program 60"));
+
+    const auto folders = [&](const QString &from) {
+        QMap<QString, QString> found;
+        for (const auto &match : RolandRoms::scan(dir.filePath(from), sets, {})) {
+            EXPECT_FALSE(found.contains(match.device));
+            EXPECT_EQ(match.model, -1);
+            found.insert(match.device, dir.relativeFilePath(match.folder));
+        }
+        return found;
+    };
+    EXPECT_EQ(folders("lib"), (QMap<QString, QString>{ { "db50xg", "lib/db50xg" }, { "db60xg", "lib/db60xg" } }));
+    EXPECT_EQ(folders("one"), (QMap<QString, QString>{ { "db50xg", "one" }, { "db60xg", "one" } }));
+    // A program ROM under the other board's name is not that board.
+    ASSERT_TRUE(write("lib/db60xg/xr560b0.ic7", "program 50"));
+    EXPECT_EQ(folders("lib"), (QMap<QString, QString>{ { "db50xg", "lib/db50xg" } }));
+}
+
 TEST(RolandRoms, NativeUsesTheFilesystemsCaseRules)
 {
     QTemporaryDir root;

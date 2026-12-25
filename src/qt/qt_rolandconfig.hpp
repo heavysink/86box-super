@@ -12,6 +12,7 @@ class QFormLayout;
 class QLabel;
 class QPushButton;
 
+// The Yamaha outputs use this dialog too.
 namespace Roland {
 using Options = QMap<QByteArray, int>;
 
@@ -44,6 +45,7 @@ private:
         RolandRoms::Match match;
         QString model, firmware, engine, reason;
         bool manual = false;
+        bool found = false; // A native set from the scan: its files are checked again before it is taken or kept.
         bool advanced = false;
     };
     void scan();
@@ -61,6 +63,7 @@ private:
     QList<Choice> choices;
     Choice selected;
     bool keepSelection = false;
+    bool scanning = false; // The choices on show are about to be replaced: OK waits.
     QMap<QPair<int, int>, QString> manualFolders;
     QMap<QPair<int, int>, int> gains;
     FileField *path;

@@ -194,8 +194,13 @@ struct stand_in {
 };
 stand_in fake;
 
-constexpr xg_rom_file db50xg_files[3] = { { "xr253a0.ic7", 8, "" }, { "xq730b0.ic9", 16, "" }, { "xq731b0.ic10", 16, "" } };
-constexpr xg_rom_file db60xg_files[3] = { { "xr560b0.ic7", 8, "" }, { "xq730b0.ic9", 16, "" }, { "xq731b0.ic10", 16, "" } };
+// The stand-in does not check content: these hashes only tell the files apart.
+constexpr char program50[] = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+constexpr char program60[] = "e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff";
+constexpr char wave1[]     = "1111111111111111111111111111111111111111111111111111111111111111";
+constexpr char wave2[]     = "2222222222222222222222222222222222222222222222222222222222222222";
+constexpr xg_rom_file db50xg_files[3] = { { "xr253a0.ic7", 8, program50 }, { "xq730b0.ic9", 16, wave1 }, { "xq731b0.ic10", 16, wave2 } };
+constexpr xg_rom_file db60xg_files[3] = { { "xr560b0.ic7", 8, program60 }, { "xq730b0.ic9", 16, wave1 }, { "xq731b0.ic10", 16, wave2 } };
 
 } // namespace
 
@@ -279,6 +284,31 @@ protected:
     }
     const std::vector<uint8_t> xg_on = { 0xf0, 0x43, 0x10, 0x4c, 0x00, 0x00, 0x7e, 0x00, 0xf7 };
 };
+
+// The settings look for a board's files by content, so each file's name, size
+// and hash must reach them as the core has them.
+TEST_F(Device, ListsBothBoardsFilesForTheRomScan)
+{
+    const auto sets = yamaha_rom_sets();
+    ASSERT_EQ(sets.size(), 2u);
+    EXPECT_STREQ(sets[0].device, "db50xg");
+    EXPECT_STREQ(sets[1].device, "db60xg");
+    for (const auto &set : sets) {
+        ASSERT_EQ(set.chips.size(), 3u);
+        EXPECT_STREQ(set.chips[1].filename, "xq730b0.ic9");
+        EXPECT_STREQ(set.chips[2].filename, "xq731b0.ic10");
+        EXPECT_EQ(set.chips[2].size, 16u);
+        EXPECT_EQ(set.chips[1].sha256[31], 0x11);
+        EXPECT_EQ(set.chips[2].sha256[0], 0x22);
+    }
+    EXPECT_STREQ(sets[0].chips[0].filename, "xr253a0.ic7");
+    EXPECT_STREQ(sets[1].chips[0].filename, "xr560b0.ic7");
+    EXPECT_EQ(sets[1].chips[0].size, 8u);
+    for (size_t i = 0; i < 32; i++) {
+        EXPECT_EQ(sets[0].chips[0].sha256[i], i);
+        EXPECT_EQ(sets[1].chips[0].sha256[i], 0xe0 + i);
+    }
+}
 
 TEST_F(Device, StartsEachBoardAtItsRateAndGivesWholeBlocks)
 {

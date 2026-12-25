@@ -18,6 +18,7 @@ struct Match {
     bool storesRevision() const { return isMunt() || device == "scc1" || device == "88emu"; }
     QString pathError() const;
     bool verifyMunt() const;
+    bool verifyNative(const std::vector<RolandRomSet> &sets) const; // a set scan() found: is it still in its folder?
 
     bool changed(const char *section) const;
     void save(const char *section) const;
@@ -44,5 +45,5 @@ extern const std::vector<PluginChip> emu88Chips;
 QString pathError(const QString &folder, bool emu88);
 QString scanRootError(const QString &folder);
 QList<Match> scan(const QString &root, const std::vector<RolandRomSet> &native,
-                  const std::vector<PluginChip> &plugin = emu88Chips);
+                  const std::vector<PluginChip> &plugin = emu88Chips, bool munt = true);
 }

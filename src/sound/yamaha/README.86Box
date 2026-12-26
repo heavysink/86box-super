@@ -139,3 +139,14 @@ The ROM check uses the RFC 6234 SHA-256 code in ../nuked_sc55/backend/sha,
 built once as rom_sha256 for both synthesizers.
 
 Needs C++20 and unsigned __int128, which 86Box's timer.h needs as well.
+
+XM234A00 keyboard scanner (experimental, tested separately from XG)
+The HD63B01Y0RCE0F internal ROM is undumped. xm234a00.h models key transitions
+and VL1 panel switches. The S80, S30 and CS6x key offsets are provisional.
+No complete instrument or MIDI output is registered for these four models.
+
+With BUILD_TESTING and YAMAHA enabled, build yamaha_core_tests and run with
+--gtest_filter=XM234A00.*. For the optional VL1 v2 test, put vl1v2h.ic26 and
+vl1v2l.ic67 in $YAMAHA_ROM_DIR/vl1/. The test runs the interrupt handler
+on Musashi, reading bytes at 0x804000 with initialized table pointers and
+a synthetic switch assignment. It bypasses boot, interrupt timing and audio.

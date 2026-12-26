@@ -7,11 +7,18 @@ include(GoogleTest)
 # The core by itself: its stand-in for MAME, the two SWP00 fixes and, with ROMs,
 # its output against MAME's. midi_player and session play a MIDI file into a
 # board with MAME's timing. They are test tools and not part of 86Box.
-add_executable(yamaha_core_tests chip_test.cpp board_test.cpp midi_player.cpp session.cpp)
+# The VL1 scanner test runs the v2 interrupt handler on the bundled 68000.
+set(musashi ${PROJECT_SOURCE_DIR}/src/sound/musashi)
+set(musashi_sources ${musashi}/m68kcpu.c ${musashi}/m68kops.c ${musashi}/softfloat/softfloat.c)
+set_source_files_properties(${musashi_sources}
+    PROPERTIES COMPILE_OPTIONS "$<IF:$<C_COMPILER_ID:MSVC>,/w,-w>")
+find_package(ZLIB REQUIRED)
+add_executable(yamaha_core_tests chip_test.cpp board_test.cpp midi_player.cpp session.cpp
+    xm234a00_test.cpp vl1_test.cpp ${musashi_sources})
 target_include_directories(yamaha_core_tests PRIVATE
-    ${core} ${core}/compat ${core}/mame ${core}/mame/emu ${core}/generated)
+    ${musashi} ${core} ${core}/compat ${core}/mame ${core}/mame/emu ${core}/generated)
 target_compile_definitions(yamaha_core_tests PRIVATE TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
-target_link_libraries(yamaha_core_tests PRIVATE yamaha_xg GTest::gtest_main)
+target_link_libraries(yamaha_core_tests PRIVATE yamaha_xg ZLIB::ZLIB GTest::gtest_main)
 
 # The device, built twice: on a stand-in for the core that records what it is
 # sent (no ROMs needed), and on the real core.

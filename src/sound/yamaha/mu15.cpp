@@ -18,7 +18,8 @@ void mu15_device::map(address_map &map)
 void mu15_device::device_add_mconfig(machine_config &config)
 {
 	MU50_LCD(config, lcd);
-	SWX00(config, cpu, 8'467'200);
+	// The firmware counts 2 ms per timer tick at twice the 8.4672 MHz crystal frequency.
+	SWX00(config, cpu, 16'934'400);
 	cpu->set_addrmap(AS_PROGRAM, &mu15_device::map);
 	for (int i = 0; i < 2; ++i)
 		cpu->sci_set_external_clock_period(i, attotime::from_hz(500000));
@@ -27,7 +28,7 @@ void mu15_device::device_add_mconfig(machine_config &config)
 	cpu->read_adc<2>().set_constant(0x3ff);
 	cpu->read_adc<3>().set_constant(0);
 	cpu->read_pad().set([this] {
-		u8 keys = 0xff;
+		u8 keys = 0x3f; // the firmware ORs the two unwired bits into the row before
 		for (int i = 0; i < 6; ++i)
 			if (!BIT(pdt, 5 - i))
 				keys &= ~(buttons >> (6 * i) & 0x3f);

@@ -18,7 +18,7 @@ private:
 	void device_add_mconfig(machine_config &config) override;
 	void device_start() override {}
 	void map(address_map &map);
-	u8 keys() { return ~buttons; }
+	u8 keys() { return ~(buttons & 0x3f); }
 };
 
 DECLARE_DEVICE_TYPE(TG100, tg100_device)

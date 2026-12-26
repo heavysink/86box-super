@@ -1053,7 +1053,12 @@ u8 swp00_device::mixer_block::var_r()
 DEFINE_DEVICE_TYPE(SWP00, swp00_device, "swp00", "Yamaha SWP00 (TC170C120SF / XQ036A00) sound chip")
 
 swp00_device::swp00_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock)
-	: device_t(mconfig, SWP00, tag, owner, clock),
+	: swp00_device(mconfig, SWP00, tag, owner, clock)
+{
+}
+
+swp00_device::swp00_device(const machine_config &mconfig, device_type type, const char *tag, device_t *owner, uint32_t clock)
+	: device_t(mconfig, type, tag, owner, clock),
 	  device_sound_interface(mconfig, *this),
 	  device_rom_interface(mconfig, *this),
 	  m_require_sync(false),
@@ -2010,6 +2015,13 @@ void swp00_device::sound_stream_update(sound_stream &stream)
 			s32 sample2 = m_filter[chan].step(sample1, lmod, m_sample_counter);
 			u32 envelope_level = m_envelope[chan].step(m_sample_counter);
 			m_mixer[chan].step(sample2, envelope_level, amod, dry_l, dry_r, rev, cho_l, cho_r, var_l, var_r);
+		}
+
+		if(m_dry_only) {
+			stream.put_int_clamp(0, i, dry_l >> 6, 32768);
+			stream.put_int_clamp(1, i, dry_r >> 6, 32768);
+			m_sample_counter ++;
+			continue;
 		}
 
 		// Variation block

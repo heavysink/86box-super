@@ -167,7 +167,7 @@ TEST(YamahaPanel, PortableModules)
         window.show();
         EXPECT_TRUE(window.windowTitle().contains(type == MIDI_LCD_MU5 ? "MU5" : type == MIDI_LCD_MU15 ? "MU15" : "MU10"));
         const auto buttons = window.findChildren<QAbstractButton *>();
-        ASSERT_EQ(buttons.size(), type == MIDI_LCD_MU10 ? 0 : type == MIDI_LCD_MU5 ? 34 : 33);
+        ASSERT_EQ(buttons.size(), type == MIDI_LCD_MU10 ? 0 : 34);
         for (auto *button : buttons)
             EXPECT_TRUE(button->parentWidget()->rect().contains(button->geometry()));
         if (type == MIDI_LCD_MU5) {
@@ -188,9 +188,16 @@ TEST(YamahaPanel, PortableModules)
             window.show();
         }
         else if (type == MIDI_LCD_MU15) {
-            buttons.last()->click();
+            buttons[32]->click();
             int knob;
             EXPECT_EQ(midi_lcd_read_controls(&knob, nullptr), UINT64_C(1) << 35);
+            for (int i = 0; i < 19; ++i)
+                midi_lcd_read_controls(&knob, nullptr);
+            for (uint64_t held : { UINT64_C(1) << 5, UINT64_C(0) }) { // EDIT HOLD
+                buttons.last()->click();
+                for (int i = 0; i < 10; ++i)
+                    EXPECT_EQ(midi_lcd_read_controls(&knob, nullptr), held);
+            }
         }
         auto *dial = window.findChild<QDial *>();
         ASSERT_NE(dial, nullptr);

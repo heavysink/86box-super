@@ -248,51 +248,49 @@ xg_core::xg_core(xg_model model, const xg_rom_images &roms, int fixes, int versi
 {
 	xg_check_roms(model, roms, version);
 
-	if (model == xg_model::fb01) {
-		m_machine.add_region(":cpu", roms[0]);
-		m_machine.add_region(":lcd:cgrom", std::vector<u8>(0x1000));
-		m_fb01 = &FB01(m_config, "board", 6'000'000);
+	const auto start = [this](auto stream) {
 		m_machine.start();
-		m_stream = m_fb01->stream();
+		m_stream = stream();
 		m_machine.reset();
 		m_midi.reset();
+	};
+	// The LCD controller's character ROM. It is empty until the host gives a font.
+	m_machine.add_region(":lcd:cgrom", std::vector<u8>(0x1000));
+
+	if (model == xg_model::fb01) {
+		m_machine.add_region(":cpu", roms[0]);
+		m_fb01 = &FB01(m_config, "board", 6'000'000);
+		start([this] { return m_fb01->stream(); });
 		return;
 	}
 
 	// The MultiPCM modules already have big-endian program dumps.
 	std::vector<u8> code = roms[0];
-	const bool pcm = model == xg_model::mu5 || model == xg_model::tg100;
-	if (!pcm)
+	if (model != xg_model::mu5 && model != xg_model::tg100)
 		for (std::size_t i = 0; i + 1 < code.size(); i += 2)
 			std::swap(code[i], code[i + 1]);
 	m_machine.add_region(":cpu", std::move(code));
 
 	if (model == xg_model::mu15) {
-		m_machine.add_region(":lcd:cgrom", std::vector<u8>(0x1000));
+		m_machine.add_region(":cpu:swx00", roms[0]);
 		m_mu15 = &MU15(m_config, "board");
 		m_cpu = &*m_mu15->cpu;
-		m_machine.start();
-		m_stream = m_mu15->cpu->stream();
-		m_machine.reset();
-		m_midi.reset();
+		start([this] { return m_mu15->cpu->stream(); });
 		return;
 	}
 
-	if (pcm) {
+	if (model == xg_model::tg100) {
 		m_machine.add_region(":pcm", roms[1]);
-		m_machine.add_region(":lcd:cgrom", std::vector<u8>(0x1000));
-		if (model == xg_model::tg100)
-			m_tg100 = &TG100(m_config, "board");
-		else {
-			m_mu5 = &MU5_BOARD(m_config, "board");
-			m_cpu = &*m_mu5->cpu;
-		}
-		m_machine.start();
-		m_stream = m_mu5 ? m_mu5->pcm->stream() : m_tg100->pcm->stream();
-		m_machine.reset();
-		if (m_tg100)
-			m_tg100->cpu->set_input_line(0, ASSERT_LINE); // tied high
-		m_midi.reset();
+		m_tg100 = &TG100(m_config, "board");
+		start([this] { return m_tg100->pcm->stream(); });
+		m_tg100->cpu->set_input_line(0, ASSERT_LINE); // tied high
+		return;
+	}
+	if (model == xg_model::mu5) {
+		m_machine.add_region(":pcm", roms[1]);
+		m_mu5 = &MU5_BOARD(m_config, "board");
+		m_cpu = &*m_mu5->cpu;
+		start([this] { return m_mu5->pcm->stream(); });
 		return;
 	}
 
@@ -310,7 +308,6 @@ xg_core::xg_core(xg_model model, const xg_rom_images &roms, int fixes, int versi
 		}
 		m_machine.add_region(":swp30", std::move(wave));
 		m_machine.add_region(":swp30:sintab", roms.back());
-		m_machine.add_region(":lcd:cgrom", std::vector<u8>(0x1000)); // as for the MU50
 		swp30_device *swp30;
 		if (mu100) {
 			m_mu100 = &MU100_BOARD(m_config, "board");
@@ -322,15 +319,12 @@ xg_core::xg_core(xg_model model, const xg_rom_images &roms, int fixes, int versi
 			m_cpu = &m_mu90->cpu();
 			swp30 = &m_mu90->swp30();
 		}
-		m_machine.start();
-		m_stream = swp30->stream(1); // the chip's second stream: 0 is its input
 		// The chip has two stereo DACs, channels 0-1 and 2-3. The MU90's firmware puts the left
 		// side on channel 0 and the right side on channel 2, as a note panned hard to either side
 		// shows. MAME 0.289 plays channels 0 and 1, so its MU90 is silent on the right. The
 		// MU100's firmware does use channels 0 and 1.
 		m_right = mu100 ? 1 : 2;
-		m_machine.reset();
-		m_midi.reset();
+		start([swp30] { return swp30->stream(1); }); // the chip's second stream: 0 is its input
 		return;
 	}
 
@@ -340,8 +334,6 @@ xg_core::xg_core(xg_model model, const xg_rom_images &roms, int fixes, int versi
 	m_machine.add_region(":swp00", std::move(wave));
 
 	if (model == xg_model::mu50) {
-		// The LCD controller's character ROM. It is empty until the host gives a font.
-		m_machine.add_region(":lcd:cgrom", std::vector<u8>(0x1000));
 		m_mu50 = &MU50_BOARD(m_config, "board");
 		m_cpu = &m_mu50->cpu();
 		m_swp00 = &m_mu50->swp00();
@@ -353,10 +345,7 @@ xg_core::xg_core(xg_model model, const xg_rom_images &roms, int fixes, int versi
 		m_swp00 = &m_board->swp00();
 	}
 	m_swp00->set_hang_fixes(fixes);
-	m_machine.start();
-	m_stream = m_swp00->stream();
-	m_machine.reset();
-	m_midi.reset();
+	start([this] { return m_swp00->stream(); });
 }
 
 void xg_core::take(s16 *stereo)
@@ -455,30 +444,25 @@ const char *xg_synth::error() const
 bool xg_synth::panel(std::uint64_t buttons, std::uint8_t ddram[80], std::uint8_t cgram[64], int &leds)
 {
 	auto &core = m_impl->core;
-	mu50_lcd_device *lcd;
+	mu50_lcd_device *lcd = nullptr;
 	if (auto *board = core.board(); m_impl->screenless || (board && board->mu10())) {
 		leds = m_impl->screenless ? m_impl->next_sample < m_impl->activity_end : board->led();
 		std::fill_n(ddram, 80, 0);
 		std::fill_n(cgram, 64, 0);
 		return true;
 	}
-	if (auto *board = core.fb01()) {
-		board->buttons = buttons;
-		leds = 0;
-		lcd = &*board->lcd;
-	} else if (auto *board = core.tg100()) {
-		board->buttons = buttons & 0x3f;
-		leds = 0;
-		lcd = &*board->lcd;
-	} else if (auto *board = core.mu15()) {
-		board->buttons = buttons;
-		leds = 0;
-		lcd = &*board->lcd;
-	} else if (auto *board = core.mu5()) {
-		board->buttons = buttons;
-		leds = 0;
-		lcd = &*board->lcd;
-	} else if (auto *board = core.mu50()) {
+	const auto plain = [&](auto *board) { // one word of keys, no lamps
+		if (board) {
+			board->buttons = buttons;
+			lcd = &*board->lcd;
+			leds = 0;
+		}
+	};
+	plain(core.fb01());
+	plain(core.tg100());
+	plain(core.mu15());
+	plain(core.mu5());
+	if (auto *board = core.mu50()) {
 		// Each MU50 row has five switches on bits 2..6. There is no EQ key.
 		const auto key = [buttons](int bit, int column) { return BIT(buttons, bit) << column; };
 		board->set_buttons(0, key(7, 2) | key(6, 3) | key(5, 4) | key(4, 5) | key(3, 6));
@@ -494,7 +478,8 @@ bool xg_synth::panel(std::uint64_t buttons, std::uint8_t ddram[80], std::uint8_t
 		board->set_buttons(buttons);
 		leds = board->leds();
 		lcd = &board->lcd();
-	} else
+	}
+	if (!lcd)
 		return false;
 	std::copy_n(lcd->display_ram(), 40, ddram);
 	std::copy_n(lcd->display_ram() + 0x40, 40, ddram + 40);

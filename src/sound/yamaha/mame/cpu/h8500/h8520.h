@@ -62,6 +62,7 @@ protected:
 
 private:
 	void internal_map(address_map &map) ATTR_COLD;
+	void adcsr_w(u8 data);
 };
 
 class hd6435208_device : public h8520_device

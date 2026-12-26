@@ -51,6 +51,7 @@ Choose **Yamaha → Configure → Synthesizer / sound module**. Scan the
 directory containing the extracted ROMs. The default folders are under
 `roms/sound/yamaha/`. The emulator checks file sizes and SHA-256 hashes.
 Supply your own ROMs, including the shared SWP30 sine table for both B models.
+For the FB-01, rename MAME’s `nec__-011_xb712c0__8709ex700__d27c256c-15.ic11` to `Yamaha_FB01.bin`.
 
 | Folder | Required files |
 | --- | --- |
@@ -70,8 +71,10 @@ controls to check the firmware response. The drawings and fonts are approximate.
   to part parameters. PLAY returns to the main screen. The YM3413 effects,
   indicator lamps and EEPROM writes are missing.
 - **MU15** runs the SWX00 from a shared program and sample ROM. VALUE +
-  changes GrandPno to BritePno. The panel exposes 33 switches. Audio is dry
-  stereo, so editing effects settings has no audible effect.
+  changes GrandPno to BritePno. The panel exposes 33 switches. The 25 keys
+  marked with functions play notes by default. Hold **P** while clicking a function, or click **EDIT HOLD**
+  once before selecting the function and again before changing its value. Audio is
+  dry stereo, so editing effects settings has no audible effect.
 - **MU90B and MU100B** run their own firmware with the SWP30. The panels
   have a volume control and a MIDI activity light. Neither has an LCD.
 

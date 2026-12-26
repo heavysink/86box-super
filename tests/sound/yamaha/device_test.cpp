@@ -1613,7 +1613,7 @@ TEST_P(DeviceRomOn, OnlyModulesHaveInteractivePanels)
         Advance(350000);
         midi_lcd_get(&lcd);
         const auto line = std::string((char *) lcd.ddram, 8) + std::string((char *) lcd.ddram + 40, 8);
-        EXPECT_EQ(line, fm ? "#1 Combine    ON" : " 1>Panpot: voice");
+        EXPECT_EQ(line, fm ? "#1 Combine    ON" : " 1>Volume:   100");
         EXPECT_GT(NotePeak(), 0);
         return;
     }

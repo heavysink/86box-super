@@ -164,6 +164,10 @@ public:
             setToolTip(tr("%1 plays a note. Hold Up and Down or enable OCT HOLD for the printed function.").arg(toolTip()));
             setAccessibleDescription(toolTip());
         }
+        if (parent->type == MIDI_LCD_MU15 && sw.bit >= 6 && sw.bit != 18 && sw.bit != 19) {
+            setToolTip(tr("%1 plays a note. Hold P or enable EDIT HOLD for the printed function.").arg(toolTip()));
+            setAccessibleDescription(toolTip());
+        }
         setCursor(Qt::PointingHandCursor);
         setFocusPolicy(Qt::StrongFocus);
     }
@@ -388,7 +392,8 @@ MidiPanel::MidiPanel(QWidget *parent, const QImage &lcd, int type)
         buttons.append(button);
         if (sw.bit < 0) {
             button->setCheckable(true);
-            button->setToolTip(tr("Hold both OCT keys for the printed functions. Click again to play notes."));
+            button->setToolTip(this->type == MIDI_LCD_MU5 ? tr("Hold both OCT keys for the printed functions. Click again to play notes.")
+                                                          : tr("Hold PLAY/EDIT for the printed functions. Click again to set the value."));
             connect(button, &QAbstractButton::toggled, this, &MidiPanel::sendControls);
             return;
         }
@@ -416,7 +421,7 @@ MidiPanel::MidiPanel(QWidget *parent, const QImage &lcd, int type)
         if (type == MIDI_LCD_MU15) {
             const char *names[] = {
                 "VALUE -", "PART +", "PART -", "VALUE +", "XG BANK", "PLAY/EDIT",
-                "NOTE SHIFT", "TUNE", "MUTE", nullptr, nullptr, nullptr,
+                "NOTE SHIFT", "SOLO", "MUTE", nullptr, nullptr, nullptr,
                 "INIT ALL", "VOL", "PAN", "DUMP OUT", "LOCAL CTRL", "VELOCITY",
                 "OCT -", "OCT +", "MSTR TUNE", "DRY LVL", "INS/SYS", "VAR TYPE",
                 "CHO SEND", "CHO TYPE", "VAR SEND", "REV TYPE", "REV SEND", "VIB RATE",
@@ -433,6 +438,7 @@ MidiPanel::MidiPanel(QWidget *parent, const QImage &lcd, int type)
                                               : QRect(28 + (pos - 18) % 8 * 148, 269 + (pos - 18) / 8 * 68, 142, 58);
                 addButton({ names[bit], bit, bit < 6 ? keys[bit] : 0, rect, 0 });
             }
+            addButton({ "EDIT HOLD", -1, 0, { 1064, 337, 142, 58 }, 0 });
             return;
         }
         if (type == MIDI_LCD_MU5) {
@@ -912,7 +918,7 @@ MidiPanel::sendControls()
     for (auto *button : buttons) {
         if (button->isCheckable()) {
             if (button->isChecked())
-                mask |= (1u << 19) | (1u << 20);
+                mask |= type == MIDI_LCD_MU5 ? (1u << 19) | (1u << 20) : 1u << 5;
         } else if (button->isDown())
             mask |= UINT64_C(1) << button->sw.bit;
     }
@@ -1130,10 +1136,7 @@ MidiPanel::paintMu(QPainter &p) const
         p.fillRect(277, 8, 506, 163, QColor("#0e1012"));
         p.drawImage(QRect(285, 16, 490, 147), display);
         p.fillRect(30, 246, 1174, 2, QColor("#769cbc"));
-        if (type == MIDI_LCD_MU15)
-            text({1060, 346, 140, 35}, "XG", 17, pale);
-        else
-            text({22, 215, 170, 24}, "GENERAL MIDI", 15, pale);
+        text({22, 215, 170, 24}, type == MIDI_LCD_MU15 ? "XG" : "GENERAL MIDI", 15, pale);
         return;
     }
     if (MIDI_LCD_YAMAHA_NO_LCD(type)) {

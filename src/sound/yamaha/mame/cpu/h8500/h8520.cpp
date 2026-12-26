@@ -121,7 +121,8 @@ void h8520_device::internal_map(address_map &map)
 
 	// A/D converter
 	map(0xffe0, 0xffe7).r(m_adc, FUNC(h8_adc_device::addr8_r));
-	map(0xffe8, 0xffe8).rw(m_adc, FUNC(h8_adc_device::adcsr_r), FUNC(h8_adc_device::adcsr_w));
+	map(0xffe8, 0xffe8).r(m_adc, FUNC(h8_adc_device::adcsr_r));
+	map(0xffe8, 0xffe8).w(FUNC(h8520_device::adcsr_w));
 	map(0xffe9, 0xffe9).rw(m_adc, FUNC(h8_adc_device::adcr_r), FUNC(h8_adc_device::adcr_w));
 
 	// Interrupt controller
@@ -147,6 +148,15 @@ void h8520_device::internal_map(address_map &map)
 	map(0xfffe, 0xffff).w(FUNC(h8520_device::wdt_rstcsr_w));
 	map(0xffff, 0xffff).r(FUNC(h8520_device::wdt_rstcsr_r));
 #endif
+}
+
+// 86Box: turning ADIE off also takes back a request that is still waiting. The
+// TG100 uses ADIE to start its panel task and would otherwise run it twice.
+void h8520_device::adcsr_w(u8 data)
+{
+	m_adc->adcsr_w(data);
+	if (!BIT(data, 6))
+		m_intc->clear_interrupt(60);
 }
 
 void h8520_device::internal_update(u64 current_time)

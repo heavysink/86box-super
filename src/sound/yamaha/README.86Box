@@ -24,22 +24,22 @@ ends between two samples can move one of the CPU's writes to the chip by a
 sample. MAME has a timer there that the player lacks; which one was not found.
 
 FB-01 uses Andre Weissflog's unmodified z80.h (zlib notice in the file)
-from https://github.com/floooh/chips/blob/master/chips/z80.h and 86Box's
+from https://github.com/floooh/chips commit 0949766ad765c7e1303d6539300f95d6515a2294 and 86Box's
 ymfm YM2164. Board wiring follows MAME src/mame/yamaha/fb01.cpp (Wilbert Pol),
 tg100.cpp (R. Belmont and superctr) and ymmu15.cpp (Olivier Galibert).
 
-Additional files from MAME master, BSD-3-Clause.
+Additional files from MAME commit 868c260f62b9f7bf74da1c6d7fb71fd5251e8987, BSD-3-Clause.
 - src/devices/cpu/h8500/ for TG100. Use the byte-wide big-endian bus,
   omit bus retries and stub disassembly in compat/h8500dasm.h.
+  Clearing ADIE withdraws an A/D request that is still waiting.
   Regenerate the execution table from this directory with
   python3 mame/cpu/h8500/h8500make.py mame/cpu/h8500/h8500.lst s generated/cpu/h8500/h8500.hxx
-- src/devices/cpu/h8/swx00.* and src/devices/sound/swx00.* for MU15.
-  Read samples directly from the combined ROM, bound the decay rate to
-  seven bits and reassert pending timer compare A on interrupt return.
-  Only the dry stereo output is connected.
+- src/devices/cpu/h8/swx00.* for MU15. Reassert pending timer compare A on
+  interrupt return. sound/swx00.* only maps the registers: the voices are
+  those of sound/swp00.cpp. Only the dry stereo output is connected.
 
 Local changes to MAME's files.
-- sound/gew.cpp, gew.h, multipcm.cpp and multipcm.h are from MAME master
+- sound/gew.cpp, gew.h, multipcm.cpp and multipcm.h are from the same commit
   (src/devices/sound, Miguel Angel Horna). The MU5 uses a fixed clock and
   byte reads. Omit save states, sample dumping and clock changes, use
   std::make_unique for zeroed arrays and ignore writes to unused slots.

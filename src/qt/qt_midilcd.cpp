@@ -115,6 +115,26 @@ MidiLcdWindow::saveSettings()
     }
 }
 
+// The MU controller's own signs, after the drawings in Yamaha's manuals.
+static const uint8_t muSigns[16][8] = {
+    { 0x10, 0x18, 0x1c, 0x1e, 0x1c, 0x18, 0x10 },       // 10 the number VALUE changes
+    { 0x10, 0x18, 0x14, 0x12, 0x14, 0x18, 0x10 },       // 11 the other number
+    { 0x00, 0x04, 0x06, 0x1f, 0x1f, 0x06, 0x04 },       // 12 more to the right
+    { 0x00, 0x04, 0x0c, 0x1f, 0x1f, 0x0c, 0x04 },       // 13 more to the left
+    { 0x0f, 0x09, 0x1d, 0x1f, 0x1c, 0x1c, 0x1c },       // 14 menu
+    { 0x00, 0x0e, 0x0e, 0x0e, 0x0e, 0x0e, 0x00 },       // 15 no more, voice on
+    { 0x00, 0x0e, 0x0a, 0x0a, 0x0a, 0x0e, 0x00 },       // 16 voice muted
+    { 0x12, 0x12, 0x12, 0x12, 0x12, 0x12, 0x1b },       // 17 the end of "All"
+    {},
+    { 0x1f, 0x1b, 0x15, 0x15, 0x11, 0x15, 0x15, 0x1f }, // 19 port A
+    { 0x1f, 0x13, 0x15, 0x13, 0x15, 0x15, 0x13, 0x1f }, // 1a port B
+    {},
+    {},
+    { 0x1e, 0x1b, 0x1b, 0x1e, 0x18, 0x18, 0x18 },       // 1d preset
+    { 0x1e, 0x0c, 0x0c, 0x0c, 0x0c, 0x0c, 0x1e },       // 1e internal
+    {},
+};
+
 // The MU controller uses two rows of 40 bytes. The glass routes the last
 // two text columns to the part and MIDI numbers, and custom glyphs to the icon.
 static void
@@ -131,14 +151,8 @@ renderMu(QImage &image, const midi_lcd_t &lcd)
     if (!lcd.on)
         return;
     const auto *ram = lcd.ddram;
-    auto pointer = [&](int x, int y, int width) {
-        const QPoint triangle[] = { { x, y - 20 }, { x + width, y }, { x, y + 20 } };
-        p.setPen(Qt::NoPen);
-        p.setBrush(ink);
-        p.drawPolygon(triangle, 3);
-    };
     auto glyph = [&](int x, int y, int pitch, int code) {
-        const auto *rows = code < 16 ? lcd.cgram + (code & 7) * 8 : hd44780_font_a00[code];
+        const auto *rows = code < 16 ? lcd.cgram + (code & 7) * 8 : code < 32 ? muSigns[code - 16] : hd44780_font_a00[code];
         for (int row = 0; row < 8; row++)
             for (int bit = 0; bit < 5; bit++)
                 if (rows[row] & (16 >> bit))
@@ -149,13 +163,11 @@ renderMu(QImage &image, const midi_lcd_t &lcd)
         const int pair = ch >= 0x80 && ch <= 0xcf ? ch - 0x7f : 0;
         return side ? pair % 9 : pair / 9;
     };
-    bool meters[2] = {};
+    const auto *seg = lcd.cgram + 24;
     for (int row = 0; row < 2; ++row) {
         for (int col = 0; col < 17; ++col) {
             int code = ram[row * 40 + col];
             int x = 13 + col * 46, y = 10 + row * 63;
-            if (row && col && code >= 0x80)
-                meters[(col - 1) / 8] = true;
             if (code >= 0x80 && code <= 0xcf) {
                 for (int side = 0; side < 2; ++side)
                     for (int n = 0; n < level(code, side); ++n)
@@ -168,32 +180,27 @@ renderMu(QImage &image, const midi_lcd_t &lcd)
                     for (int n = 0; n < height; ++n)
                         p.fillRect(x + side * 22, y + n * 8, 17, 6, ink);
                 }
-            } else if (code >= 0x10 && code < 0x20) {
-                if (code == 0x11)
-                    pointer(x + 31, y + 27, -26);
-                else
-                    pointer(x + 4, y + 27, 26);
             } else
                 glyph(x, y, 7, code);
         }
-        for (int col = 0; col < 2; ++col)
-            glyph(12 + row * 98 + col * 42, 172, 7, ram[(row ? 58 : 17) + col]);
         for (int col = 0; col < 3; ++col)
             glyph(210 + col * 25, 155 + row * 40, 5, ram[row * 40 + 20 + col]);
+        // The first dots of the fourth character are the picture's last column. Its others are segments.
+        for (int y = 0; y < 8; ++y)
+            if (lcd.cgram[(row ? 56 : 24) + y] & 16)
+                p.fillRect(285, 155 + row * 40 + y * 5, 4, 4, ink);
     }
+    // Two characters for the part and three for the MIDI channel.
+    for (int i = 0; i < 5; ++i)
+        glyph(12 + i * 38, 176, 6, ram[i < 2 ? 17 + i : 55 + i]);
     p.setPen(ink);
     QFont font("Sans Serif");
     font.setPixelSize(16);
     font.setBold(true);
     p.setFont(font);
-    // PLAY can put either bank beside the voice name, or show both together.
-    for (int i = 0; i < 32; ++i)
-        if ((lcd.led & 1) && meters[i / 16])
-            p.drawText(QRect(56 + i * 23, 133, 22, 21), Qt::AlignCenter, QString::number(i + 1));
-    if (ram[57] == 'O')
-        glyph(87, 172, 4, 'O');
-    if (ram[57] == 0x19 || ram[57] == 0x1a)
-        p.drawText(QRect(88, 156, 22, 20), Qt::AlignCenter, ram[57] == 0x19 ? "A" : "B");
+    for (int i = 0; i < 34; ++i)
+        if (seg[i < 18 ? 3 : 4] & 1)
+            p.drawText(QRect(10 + i * 23, 133, 22, 16), Qt::AlignCenter, i < 2 ? QStringLiteral("A%1").arg(i + 1) : QString::number(i - 1));
     for (int i = 0; i < 8; ++i) {
         for (int side = 0; side < 2; ++side)
             if (i < level(ram[19], side))
@@ -202,11 +209,23 @@ renderMu(QImage &image, const midi_lcd_t &lcd)
             if (lcd.cgram[56 + i] & (8 >> send))
                 p.fillRect(520 + send * 58, 162 + i * 9, 33, 7, ink);
     }
-    // CGRAM character 3 drives the mode pointers and the segmented key shift.
-    const auto *seg = lcd.cgram + 24;
+    // CGRAM character 3 drives the cursor, the mode pointers and the segmented key shift.
+    p.setPen(Qt::NoPen);
+    p.setBrush(ink);
+    const struct { int row, bit, x; } cursor[] = { { 2, 2, 148 }, { 1, 2, 225 }, { 0, 2, 268 }, { 3, 2, 340 }, { 4, 2, 400 },
+                                                   { 5, 2, 465 }, { 6, 2, 536 }, { 7, 2, 594 }, { 6, 1, 652 }, { 7, 1, 735 } };
+    for (const auto &c : cursor)
+        if (seg[c.row] & c.bit) {
+            const QPoint arrow[] = { { c.x - 11, 148 }, { c.x + 11, 148 }, { c.x, 157 } };
+            p.drawPolygon(arrow, 3);
+        }
     for (int i = 0; i < 4; ++i)
-        if (seg[4 + i % 2] & (4 << (i / 2)))
-            pointer(782, 151 + 24 * i, 12);
+        if (seg[4 + i % 2] & (4 << (i / 2))) {
+            const int y = 151 + 24 * i;
+            const QPoint pointer[] = { { 789, y - 8 }, { 799, y }, { 789, y + 8 } };
+            p.drawPolygon(pointer, 3);
+        }
+    p.setBrush(Qt::NoBrush);
     if (seg[0] & 4)
         p.fillRect(682, 197, 24, 5, ink);
     if (seg[0] & 8)
@@ -221,7 +240,8 @@ renderMu(QImage &image, const midi_lcd_t &lcd)
     if (seg[7] & 4) p.fillRect(749, 179, 5, 20, ink);
     if (seg[3] & 4) p.fillRect(750, 199, 26, 5, ink);
     p.setPen(QPen(ink, 4));
-    p.drawArc(QRect(435, 172, 60, 60), -30 * 16, 240 * 16);
+    if (seg[3] & 1) // PLAY and EDIT
+        p.drawArc(QRect(435, 172, 60, 60), -30 * 16, 240 * 16);
     for (int i = 0; i < 8; ++i)
         if (lcd.cgram[56 + i] & 1) {
             p.save();

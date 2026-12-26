@@ -45,6 +45,7 @@ private:
     QDial *dial;
     QDial *volume = nullptr;
     QDial *valueWheel = nullptr;
+    int wheelValue = 0;
     QList<QSlider *> sliders;
     int leds = 0;
     class PanelButton;

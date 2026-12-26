@@ -1607,12 +1607,27 @@ TEST_P(DeviceRomOn, OnlyModulesHaveInteractivePanels)
     };
     press(3); // PART +
     EXPECT_EQ(lcd.ddram[18], '2');
+    press(4); // PART -
+    EXPECT_EQ(lcd.ddram[18], '1');
+    press(13); // VALUE +
+    EXPECT_EQ(std::string((char *) lcd.ddram + 54, 3), "002");
+    press(14); // VALUE -
+    EXPECT_EQ(std::string((char *) lcd.ddram + 54, 3), "001");
+    press(5); // MUTE/SOLO: the meter of part 1 goes
+    EXPECT_EQ(lcd.ddram[41], 0x80);
+    press(5);
+    press(5);
+    EXPECT_EQ(lcd.ddram[41], 0x89);
     press(11); // SELECT right
     EXPECT_EQ(std::string((char *) lcd.ddram + 10, 6), "Volume");
     press(12); // SELECT left
     EXPECT_EQ(std::string((char *) lcd.ddram + 9, 5), "Grand");
     press(6, 0); // EDIT, volume down
     EXPECT_EQ(lcd.led, 2);
+    EXPECT_EQ(std::string((char *) lcd.ddram + 1, 6), "FILTER");
+    press(0, 0); // ENTER: the first of the filter's settings
+    EXPECT_EQ(lcd.ddram[0], 0x15);
+    press(10, 0); // EXIT
     EXPECT_EQ(std::string((char *) lcd.ddram + 1, 6), "FILTER");
     EXPECT_EQ(NotePeak(), 0);
     press(2); // UTIL, restore gain for subsequent tests

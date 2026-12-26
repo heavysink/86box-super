@@ -42,7 +42,8 @@ Hover over a button to see its shortcut.
 The volume knob adjusts output gain in 86Box. It keeps its setting across
 device restarts and shares it with Sound Canvas gain knobs. The power switch and A/D
 inputs are decorative. The LCD uses an approximate character font and
-segment layout. Neither daughterboard has a panel.
+segment layout. The LCD omits the MIC, LINE and BANK/PGM# legends.
+Neither daughterboard has a panel.
 
 ## MU50
 
@@ -488,7 +489,7 @@ these tests).
 
 | Tests | ROMs | What they check |
 | --- | --- | --- |
-| `YamahaPanel.*` in `sc55_panel_tests` | no | Model controls, gain after reopening, mode lamps, SELECT shortcuts, wheel wraparound and LCD meters |
+| `YamahaPanel.*` in `sc55_panel_tests` | no | Model controls, gain after reopening, mode lamps, SELECT shortcuts, wheel wraparound, LCD meters, symbols and selection arrows |
 | `DeviceRomOn.OnlyModulesHaveInteractivePanels` | yes | The daughterboards have no panel. On each MU, PART and SELECT change the display, mode keys light the expected lamps and zero gain silences a note |
 | `Swp00.*` | no | Each fix with it off, where the fault shows, and on: a release at every position within a sample, a quieter target after the decay, the next note's target left alone, an attack that never reads as dead. Two chips side by side keep their own setting |
 | `MidiSerial.*`, `Core.*` | no | The MIDI transmitter's bit times, and the stand-in core's timers and memory map |

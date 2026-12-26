@@ -267,7 +267,7 @@ PanelDial::paintEvent(QPaintEvent *)
     p.setPen(QPen(hasFocus() ? QColor("#ffbf70") : QColor("#10131a"), 3));
     p.setBrush(knob);
     p.drawEllipse(QPoint(0, 0), 36, 36);
-    p.rotate(wrapping() ? 180 + value() * 360.0 / (maximum() + 1) : -150 + value() * 3);
+    p.rotate(wrapping() ? 180 + value() * 360.0 / (wheel ? maximum() : maximum() + 1) : -150 + value() * 3);
     if (wheel) {
         QRadialGradient recess(0, -21, 14);
         recess.setColorAt(0, QColor("#1d202b"));
@@ -388,13 +388,13 @@ MidiPanel::MidiPanel(QWidget *parent, const QImage &lcd, int type)
             wheel->installEventFilter(this);
             // A full turn must fit in the switch queue, two edges per detent.
             constexpr int detents = 24;
-            wheel->setRange(0, detents - 1);
+            wheel->setRange(0, detents); // QDial wraps with both ends in one place.
             wheel->setWrapping(true);
             wheel->setAccessibleName(tr("Value"));
             wheel->setToolTip(wheel->accessibleName());
-            connect(wheel, &QDial::valueChanged, this, [this, last = 0](int value) mutable {
-                int delta = value - last;
-                last = value;
+            connect(wheel, &QDial::valueChanged, this, [this](int value) {
+                int delta = value - wheelValue;
+                wheelValue = value;
                 if (qAbs(delta) > detents / 2)
                     delta += delta > 0 ? -detents : detents;
                 // shortcut: VALUE presses run at 5 steps/s, up to 32 queued, until the encoder is emulated.
@@ -810,6 +810,13 @@ MidiPanel::sendControls()
 bool
 MidiPanel::eventFilter(QObject *watched, QEvent *event)
 {
+    /* QDial starts a drag by jumping to the pointer. Only turning the wheel from there sends steps. */
+    if (watched == valueWheel && event->type() == QEvent::MouseButtonPress) {
+        const QSignalBlocker block(valueWheel);
+        watched->event(event);
+        wheelValue = valueWheel->value();
+        return true;
+    }
     /* Focused buttons and the dial otherwise consume the arrow keys. */
     if (event->type() == QEvent::KeyPress || event->type() == QEvent::KeyRelease) {
         auto *key = static_cast<QKeyEvent *>(event);
@@ -1048,8 +1055,10 @@ MidiPanel::paintMu(QPainter &p) const
     const int right = screen.right() + 4;
     text({right, screen.y(), rack ? 48 : 65, 27}, "GENERAL\nMIDI", rack ? 9 : 12, print);
     label(p, {right, screen.y() + 24, rack ? 48 : 65, 31}, "XG", rack ? 22 : 29, true, print);
-    const char *modes[] = {"XG", "TG300B", "C/M", "PERFORM"};
-    for (int i = 0; i < 4; ++i)
+    // The MU50 lights both C/M and DOC for PERFORM.
+    const bool doc = type == MIDI_LCD_MU50;
+    const char *modes[] = {"XG", "TG300B", "C/M", doc ? "DOC" : "PERFORM", "PERFORM"};
+    for (int i = 0; i < (doc ? 5 : 4); ++i)
         text({right, screen.y() + (151 + 24 * i) * screen.height() / 240 - 8, rack ? 48 : 65, 16},
              modes[i], rack ? 9 : 12, print);
     p.fillRect(screen.adjusted(-4, -4, 4, 4), QColor("#242327"));

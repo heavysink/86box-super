@@ -189,7 +189,7 @@ TEST(YamahaPanel, ModelControlsAndDisplay)
         if (type == MIDI_LCD_MU100R) {
             for (auto *dial : window.findChildren<QDial *>())
                 if (dial->wrapping())
-                    dial->setValue(dial->maximum());
+                    dial->setValue(dial->maximum() - 1);
             EXPECT_EQ(midi_lcd_read_controls(&knob, nullptr), 1u << 14);
         }
         EXPECT_FALSE(window.grab().isNull());
@@ -216,6 +216,54 @@ TEST(YamahaPanel, ModeLampsFollowFirmwareBits)
         panel.setState(state);
         EXPECT_NE(buttons[i]->grab().toImage(), off);
     }
+}
+
+TEST(YamahaPanel, OnlyTurningTheWheelSendsSteps)
+{
+    midi_lcd_set_type(MIDI_LCD_MU100R);
+    QImage lcd;
+    MidiPanel panel(nullptr, lcd, MIDI_LCD_MU100R);
+    panel.resize(panel.sizeHint());
+    panel.show();
+    QDial *wheel = nullptr;
+    for (auto *dial : panel.findChildren<QDial *>())
+        if (dial->wrapping())
+            wheel = dial;
+    ASSERT_TRUE(wheel);
+    auto presses = [] {
+        int up = 0, down = 0, gain;
+        uint64_t last = 0;
+        for (int i = 0; i < 1300; ++i) {
+            const uint64_t now = midi_lcd_read_controls(&gain, nullptr);
+            up += (now & ~last) >> 13 & 1;
+            down += (now & ~last) >> 14 & 1;
+            last = now;
+        }
+        return qMakePair(up, down);
+    };
+    auto mouse = [&](QEvent::Type type, QPoint rim) {
+        const QPoint at = wheel->rect().center() + rim;
+        QMouseEvent event(type, at, wheel->mapToGlobal(at), type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton,
+                          type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(wheel, &event);
+    };
+    const QPoint three(35, 0), half(25, 25), six(0, 35);
+    mouse(QEvent::MouseButtonPress, three);
+    mouse(QEvent::MouseButtonRelease, three);
+    EXPECT_EQ(presses(), qMakePair(0, 0));
+    mouse(QEvent::MouseButtonPress, three);
+    mouse(QEvent::MouseMove, half);
+    mouse(QEvent::MouseMove, six);
+    mouse(QEvent::MouseButtonRelease, six);
+    EXPECT_EQ(presses(), qMakePair(6, 0));
+    // A notch of the mouse wheel is three steps, also across the place where the dial wraps.
+    for (int turn : { 1, -1, -1, 1 }) {
+        const QPoint at = wheel->rect().center();
+        QWheelEvent notch(at, wheel->mapToGlobal(at), {}, { 0, 120 * turn }, Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+        QApplication::sendEvent(wheel, &notch);
+        EXPECT_EQ(presses(), turn > 0 ? qMakePair(3, 0) : qMakePair(0, 3));
+    }
+    midi_lcd_set_type(MIDI_LCD_NONE);
 }
 
 TEST(YamahaPanel, DialsLeaveSelectKeysToFirmware)
@@ -247,7 +295,7 @@ TEST(YamahaPanel, WheelKeepsStepsAcrossWrap)
             continue;
         dial->setValue(10);
         dial->setValue(0);
-        dial->setValue(dial->maximum());
+        dial->setValue(dial->maximum() - 1);
         int gain;
         for (int step = 0; step < 21; ++step) {
             for (int i = 0; i < 20; ++i) {
@@ -256,6 +304,45 @@ TEST(YamahaPanel, WheelKeepsStepsAcrossWrap)
             }
         }
     }
+    midi_lcd_set_type(MIDI_LCD_NONE);
+}
+
+TEST(YamahaPanel, EverySignAndSegmentShows)
+{
+    auto section = ini_find_or_create_section(nullptr, "MIDI LCD");
+    const int saved = ini_section_get_int(section, "lcd_only", 0);
+    ini_section_set_int(section, "lcd_only", 1);
+    midi_lcd_set_type(MIDI_LCD_MU50);
+    midi_lcd_t state;
+    midi_lcd_get(&state);
+    auto grab = [&] {
+        midi_lcd_set_chars(1, state.ddram, state.cgram, 0, -1);
+        MidiLcdWindow view;
+        view.resize(800, 240);
+        view.show();
+        return view.grab().toImage();
+    };
+    // Characters 3 and 7 hold the picture's last column, the cursor, the numbers, the mode, the key shift, pan and sends.
+    const auto empty = grab();
+    for (int row = 0; row < 8; ++row)
+        for (int bit = 1; bit < 32; bit *= 2)
+            for (int character : { 3, 7 }) {
+                // Not drawn: MIC, LINE and BANK/PGM#. The lower half of the 1 in the key shift comes with the upper one.
+                if (character == 3 && ((bit == 1 && (row == 0 || row == 1 || row == 2 || row == 5)) || (bit == 8 && row == 7)))
+                    continue;
+                state.cgram[character * 8 + row] = bit;
+                EXPECT_NE(grab(), empty) << "character " << character << ", row " << row << ", bit " << bit;
+                state.cgram[character * 8 + row] = 0;
+            }
+    // The signs of the controller's own character set must not look alike.
+    QList<QImage> seen;
+    for (int code : { 0x20, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x19, 0x1a, 0x1d, 0x1e }) {
+        state.ddram[0] = code;
+        const auto image = grab().scaled(800, 240).copy(0, 0, 50, 70);
+        EXPECT_FALSE(seen.contains(image)) << "code " << code;
+        seen.append(image);
+    }
+    ini_section_set_int(section, "lcd_only", saved);
     midi_lcd_set_type(MIDI_LCD_NONE);
 }
 
@@ -275,19 +362,15 @@ TEST(YamahaPanel, CompactMetersFollowFirmware)
         return view.grab().toImage().scaled(view.size());
     };
     const auto menu = grab(2);
-    std::fill_n(state.ddram + 40, 9, 0x89);
+    state.cgram[27] = 1; // Character 3 lights the part numbers: 1 to 16, then 17 to 32.
     const auto left = grab(1);
-    std::fill_n(state.ddram + 49, 8, 0x89);
+    state.cgram[28] = 1;
     const auto both = grab(1);
-    std::fill_n(state.ddram + 40, 9, ' ');
-    const auto right = grab(1);
-    const QRect first(56, 134, 368, 20), second(424, 134, 368, 20);
+    const QRect first(56, 134, 368, 13), second(424, 134, 368, 13);
     EXPECT_NE(menu.copy(first), left.copy(first));
     EXPECT_EQ(menu.copy(second), left.copy(second));
     EXPECT_EQ(left.copy(first), both.copy(first));
     EXPECT_NE(left.copy(second), both.copy(second));
-    EXPECT_EQ(menu.copy(first), right.copy(first));
-    EXPECT_EQ(both.copy(second), right.copy(second));
 
     // Pan at center, then hard left on part 1. Part 2 stays centered.
     state.ddram[41] = 0xd7;

@@ -43,10 +43,13 @@ public:
         const int count = board_ == model::vl1 ? 49 : board_ == model::s80 ? 88 : 61;
         if (index < 0 || index >= count || ticks < 0 || ticks > 8191)
             return result::invalid;
+        if (board_ == model::vl1 && down && ticks == 0)
+            ticks = 1; // The VL1 maps a zero contact time to silent velocity 0.
         const int first = board_ == model::s80 ? 0x95 : 0xa4;
         return transition(index, down, {first + index, (ticks >> 7) | (down ? 0 : 64), ticks & 127});
     }
 
+    // shortcut: add held-button repeat (0x82) and foot switches (0x54-0x57) with the VL1 board.
     [[nodiscard]] result panel(int index, int down)
     {
         if (board_ != model::vl1 || index < 0 || index >= 50)

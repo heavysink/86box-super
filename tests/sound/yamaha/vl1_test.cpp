@@ -121,7 +121,7 @@ TEST(XM234A00, VL1Firmware)
         }
     }
 
-    constexpr int curve[][2] = {{1, 127}, {32, 57}, {1023, 2}, {1024, 1}, {8191, 1}};
+    constexpr int curve[][2] = {{0, 127}, {1, 127}, {32, 57}, {1023, 2}, {1024, 1}, {8191, 1}};
     for (const auto &[ticks, velocity] : curve) {
         ASSERT_EQ(scanner.key(0, 1, ticks), xm234a00::result::accepted);
         ASSERT_TRUE(deliver(3));

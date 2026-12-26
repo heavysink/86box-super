@@ -14,6 +14,7 @@ TEST(XM234A00, KeyboardRangesAndEdges)
         int last = model == board::vl1 ? 0xd4 : model == board::s80 ? 0xec : 0xe0;
         EXPECT_EQ(chip.key(-1, 1, 0), result::invalid);
         EXPECT_EQ(chip.key(last - first + 1, 1, 0), result::invalid);
+        EXPECT_EQ(chip.key(0, 1, -1), result::invalid);
         EXPECT_EQ(chip.key(0, 1, 8192), result::invalid);
         EXPECT_EQ(chip.key(0, 2, 1), result::invalid);
         if (model != board::vl1) {
@@ -60,4 +61,24 @@ TEST(XM234A00, RetryReleaseAndReset)
     chip.reset();
     EXPECT_FALSE(chip.irq());
     EXPECT_EQ(chip.read(), 0);
+}
+
+TEST(XM234A00, PanelRangeAndHeldReset)
+{
+    xm234a00 chip(board::vl1);
+    EXPECT_EQ(chip.panel(-1, 1), result::invalid);
+    EXPECT_EQ(chip.panel(50, 1), result::invalid);
+    for (int i = 0; i < 50; ++i) {
+        ASSERT_EQ(chip.panel(i, 1), result::accepted);
+        EXPECT_EQ(chip.read(), 0x80);
+        EXPECT_EQ(chip.read(), i);
+    }
+    ASSERT_EQ(chip.key(0, 1, 1), result::accepted);
+    chip.reset();
+    ASSERT_EQ(chip.panel(0, 1), result::accepted);
+    ASSERT_EQ(chip.key(0, 1, 0), result::accepted);
+    ASSERT_EQ(chip.key(0, 0, 0), result::accepted);
+    for (int byte : {0x80, 0, 0xa4, 0, 1, 0xa4, 64, 0})
+        EXPECT_EQ(chip.read(), byte);
+    EXPECT_FALSE(chip.irq());
 }

@@ -18,7 +18,7 @@
 TODOs:
   - 7 bits are still not understood in the MEG instructions
   - in the lfo, the top of slot 9 is not understood
-  - slot b is not understood but used (and even read at times)
+  - (86Box: slot b is the pitch envelope's speed, see there)
   - some instruments from the demo don't work well (not sure which)
   - there seems to be some saturation at times in the demo
   - lots of control registers are not understood, in particular
@@ -108,7 +108,7 @@ TODOs:
   cccccc 001000  AWM2/Envelope    ssss ssss tttt tttt                      Decay 2 speed and target
   cccccc 001001  AWM2/Envelope    ssss ssss gggg gggg                      Release speed & global volume
   cccccc 001010  AWM2/LFO         tt.s ssss mppp pppp                      LFO type, step, pitch mode, pitch depth
-  cccccc 001011   ?
+  cccccc 001011  AWM2/Pitch envelope  ssss ssss .... ....                  Speed (86Box)
   cccccc 001100   ?
   cccccc 001101   ?
 
@@ -142,7 +142,7 @@ TODOs:
 
   101*** 00111*   ? sy5x
 
-  cccccc 010000   ?
+  cccccc 010000  AWM2/Pitch envelope  .utt tttt tttt tttt                  In use, target (86Box)
 
   cccccc 010001  AMW2/Streaming   ?-pp pppp pppp pppp                      Pitch
   cccccc 01001*  AMW2/Streaming   ?Lll llll ssss ssss ssss ssss ssss ssss  Loop disable. Loop size adjust. Number of samples before the loop point
@@ -1653,7 +1653,7 @@ u16 swp30_device::lfo_block::get_amplitude() const
 
 s16 swp30_device::lfo_block::get_pitch() const
 {
-	s32 v = (m_state - 0x400) * m_pitch_depth;
+	s32 v = ((m_state >> 1) - 0x400) * m_pitch_depth; // 86Box: MAME takes all 12 bits, twice as deep and sharp
 	if(m_pitch_mode)
 		return v >> 8;
 	else
@@ -1689,6 +1689,41 @@ u16 swp30_device::lfo_block::amplitude_r()
 
 
 
+/*
+Pitch envelope block (86Box: MAME has none)
+
+  cccccc 001011  ssss ssss .... ....       Speed
+  cccccc 010000  .utt tttt tttt tttt       In use, target
+
+The target is signed, in the unit of the pitch (1024 to the octave).  The level moves there with the steps
+of the volume envelope.  Keyon puts it there at once: the firmware writes the start level, keys the voice on
+and then writes the target.  A voice without an envelope has u clear and target 0.  Worked out from what the
+MU90's and MU100's firmware writes for the XG pitch EG settings, against the MU50, whose firmware moves the
+pitch itself.
+*/
+
+void swp30_device::pitch_envelope_block::clear()
+{
+	m_speed = 0;
+	m_target = 0;
+	m_level = 0;
+}
+
+s32 swp30_device::pitch_envelope_block::step(u32 sample_counter)
+{
+	const s32 target = util::sext(m_target, 14), step = envelope_block::level_step(m_speed >> 8, sample_counter);
+	m_level = m_level < target ? std::min(m_level + step, target) : std::max(m_level - step, target);
+	return m_level;
+}
+
+void swp30_device::pitch_envelope_block::keyon()
+{
+	m_level = util::sext(m_target, 14);
+}
+
+
+
+
 s32 swp30_device::volume_apply(s32 level, s32 sample)
 {
 	// Level is 4.10 floating point positive, and represents an attenuation
@@ -1714,7 +1749,7 @@ void swp30_device::awm2_step(std::array<s32, 0x40> &samples_per_chan)
 
 		auto &lfo = m_lfo[chan];
 
-		auto [sample1, trigger_release] = m_streaming[chan].step(m_wave_cache, lfo.get_pitch());
+		auto [sample1, trigger_release] = m_streaming[chan].step(m_wave_cache, lfo.get_pitch() + m_pitch_envelope[chan].step(m_meg->m_sample_counter)); // 86Box: pitch envelope
 		if(trigger_release)
 			m_envelope[chan].trigger_release();
 
@@ -1954,6 +1989,8 @@ void swp30_device::device_reset()
 		i.clear();
 	for(auto &e : m_envelope)
 		e.clear();
+	for(auto &p : m_pitch_envelope) // 86Box
+		p.clear();
 	for(auto &l : m_lfo)
 		l.clear();
 
@@ -1988,8 +2025,9 @@ void swp30_device::map(address_map &map)
 	rchan(map, 0x08).rw(FUNC(swp30_device::decay2_r), FUNC(swp30_device::decay2_w));
 	rchan(map, 0x09).rw(FUNC(swp30_device::release_glo_r), FUNC(swp30_device::release_glo_w));
 	rchan(map, 0x0a).rw(FUNC(swp30_device::lfo_type_step_pitch_r), FUNC(swp30_device::lfo_type_step_pitch_w));
-	// 0b-0d missing
-	// 10 missing
+	rchan(map, 0x0b).rw(FUNC(swp30_device::pitch_envelope_speed_r), FUNC(swp30_device::pitch_envelope_speed_w)); // 86Box
+	// 0c-0d missing
+	rchan(map, 0x10).rw(FUNC(swp30_device::pitch_envelope_target_r), FUNC(swp30_device::pitch_envelope_target_w)); // 86Box
 	rchan(map, 0x11).rw(FUNC(swp30_device::pitch_r), FUNC(swp30_device::pitch_w));
 	rchan(map, 0x12).rw(FUNC(swp30_device::start_h_r), FUNC(swp30_device::start_h_w));
 	rchan(map, 0x13).rw(FUNC(swp30_device::start_l_r), FUNC(swp30_device::start_l_w));
@@ -2100,6 +2138,7 @@ void swp30_device::keyon_w(u16)
 			m_iir1     [chan].keyon();
 			m_envelope [chan].keyon();
 			m_lfo      [chan].keyon(machine());
+			m_pitch_envelope[chan].keyon(); // 86Box
 
 			if(1)
 				logerror("[%08d] keyon %02x %s\n", m_meg->m_sample_counter, chan, m_streaming[chan].describe());
@@ -2362,6 +2401,28 @@ template<int Sel> u16 swp30_device::revram_data_r()
 	return Sel ? (m_revram_data >> 16) : m_revram_data;
 }
 
+
+
+// Pitch envelope trampolines (86Box)
+u16 swp30_device::pitch_envelope_speed_r(offs_t offset)
+{
+	return m_pitch_envelope[offset >> 6].m_speed;
+}
+
+void swp30_device::pitch_envelope_speed_w(offs_t offset, u16 data)
+{
+	m_pitch_envelope[offset >> 6].m_speed = data;
+}
+
+u16 swp30_device::pitch_envelope_target_r(offs_t offset)
+{
+	return m_pitch_envelope[offset >> 6].m_target;
+}
+
+void swp30_device::pitch_envelope_target_w(offs_t offset, u16 data)
+{
+	m_pitch_envelope[offset >> 6].m_target = data;
+}
 
 
 // Streaming block trampolines

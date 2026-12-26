@@ -20,7 +20,8 @@ using xg_rom_images = std::vector<std::vector<u8>>;
 class xg_core {
 public:
 	// Throws xg_rom_error if a ROM image is not the expected file.
-	// SWP00 only. Bits 0 and 1 fix hanging notes, bit 2 fixes effects.
+	// SWP00 only. Bits 0 and 1 fix hanging notes, bit 2 fixes effects,
+	// compressed samples and vibrato.
 	// Use 0 for MAME comparisons and 3 for the original reviewed recordings.
 	xg_core(xg_model model, const xg_rom_images &roms, int fixes = 3, int version = 0);
 

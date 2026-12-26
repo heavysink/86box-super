@@ -63,7 +63,7 @@ attotime emu_timer::remaining() const noexcept
 //  scheduler
 // ======================================================================
 
-device_scheduler::device_scheduler(running_machine &machine) : m_machine(machine)
+device_scheduler::device_scheduler()
 {
 	auto never = std::make_unique<emu_timer>();
 	never->m_scheduler = this;
@@ -251,7 +251,7 @@ void device_scheduler::execute_timers()
 //  machine
 // ======================================================================
 
-running_machine::running_machine() : m_scheduler(*this)
+running_machine::running_machine()
 {
 	m_stop_timer = m_scheduler.timer_alloc([](s32) {});
 }

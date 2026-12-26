@@ -168,6 +168,13 @@ changes the output routing and parts of the SWP30 chip model.
   Separate delay indices remove hiss from insertion effects such as Chorus
   and Flanger. On the MU100 and MU100R, following the Lo-Fi program's jumps
   prevents a loud pop followed by silence.
+- **Vibrato was twice as deep, and sharp.** MAME takes one bit too many of the
+  chip's vibrato counter. In 86Box a note swings evenly around its own pitch,
+  as far as on the older models.
+- **Notes did not slide.** The chip has an envelope for the pitch, which MAME
+  does not know. Synth Drum missed its long fall, and the XG settings of the
+  pitch envelope did nothing. 86Box's was made from what the firmware writes
+  and compared with the MU50.
 - **The SWP30 is newer than MAME 0.289's.** It is MAME's file as of
   2026-10-31, with nine fixes to the chip that are in no release yet.
 
@@ -224,8 +231,8 @@ is the MU100's: a voltage on one input tells the firmware which unit it is in.
 What is missing: the plug-in boards (both slots are empty), the front panel,
 the battery memory, the A/D inputs and the host connector.
 
-**Against MAME.** The MU100 has the MU90's newer SWP30 with the change to its
-clear request, so it clicks at no reset, and no release of MAME plays the
+**Against MAME.** The MU100 has the MU90's newer SWP30 with the same
+changes, so it clicks at no reset, and no release of MAME plays the
 same. Its right side is where MAME has it, on the chip's second output. What
 was compared, with MAME 0.289's SWP30 in place: firmware v1.11 gave the same
 samples as `mame mu100 -nodrc` on the test song and the four note patterns,
@@ -398,6 +405,24 @@ registers six. With those lengths the first poll comes later than 0.36 ms and
 the first fix alone is enough. That change is not made here: its output could
 no longer be compared with MAME's, and nobody has measured a real board.
 
+## Effects, compressed samples and vibrato of the SWP00
+
+A third bit of the same switch corrects MAME's SWP00 in three more places. All
+three are enabled on the DB50XG, DB60XG and MU50:
+
+- **Effects.** The main reverb and chorus, and the variation's choruses,
+  echoes, gate and early reflections, Auto Pan and Distortion work as the
+  firmware sets them up. What each makes of a click was compared with the
+  MU90, whose firmware brings its own effects program.
+- **Compressed samples.** Each byte of these is a step from the value before.
+  MAME lost a little at every step, so that notes swung around a value far
+  from zero: a trumpet's C5 by 61 % of its peak. They are now decoded as on
+  the SWP30, and looped samples come back to the value they started from.
+- **Vibrato.** Its depth now follows the pitch. Before, the modulation wheel
+  was many times too strong on low notes and too weak on high ones.
+
+Nobody has compared these with a real board.
+
 ## Implementation
 
 `src/sound/midi_yamaha.cpp` is the 86Box device. `src/sound/yamaha/` is the
@@ -449,7 +474,8 @@ these tests).
 | `H8TablesMatchTheirGenerator` | no | The checked-in opcode tables are what MAME's generator makes |
 | `Runs/Board.WithoutFixes*` | yes | With the fixes off, ten runs give the same samples as MAME 0.289: a 20 s song and four note patterns on each board |
 | `Runs/Board.WithFixes*`, `TwoBoards.*` | yes | Every note sounds and ends. The SWP00 fingerprints use the original hanging-note fixes alone to match the reviewed recordings. Two boards keep independent settings. |
-| `Synth.TheSwp00Models*`, `Synth.TheSwp30Models*` | yes | With the effects fixes enabled, compare main and variation Hall, check distortion levels and Auto Pan, and test variation output, Lo-Fi switching and insertion chorus on the applicable models. |
+| `Synth.TheSwp00Models*`, `Synth.TheSwp30Models*` | yes | With the effects fixes enabled, compare main and variation Hall, check distortion levels and Auto Pan, and test variation output, Lo-Fi switching and insertion chorus on the applicable models. Compressed sounds swing around zero. |
+| `Synth.VibratoIs*`, `Synth.MainChorus*`, `Synth.PitchEnvelope*`, `Synth.EveryEffect*` | yes | The modulation wheel moves the pitch evenly up and down and as far on every key, the main chorus bends it as far, and the pitch envelope takes the same time, on all six models. A chord through every effect type gives the reviewed output on the DB50XG and MU90 |
 | `Synth.*` | yes | The core's interface: a live note, a held piano note that fades, all 61 drums of the standard kit ending, 3,000 bytes in a row each read by the firmware 320 to 360 µs after it was sent, any block size, wrong ROMs, a bounded queue, a contained fault |
 | `RolandConfig.Yamaha*`, `RolandConfig.OkWaits*`, `RolandConfig.AFoundSet*`, `RolandConfig.AfterARefusedSet*`, `RolandConfig.ARepaired*`, `RolandRoms.FindsBoards*` | no | The settings, in `sc55_panel_tests` (`ctest -R '^Sc55Panel$'`): the dialog opens on the daughterboards, lists both boards, counts only Yamaha sets in a folder that also has Roland ones, keeps a saved board, takes a folder typed by hand, and once one board was found offers the other only with the manual options. **OK** is refused while a scan runs, at the first scan and at a later one, also after the choices are changed meanwhile. A found board whose program ROM has gone or become the other board's since the scan is refused, also with the other board whole in the same folder, and a folder given by hand is still taken. After such a refusal a scan that finds the set only in a subfolder, or not at all, leaves the model unchosen and **OK** off, also when the choices are shown again; the old folder does not come back as a manual one and no other board is chosen. The set can then be chosen where it was found, or the old folder by asking for the manual option. A set put back in place is chosen again by the scan, and a whole set that is only outside a new scan folder stays chosen as the saved folder. With `ROLAND_ROM_DIR` set, `RolandConfig.YamahaScanLeavesRolandImagesAlone` checks that a Yamaha scan of a folder with Munt and 88emu images reports the two boards only. The scan finds two boards that share their wave ROMs, in a folder each or in one folder, and not a board whose program ROM is the other board's |
 | `Runs/Board.*/mu50_*`, `Synth.*`, `DeviceRom.TheMu50*` | yes, in `mu50/` | The MU50: eight runs against MAME 0.289 (five on v1.06, the song on the other three versions) with the fixes off, the same runs ending in silence with them on, a live note after the 8 s start-up, a board's program and another version's program refused, a guest note on each firmware through the device, and another version's program under the chosen file name refused by the device. Each of these asks only for the files it needs, the two wave ROMs included, so a library with MAME's three versions runs all but the v1.06 runs and one without a wave ROM skips the MU50. `Device.TheMu50*` and `RolandConfig.YamahaModule*` need no ROMs: which firmware the device loads (the one the settings name, else the newest there, no other in place of a named one that is missing, and none for a name the model does not have), and the dialog listing the versions found and saving the choice. `RolandConfig.ManualDefault*` and `RolandConfig.ASavedFirmware*`: **Manual / default** saves no version even after another was looked at, a saved version whose program ROM has gone is shown as unavailable and cannot be accepted, a saved version name the model does not have gets the advice to choose and keeps it after a scan and after Enter, and a saved version outside the scan folder stays chosen and is still checked at **OK** |

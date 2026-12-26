@@ -19,7 +19,7 @@ public:
 	void map(address_map &map) ATTR_COLD;
 	void require_sync();
 
-	// 86Box: bit 0 fixes decay, bit 1 attack status and bit 2 effects.
+	// 86Box: bit 0 fixes decay, bit 1 attack status and bit 2 effects, compressed samples and vibrato.
 	// The MAME comparisons leave all three off.
 	void set_hang_fixes(int fixes) { m_hang_fixes = fixes; }
 
@@ -48,12 +48,14 @@ private:
 		s16 m_dpcm_s0, m_dpcm_s1;
 		u32 m_dpcm_pos;
 		s32 m_dpcm_delta;
+		s32 m_dpcm_rem; // 86Box
+		bool m_fixed; // 86Box: bit 2 of set_hang_fixes
 
 		bool m_first, m_done;
 		s16 m_last;
 
 		void clear();
-		void keyon();
+		void keyon(bool fixed); // 86Box: fixed
 		std::pair<s16, bool> step(wave_access_cache &wave, s32 fmod);
 
 		template<int Sel> void phase_w(u8 data);

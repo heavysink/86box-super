@@ -177,18 +177,22 @@ void swp00_device::streaming_block::clear()
 	m_dpcm_s0 = m_dpcm_s1 = 0;
 	m_dpcm_pos = 0;
 	m_dpcm_delta = 0;
+	m_dpcm_rem = 0; // 86Box
+	m_fixed = false; // 86Box
 	m_first = false;
 	m_done = false;
 	m_last = 0;
 }
 
-void swp00_device::streaming_block::keyon()
+void swp00_device::streaming_block::keyon(bool fixed) // 86Box: fixed
 {
 	m_pos = -m_start;
 	m_pos_dec = (m_phase << 1) & 0x7ffe;
 	m_dpcm_s0 = m_dpcm_s1 = 0;
-	m_dpcm_pos = m_pos+1;
+	m_dpcm_pos = fixed ? m_pos : m_pos+1; // 86Box: the first byte counts too
 	m_dpcm_delta = 0;
+	m_dpcm_rem = 0; // 86Box
+	m_fixed = fixed; // 86Box
 	m_first = true;
 	m_done = false;
 }
@@ -251,6 +255,15 @@ void swp00_device::streaming_block::dpcm_step(u8 input)
 	s32 limit = max_value[scale];
 
 	m_dpcm_s0 = m_dpcm_s1;
+	if(m_fixed) {
+		// 86Box: swp30.cpp's rounding. Only with it does a looped sample come back to the value it started from.
+		const s32 shift = 3 - mode, acc = m_dpcm_s1 >> scale;
+		m_dpcm_s1 = std::clamp<s32>((acc + m_dpcm_delta + dpcm_expand[input]) << scale, -0x8000, limit);
+		const s32 y = ((m_dpcm_s1 >> scale) - acc) * ((1 << shift) - 1) + m_dpcm_rem, rest = y & ((1 << shift) - 1);
+		m_dpcm_delta = y >> shift;
+		m_dpcm_rem = rest ? rest - (1 << shift) : 0;
+		return;
+	}
 
 	s32 delta = m_dpcm_delta + dpcm_expand[input];
 	s32 sample = m_dpcm_s1 + (delta << scale);
@@ -303,13 +316,17 @@ std::pair<s16, bool> swp00_device::streaming_block::step(wave_access_cache &wave
 	// The multiplier has a precision limited to 15 bits
 	s32 result = val0 + ((((val1-val0) * interp) >> 10) << 1);
 
-	m_pos_dec += step + (fmod << 4);
+	// 86Box: MAME's vibrato has the right depth only where a sample plays at its own speed (step 0x8000)
+	m_pos_dec += step + (m_fixed ? (s32(step) * fmod) >> 11 : fmod << 4);
 	if(m_pos_dec >= 0x8000) {
 		m_first = false;
 		m_pos += m_pos_dec >> 15;
 		m_pos_dec &= 0x7fff;
 		if(m_pos >= m_loop) {
 			if(m_loop) {
+				if(m_fixed && (m_format & 0xc0) == 0xc0) // 86Box: a high note passes the end with bytes unread
+					while(s32(m_dpcm_pos) <= m_loop)
+						dpcm_step(wave.read_byte(m_address + m_dpcm_pos++));
 				m_pos -= m_loop;
 				if((m_format & 0xc0) != 0xc0) {
 					m_pos_dec += (m_format << 9) & 0x7e00;
@@ -1652,7 +1669,7 @@ void swp00_device::keyon(int chan)
 	m_stream->update();
 
 	logerror("keyon %02x: %s\n", chan, m_streaming[chan].describe());
-	m_streaming[chan].keyon();
+	m_streaming[chan].keyon(m_hang_fixes & 4); // 86Box
 	m_envelope [chan].keyon();
 	m_filter   [chan].keyon();
 	m_lfo      [chan].keyon();
@@ -1844,6 +1861,8 @@ template<size_t Size> s32 swp00_device::delay_block<Size>::rlfo(int offreg, u32 
 
 	// Offset is 12.22
 	u64 lfo_offset = lfo_phase * m_swp->rext(levelreg);
+	if(m_swp->m_hang_fixes & 4) // 86Box: MAME moves by one sample, not four
+		lfo_offset <<= 2;
 	u32 lfo_i_offset = lfo_offset >> 22;
 	s32 lfo_i_frac = lfo_offset & 0x3fffff;
 
@@ -2061,12 +2080,12 @@ void swp00_device::sound_stream_update(sound_stream &stream)
 			s32 mod3 = lfo_mod(lfo3b, 0xa4);
 
 			m_var_lfo_h_1 = m9(m_var_lfo_h_1, 0x9e) + m9(tap1, 0x9f);
-			m_var_lfo_h_2 = m9(m_var_lfo_h_2, 0xa0) + m9(tap1, 0xa1);
+			m_var_lfo_h_2 = m9(m_var_lfo_h_2, 0xa0) + m9(wired ? tap2 : tap1, 0xa1);
 
 			bvar.w(0xae, var_filtered_l + m9(var_filtered_r, 0xaa) + m9(m_var_lfo_h_1, 0xab) + m9(m_var_lfo_h_2, 0xac));
 			bvar.w(0xb1,                  m9(var_filtered_r, 0xad) + m9(m_var_lfo_h_1, 0xae) + m9(m_var_lfo_h_2, 0xaf));
 
-			var_out_l = m9(var_filtered_l, 0xb2) + m9(var_filtered_r, 0xb3) + m9(m9v(tap2, mod1), 0xb4) + m9(m9v(tap3, mod3), 0xb5) + m9(tap4, 0xb6);
+			var_out_l = m9(var_filtered_l, 0xb2) + m9(var_filtered_r, 0xb3) + m9(m9v(wired ? tap1 : tap2, mod1), 0xb4) + m9(m9v(tap3, mod3), 0xb5) + m9(tap4, 0xb6);
 			var_out_r = m9(var_filtered_l, 0xb7) + m9(var_filtered_r, 0xb8) + m9(m9v(tap2, mod2), 0xb9) + m9(m9v(tap3, mod3), 0xba) + m9(tap4, 0xbb);
 
 			break;
@@ -2149,8 +2168,8 @@ void swp00_device::sound_stream_update(sound_stream &stream)
 			m_var_filter_3 = var_filtered;
 
 			// Gating/ER reverb injection with some filtering
-			bvar.w(0x7e, m9(bvar.r(0x6c), 0x7b) + m9(var_m, 0x7c));
-			s32 tap0 = m7(bvar.r(0x6c), 0x7e) + m7(var_m, 0x7f);
+			bvar.w(0x7e, m9(bvar.r(0x6c), 0x7b) + m9(wired ? var_filtered : var_m, 0x7c));
+			s32 tap0 = m7(bvar.r(0x6c), 0x7e) + m7(wired ? var_filtered : var_m, 0x7f);
 			bvar.w(0x84, m9(bvar.r(0x78), 0x81) + m9(tap0, 0x82));
 
 			s32 var_f3_1 = bvar.r(0x6f);
@@ -2177,6 +2196,9 @@ void swp00_device::sound_stream_update(sound_stream &stream)
 
 			// Distortion stage
 			s32 dist1 = saturate(m7(var_filtered, 0x76));
+			if(wired) // 86Box: MAME leaves out these three steps
+				for(int reg : { 0x7a, 0x7d, 0x80 })
+					dist1 = saturate(m7(dist1, reg));
 			s32 dist2 = saturate(m7(dist1,        0x83));
 			s32 dist3 = saturate(m7(dist2,        0x87));
 			s32 dist4 = saturate(m7(dist3,        0x8a));

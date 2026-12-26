@@ -23,7 +23,8 @@ ends between two samples can move one of the CPU's writes to the chip by a
 sample. MAME has a timer there that the player lacks; which one was not found.
 
 Local changes to MAME's files. Every changed place is marked "86Box".
-- sound/swp00.cpp, swp00.h: two fixes for notes that never fade or never end, one for the effects.
+- sound/swp00.cpp, swp00.h: two fixes for notes that never fade or never end, one for the effects,
+  compressed samples and vibrato.
   Each chip has its own switch for them (set_hang_fixes), off unless a board
   turns it on. The decay is started again when a quieter target arrives after
   it was marked done, and an attacking voice never reports an attenuation
@@ -31,8 +32,17 @@ Local changes to MAME's files. Every changed place is marked "86Box".
   firmware sets them up. MAME's main reverb used other delay lines' addresses
   in ten places, Auto Pan stood still, gate and early reflections took their
   right side from the left, and Distortion, Overdrive and Amp Simulator clipped
-  64 times too low. The main Hall reverb now correlates above 0.99 with
-  the Hall variation effect. The MAME comparisons use mask 0, the original
+  64 times too low and left out three of their nine gain steps. Gate and early
+  reflections also left out their two filters, the variation's choruses and
+  echoes played the right side's delay line on both sides, and the main chorus
+  moved a quarter as far. The main Hall reverb now correlates above 0.99 with
+  the Hall variation effect. Bit 2 also decodes compressed samples as swp30.cpp
+  does: what a step's rounding leaves goes into the next step, the first byte
+  counts, and a high note reads every byte before it returns to the loop's start.
+  MAME's looped samples did not come back to the value they started from, so
+  notes swung around a value far from zero. And it scales the vibrato with the
+  pitch step: MAME's was too deep on low notes and too shallow on high ones.
+  The MAME comparisons use mask 0, the original
   reviewed recordings use 3, and the emulator uses 7.
 - sound/swp30.cpp, swp30.h: the "ram memory bank clear" register, which MAME
   only logs, empties the bank, and the bank takes only zeroes from the effects
@@ -56,6 +66,13 @@ Local changes to MAME's files. Every changed place is marked "86Box".
   Lo-Fi uses bit 63 for forward jumps. Condition 1 always jumps, 4 tests for
   a positive value and 6 for a nonpositive value saved by bit 32. Skipped
   instructions still consume cycles. The unused recompiler is unchanged.
+- sound/swp30.cpp: the vibrato takes the upper 11 of the LFO's 12 bits. MAME
+  takes all 12, which swings the pitch twice as deep and sharp.
+- sound/swp30.cpp, swp30.h: the pitch envelope, which MAME does not have.
+  Register 0b holds its speed, by the rule of the volume envelope, and register
+  10 its target; key-on puts the level on the target. Worked out from what the
+  firmware writes, and compared with the MU50, whose firmware moves the pitch
+  itself.
 - cpu/h8/h8.lst: mulxu.w multiplied two u16 as int, which can overflow. One
   operand is cast to u32.
 - cpu/h8/h8_timer16.cpp, h8_sci.cpp, h8_adc.cpp: five calls of exit() or

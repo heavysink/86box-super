@@ -215,7 +215,17 @@ private:
 		u16 decay2_r() const;
 		u16 release_glo_r() const;
 
-		u16 level_step(u32 speed, u32 sample_counter);
+		static u16 level_step(u32 speed, u32 sample_counter); // 86Box: static
+	};
+
+	struct pitch_envelope_block { // 86Box: MAME has none
+		u16 m_speed;
+		u16 m_target;
+		s32 m_level;
+
+		void clear();
+		void keyon();
+		s32 step(u32 sample_counter);
 	};
 
 	struct lfo_block {
@@ -342,6 +352,7 @@ private:
 	std::array<iir1_block,      0x40> m_iir1;
 	std::array<envelope_block,  0x40> m_envelope;
 	std::array<lfo_block,       0x40> m_lfo;
+	std::array<pitch_envelope_block, 0x40> m_pitch_envelope; // 86Box
 
 	std::array<mixer_slot, 0x80> m_mixer;
 
@@ -383,6 +394,12 @@ private:
 	u16 address_l_r(offs_t offset);
 	void address_h_w(offs_t offset, u16 data);
 	void address_l_w(offs_t offset, u16 data);
+	// 86Box
+	u16 pitch_envelope_speed_r(offs_t offset);
+	void pitch_envelope_speed_w(offs_t offset, u16 data);
+	u16 pitch_envelope_target_r(offs_t offset);
+	void pitch_envelope_target_w(offs_t offset, u16 data);
+
 	u16 pitch_r(offs_t offset);
 	void pitch_w(offs_t offset, u16 data);
 

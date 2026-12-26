@@ -144,20 +144,20 @@ const run runs[] = {
 	// With 0.289's file and wiring in their place, all five test files matched "mame mu90 -nodrc" sample for sample.
 	// The fingerprints are of the output on 2026-12-25: every note there on both sides, silent before the music and
 	// at the end. Nobody has listened to it.
-	{ xg_model::mu90, "song", 33, 0, 0x72eb47e9ce6a7f84 },
+	{ xg_model::mu90, "song", 33, 0, 0x040d7cc37ddf8617 },
 	{ xg_model::mu90, "strings-long", 40, 0, 0x0da3a1387a888f2b, 1.0, 0.9 },
-	{ xg_model::mu90, "flute-short", 28, 0, 0x33dc4104ed6a6c7f, 0.25, 0.24 },
+	{ xg_model::mu90, "flute-short", 28, 0, 0xa0de8e9c96df2a2b, 0.25, 0.24 },
 	// The MU100 on its four firmware versions, and the MU100R. As for the MU90 no release of MAME plays the same.
 	// With 0.289's SWP30 in place, v1.11 matched "mame mu100 -nodrc" sample for sample on all five test files and
 	// v1.03 on the song. v1.06, v1.05 and the MU100R differed from MAME by at most 4 of 32768 for 3 s of the song, and
 	// matched once one more timer was made to fire at the right moment: MAME's time slices, not the unit (see README.86Box).
 	// The fingerprints are of the output on 2026-12-25, as for the MU90. v1.06 and v1.05 play this song the same.
-	{ xg_model::mu100, "song", 33, 0, 0x13737c6eb10b404d },
+	{ xg_model::mu100, "song", 33, 0, 0xa70657e6e6085b8a },
 	{ xg_model::mu100, "strings-long", 40, 0, 0x4fe06b2e7c66e79d, 1.0, 0.9 },
-	{ xg_model::mu100, "song", 33, 0, 0x81296e1a4f4333ac, 0, 0, 1 },
-	{ xg_model::mu100, "song", 33, 0, 0x81296e1a4f4333ac, 0, 0, 2 },
-	{ xg_model::mu100, "song", 33, 0, 0xec1b18da28a52b46, 0, 0, 3 },
-	{ xg_model::mu100r, "song", 33, 0, 0xd484be269795d35c },
+	{ xg_model::mu100, "song", 33, 0, 0x1159e8eb4f522c74, 0, 0, 1 },
+	{ xg_model::mu100, "song", 33, 0, 0x1159e8eb4f522c74, 0, 0, 2 },
+	{ xg_model::mu100, "song", 33, 0, 0x79f3d503b7ae5a98, 0, 0, 3 },
+	{ xg_model::mu100r, "song", 33, 0, 0x57f334b37a0eeea7 },
 };
 
 class Board : public testing::TestWithParam<run> {
@@ -571,6 +571,143 @@ TEST_F(Synth, TheSwp00ModelsDistortionIsHeardAndAutoPanMoves)
 		for (std::size_t i = 0; i < pan.size(); i += 2)
 			apart = std::max(apart, std::abs(pan[i] - pan[i + 1]));
 		EXPECT_GT(apart, 200) << "left and right take turns";
+	}
+}
+
+// A chord through every type of effect in turn. The changes to MAME's effects are spread over many lines of swp00.cpp
+// and swp30.cpp; this notices when one gets lost, for example with a newer file from MAME. As for the songs: if a
+// change is intended, listen to the result and then replace the fingerprint.
+TEST_F(Synth, EveryEffectSoundsAsReviewed)
+{
+	if (there({ xg_model::db50xg, xg_model::mu90 }).empty())
+		GTEST_SKIP() << "YAMAHA_ROM_DIR has neither the DB50XG nor the MU90";
+	struct {
+		xg_model model;
+		std::vector<u8> part, type; // addresses: the part the effect is put into, and the effect's type
+		u64 reviewed;
+	} const effects[] = {
+		{ xg_model::db50xg, { 0x02, 0x01, 0x5b }, { 0x02, 0x01, 0x40 }, 0x1ab552d666154046 },
+		{ xg_model::mu90, { 0x03, 0x00, 0x0c }, { 0x03, 0x00, 0x00 }, 0x10ead37b3743b612 },
+	};
+	for (const auto &[model, part, type, reviewed] : effects) {
+		if (installed(model).empty())
+			continue;
+		xg_synth synth(model, roms_of(model));
+		send(synth, { 0xf0, 0x43, 0x10, 0x4c, part[0], part[1], part[2], 0x00, 0xf7 });
+		std::vector<s16> heard;
+		for (u8 number = 0x01; number <= 0x5e; number = number == 0x0c ? 0x41 : number + 1) {
+			send(synth, { 0xf0, 0x43, 0x10, 0x4c, type[0], type[1], type[2], number, 0x00, 0xf7 });
+			render(synth, RATE * 3 / 10); // the unit is silent while it changes the effect
+			send(synth, { 0x90, 0x3c, 0x60, 0x43, 0x60 });
+			const std::vector<s16> chord = render(synth, RATE / 4);
+			send(synth, { 0x80, 0x3c, 0x40, 0x43, 0x40 });
+			const std::vector<s16> tail = render(synth, RATE / 8);
+			heard.insert(heard.end(), chord.begin(), chord.end());
+			heard.insert(heard.end(), tail.begin(), tail.end());
+		}
+		EXPECT_EQ(fingerprint(heard), reviewed) << folder_of(model) << ": 0x" << std::hex << fingerprint(heard);
+	}
+}
+
+// Each byte of a compressed sample is a step from the value before. MAME lost a little at every step: a note then
+// swung around a value far from zero, up to 61 % of its peak.
+TEST_F(Synth, TheSwp00ModelsCompressedSoundsStayCentred)
+{
+	const auto models = there({ xg_model::db50xg, xg_model::db60xg, xg_model::mu50 });
+	if (models.empty())
+		GTEST_SKIP() << "YAMAHA_ROM_DIR has no SWP00 models";
+	for (xg_model model : models) {
+		xg_synth synth(model, roms_of(model, installed(model).front()), installed(model).front());
+		send(synth, { 0xb0, 0x5b, 0x00, 0xb0, 0x5d, 0x00 }); // no reverb, no chorus
+		for (const auto &[program, key] : { std::pair<u8, u8> { 2, 60 }, { 18, 60 }, { 56, 72 } }) {
+			send(synth, { 0xc0, program, 0x90, key, 0x64 });
+			const std::vector<s16> pcm = render(synth, RATE);
+			send(synth, { 0x80, key, 0x40 });
+			render(synth, RATE / 2);
+			double sum = 0;
+			for (std::size_t i = 0; i < pcm.size(); i += 2)
+				sum += pcm[i];
+			EXPECT_LT(std::abs(sum / RATE), peak(pcm) * 0.03) << folder_of(model) << ", program " << int(program) << ", key " << int(key);
+		}
+	}
+}
+
+// The lowest and the highest pitch of a nearly pure tone, cycle by cycle, in cents from the key's own.
+static std::pair<double, double> pitch_range(const std::vector<s16> &pcm, int key)
+{
+	double low = 1e9, high = -1e9, last = 0;
+	for (std::size_t i = 2; i < pcm.size(); i += 2)
+		if (pcm[i - 2] < 0 && pcm[i] >= 0) {
+			const double now = i / 2 - double(pcm[i]) / (pcm[i] - pcm[i - 2]);
+			const double cents = 1200 * std::log2(RATE / (now - last) / (440 * std::exp2((key - 69) / 12.0)));
+			if (last) {
+				low = std::min(low, cents);
+				high = std::max(high, cents);
+			}
+			last = now;
+		}
+	return { low, high };
+}
+
+// The modulation wheel moves a note's pitch up and down by the same amount, and as much on every key. In MAME it was
+// many times too deep on the SWP00's low notes, and on the SWP30 twice as deep and sharp.
+TEST_F(Synth, VibratoIsCentredAndAsDeepOnEveryKey)
+{
+	const auto models = there({ xg_model::db50xg, xg_model::db60xg, xg_model::mu50, xg_model::mu90, xg_model::mu100, xg_model::mu100r });
+	if (models.empty())
+		GTEST_SKIP() << "YAMAHA_ROM_DIR has no complete set of any model";
+	for (xg_model model : models) {
+		xg_synth synth(model, roms_of(model, installed(model).front()), installed(model).front());
+		send(synth, { 0xb0, 0x5b, 0x00, 0xb0, 0x5d, 0x00, 0xb0, 0x01, 0x40, 0xc0, 0x4f }); // the wheel half up; an ocarina, nearly a pure tone
+		for (u8 key : { 48, 60, 72, 84 }) {
+			send(synth, { 0x90, key, 0x64 });
+			render(synth, RATE / 2);
+			const std::vector<s16> pcm = render(synth, RATE / 2);
+			send(synth, { 0x80, key, 0x40 });
+			render(synth, RATE / 2);
+			const auto [low, high] = pitch_range(pcm, key);
+			EXPECT_NEAR(high + low, 0, 12) << folder_of(model) << ", key " << int(key) << ": from " << low << " to " << high;
+			EXPECT_NEAR(high - low, 65, 25) << folder_of(model) << ", key " << int(key) << ": from " << low << " to " << high; // the DB60XG's firmware asks for more
+		}
+	}
+}
+
+// Only the main chorus is heard, without feedback: its moving delay bends the pitch, and as far on every model. On the
+// SWP00 MAME moved it a quarter as far.
+TEST_F(Synth, MainChorusMovesAsFarOnEveryModel)
+{
+	const auto models = there({ xg_model::db50xg, xg_model::db60xg, xg_model::mu50, xg_model::mu90, xg_model::mu100, xg_model::mu100r });
+	if (models.empty())
+		GTEST_SKIP() << "YAMAHA_ROM_DIR has no complete set of any model";
+	// variation as a system effect, which part 1's dry level needs; dry level 0; the chorus's speed, depth and feedback
+	const u8 setup[][4] = { { 0x02, 0x01, 0x5a, 1 }, { 0x08, 0x00, 0x11, 0 }, { 0x02, 0x01, 0x22, 64 }, { 0x02, 0x01, 0x23, 127 }, { 0x02, 0x01, 0x24, 64 } };
+	for (xg_model model : models) {
+		xg_synth synth(model, roms_of(model, installed(model).front()), installed(model).front());
+		send(synth, { 0xb0, 0x5b, 0x00, 0xb0, 0x5d, 0x7f, 0xb0, 0x5e, 0x00, 0xc0, 0x4f });
+		for (const auto &[high, middle, low, value] : setup)
+			send(synth, { 0xf0, 0x43, 0x10, 0x4c, high, middle, low, value, 0xf7 });
+		send(synth, { 0x90, 72, 0x64 });
+		render(synth, RATE / 2);
+		const auto [low, high] = pitch_range(render(synth, RATE), 72);
+		EXPECT_NEAR(high - low, 436, 5) << folder_of(model) << ": from " << low << " to " << high;
+	}
+}
+
+// Start level 0 and the longest time of the XG pitch EG: a note starts 600 cents low and rises by 100 a second. The
+// firmware of the SWP00 models moves the pitch itself, that of the SWP30 models leaves it to the chip, where MAME has nothing.
+TEST_F(Synth, PitchEnvelopeRisesAlikeOnEveryModel)
+{
+	const auto models = there({ xg_model::db50xg, xg_model::db60xg, xg_model::mu50, xg_model::mu90, xg_model::mu100, xg_model::mu100r });
+	if (models.empty())
+		GTEST_SKIP() << "YAMAHA_ROM_DIR has no complete set of any model";
+	for (xg_model model : models) {
+		xg_synth synth(model, roms_of(model, installed(model).front()), installed(model).front());
+		send(synth, { 0xb0, 0x5b, 0x00, 0xb0, 0x5d, 0x00, 0xc0, 0x4f });
+		send(synth, { 0xf0, 0x43, 0x10, 0x4c, 0x08, 0x00, 0x69, 0x00, 0xf7, 0xf0, 0x43, 0x10, 0x4c, 0x08, 0x00, 0x6a, 0x7f, 0xf7 });
+		send(synth, { 0x90, 72, 0x64 });
+		render(synth, RATE);
+		const auto [low, high] = pitch_range(render(synth, RATE / 10), 72);
+		EXPECT_NEAR((low + high) / 2, -500, 20) << folder_of(model) << ": from " << low << " to " << high;
 	}
 }
 

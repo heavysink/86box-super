@@ -116,7 +116,7 @@ class device_scheduler {
 	friend class device_execute_interface;
 
 public:
-	explicit device_scheduler(running_machine &machine);
+	device_scheduler();
 	~device_scheduler();
 
 	attotime time() const noexcept;
@@ -135,7 +135,6 @@ private:
 	void list_remove(emu_timer &timer) noexcept;
 	void execute_timers();
 
-	running_machine &m_machine;
 	void apply_suspend_changes();
 
 	std::vector<device_execute_interface *> m_cpus;         // every executing device

@@ -1899,7 +1899,9 @@ u32 swp00_device::lfo_wrap(s32 phase, s32 delta_phase)
 
 void swp00_device::filtered_lfo_step(s32 &position, s32 phase, int deltareg, int postdeltareg, int scalereg, int feedbackreg)
 {
-	s32 phase1 = lfo_saturate((deltareg == -1 ? phase : lfo_wrap(phase, deltareg)) - (rext(postdeltareg) << 13));
+	if(deltareg != -1) // 86Box: the firmware stores the phase offset in the register
+		phase = lfo_wrap(phase, m_hang_fixes & 4 ? rext(deltareg) : deltareg);
+	s32 phase1 = lfo_saturate(phase - (rext(postdeltareg) << 13));
 	s64 phase2 = s64(lfo_get_step(scalereg)) * phase1 + s64(0x400000 - lfo_get_step(feedbackreg)) * position;
 	position = phase2 >> 22;
 }
@@ -1953,14 +1955,10 @@ double swp00_device::sx9(int reg) const
 	return sx(reg) / 512.0;
 }
 
-s32 swp00_device::saturate(s32 value)
+s32 swp00_device::saturate(s32 value) const
 {
-	if(value <= -0x20000)
-		return -0x20000;
-	else if(value > 0x1ffff)
-		return 0x1ffff;
-	else
-		return value;
+	const s32 limit = m_hang_fixes & 4 ? 0x800000 : 0x20000; // 86Box: the signal has 6 bits below the 18 that go out
+	return std::clamp(value, -limit, limit - 1);
 }
 
 void swp00_device::sound_stream_update(sound_stream &stream)
@@ -1968,6 +1966,11 @@ void swp00_device::sound_stream_update(sound_stream &stream)
 	const delay_block brev(this, m_rev_buffer);
 	const delay_block bcho(this, m_cho_buffer);
 	const delay_block bvar(this, m_var_buffer);
+
+	// 86Box: MAME takes these delay lines, constants and phases from other places than
+	// the firmware sets up. "wired" (bit 2 of the fixes) takes them where they are
+	const bool wired = m_hang_fixes & 4;
+	const auto at = [wired](int right, int mame) { return wired ? right : mame; };
 
 	for(int i=0; i != stream.samples(); i++) {
 		s32 dry_l = 0, dry_r = 0;
@@ -2038,8 +2041,8 @@ void swp00_device::sound_stream_update(sound_stream &stream)
 			filtered_lfo_step(m_var_lfo3a, m_var_lfo_phase, 0x88, 0x89, 0x8b, 0x8a);
 
 			s32 lfo1b = lfo_scale(m_var_lfo1a, 0x73);
-			s32 lfo2b = lfo_scale(m_var_lfo1a, 0x7d);
-			s32 lfo3b = lfo_scale(m_var_lfo1a, 0x8c);
+			s32 lfo2b = lfo_scale(wired ? m_var_lfo2a : m_var_lfo1a, 0x7d);
+			s32 lfo3b = lfo_scale(wired ? m_var_lfo3a : m_var_lfo1a, 0x8c);
 
 			s32 lfo1c = lfo_wrap_reg(var_lfo_phase_2, 0x74);
 			s32 lfo2c = lfo_wrap_reg(var_lfo_phase_2, 0x84);
@@ -2151,7 +2154,7 @@ void swp00_device::sound_stream_update(sound_stream &stream)
 			bvar.w(0x84, m9(bvar.r(0x78), 0x81) + m9(tap0, 0x82));
 
 			s32 var_f3_1 = bvar.r(0x6f);
-			s32 var_f3_2 = m7(m_var_filter2_1, 0x77) + m7(var_f3_1, 0x78) + m9(m_var_filter3_2, 0x79);
+			s32 var_f3_2 = m7(wired ? m_var_filter3_1 : m_var_filter2_1, 0x77) + m7(var_f3_1, 0x78) + m9(m_var_filter3_2, 0x79);
 			bvar.w(0x87, m7(bvar.r(0x78), 0x84) + m7(tap0, 0x85) + m9(var_f3_2, 0x86));
 
 			m_var_filter3_1 = var_f3_1;
@@ -2164,13 +2167,13 @@ void swp00_device::sound_stream_update(sound_stream &stream)
 			bvar.w(0xb7, tap1);
 			bvar.w(0xba, tap2);
 
-			s32 tap2b = tap2 + m9(brev.r(0xb4), 0xbb);
+			s32 tap2b = tap2 + m9(wired ? bvar.r(0xb4) : brev.r(0xb4), 0xbb);
 			bvar.w(0x8a, m9(bvar.r(0x7b), 0x88) + m9(tap2b, 0x89));
 			s32 var_gate_l = m7(bvar.r(0x7b), 0x8b) + m7(tap2b, 0x8c);
 
-			s32 tap1b = tap1 + m9(brev.r(0x99), 0xa0);
+			s32 tap1b = tap1 + m9(wired ? bvar.r(0x99) : brev.r(0x99), 0xa0);
 			bvar.w(0x9c, m9(bvar.r(0x81), 0x8e) + m9(tap1b, 0x8f));
-			s32 var_gate_r = m7(bvar.r(0x7b), 0x8b) + m7(tap1b, 0x8c);
+			s32 var_gate_r = m7(bvar.r(at(0x81, 0x7b)), at(0x97, 0x8b)) + m7(tap1b, at(0x98, 0x8c));
 
 			// Distortion stage
 			s32 dist1 = saturate(m7(var_filtered, 0x76));
@@ -2229,7 +2232,7 @@ void swp00_device::sound_stream_update(sound_stream &stream)
 
 			s32 tap2a = m7(tap1b, 0x78) + m7(tap1a, 0x79);
 
-			bvar.w(0x7b, m9(tap1b, 0x7a) + m9(tap2a, 0x7b));
+			bvar.w(0x7b, m9(wired ? tap1c : tap1b, 0x7a) + m9(tap2a, 0x7b));
 
 			s32 tap2b = m7(tap1c, 0x7c) + m7(tap2a, 0x7d);
 
@@ -2364,22 +2367,22 @@ void swp00_device::sound_stream_update(sound_stream &stream)
 
 		//   Main reverb
 		brev.w(0x30, m9(brev.r(0x21), 0x29) + m9(brev.r(0x18), 0x2a));
-		brev.w(0x33, m9(brev.r(0x1b), 0x33) + rev_filtered);
+		brev.w(0x33, m9(brev.r(at(0x18, 0x1b)), 0x33) + rev_filtered);
 
 		//   Second dual reverb
-		s32 rev_1 = m7(brev.r(0x33), 0x2b) + m7(brev.r(0x18), 0x2c);
+		s32 rev_1 = m7(brev.r(at(0x21, 0x33)), 0x2b) + m7(brev.r(0x18), 0x2c);
 		s32 rev_2 = m7(brev.r(0x27), 0x3a) + m7(rev_1, 0x3b);
-		brev.w(0x3f, m9(brev.r(0x39), 0x38) + m9(rev_1, 0x39));
+		brev.w(0x3f, m9(brev.r(at(0x27, 0x39)), 0x38) + m9(rev_1, 0x39));
 
 		//   Four more parallel layers with filtering
 		brev.w(0x5d, m9(m_rev_hist_a, 0x59) + m9(brev.r(0x24), 0x5a) + m9(rev_2, 0x5b));
 		m_rev_hist_a = brev.r(0x24);
 		brev.w(0x63, m9(m_rev_hist_b, 0x5c) + m9(brev.r(0x54), 0x5d) + m9(rev_2, 0x5e));
 		m_rev_hist_b = brev.r(0x54);
-		brev.w(0x69, m9(m_rev_hist_c, 0x62) + m9(brev.r(0x5a), 0x63) + m9(rev_2, 0x64));
-		m_rev_hist_c = brev.r(0x63);
-		brev.w(0x6c, m9(m_rev_hist_d, 0x65) + m9(brev.r(0x60), 0x66) + m9(rev_2, 0x67));
-		m_rev_hist_d = brev.r(0x66);
+		brev.w(at(0x66, 0x69), m9(m_rev_hist_c, 0x62) + m9(brev.r(0x5a), 0x63) + m9(rev_2, 0x64));
+		m_rev_hist_c = brev.r(at(0x5a, 0x63));
+		brev.w(at(0x69, 0x6c), m9(m_rev_hist_d, 0x65) + m9(brev.r(0x60), 0x66) + m9(rev_2, 0x67));
+		m_rev_hist_d = brev.r(at(0x60, 0x66));
 
 		//   Split final pick-up and injection
 		s32 rev_base_l = m9(brev.r(0x00) + brev.r(0x03) + brev.r(0x06) + brev.r(0x09), 0x1c) + m9(brev.r(0xbd), 0x1b);
@@ -2387,8 +2390,8 @@ void swp00_device::sound_stream_update(sound_stream &stream)
 		s32 rev_out_l = m7(brev.r(0x36), 0x47) + m7(rev_base_l, 0x48);
 
 		s32 rev_base_r = m9(brev.r(0x0c) + brev.r(0x0f) + brev.r(0x12) + brev.r(0x15), 0x21) + m9(brev.r(0xbd), 0x20);
-		brev.w(0x48, m9(brev.r(0x36), 0x51) + m9(rev_base_r, 0x52));
-		s32 rev_out_r = m7(brev.r(0x36), 0x53) + m7(rev_base_r, 0x54);
+		brev.w(at(0x57, 0x48), m9(brev.r(at(0x45, 0x36)), 0x51) + m9(rev_base_r, 0x52));
+		s32 rev_out_r = m7(brev.r(at(0x45, 0x36)), 0x53) + m7(rev_base_r, 0x54);
 
 		// Scale the dry input
 		dry_l = m7(dry_l, 0xbe);

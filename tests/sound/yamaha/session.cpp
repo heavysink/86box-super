@@ -19,13 +19,19 @@ xg_model xg_model_named(const std::string &name)
 		return xg_model::db60xg;
 	if (name == "mu50")
 		return xg_model::mu50;
+	if (name == "mu90")
+		return xg_model::mu90;
+	if (name == "mu100")
+		return xg_model::mu100;
+	if (name == "mu100r")
+		return xg_model::mu100r;
 	throw std::runtime_error("unknown model " + name);
 }
 
 xg_rom_images xg_load_roms(const std::string &dir, xg_model model, int version)
 {
-	xg_rom_images roms;
 	const auto files = xg_rom_files(model, version);
+	xg_rom_images roms(files.size());
 	for (std::size_t i = 0; i < files.size(); i++) {
 		const std::string path = dir + "/" + files[i].name;
 		std::ifstream in(path, std::ios::binary);

@@ -2,7 +2,7 @@
 //
 // Implementation of the stand-in core. The timer list, the CPU time slice and
 // the clock arithmetic follow MAME 0.289's schedule.cpp, diexec.cpp and
-// device.cpp (Aaron Giles and others, BSD-3-Clause), reduced to one CPU.
+// device.cpp (Aaron Giles and others, BSD-3-Clause).
 #include "emu.h"
 
 namespace compat {
@@ -140,19 +140,36 @@ void device_scheduler::abort_timeslice() noexcept
 		m_executing_device->abort_timeslice();
 }
 
+// As MAME: take over the suspensions asked for, and put the running devices first.
+void device_scheduler::apply_suspend_changes()
+{
+	u32 changed = m_execute_list.empty() ? 1 : 0;
+	for (device_execute_interface *exec : m_cpus) {
+		changed |= exec->m_suspend ^ exec->m_nextsuspend;
+		exec->m_suspend = exec->m_nextsuspend;
+		exec->m_nextsuspend &= ~SUSPEND_REASON_TIMESLICE;
+		exec->m_eatcycles = exec->m_nexteatcycles;
+	}
+	if (!changed) {
+		m_suspend_changes_pending = false;
+		return;
+	}
+	m_execute_list = m_cpus;
+	std::stable_partition(m_execute_list.begin(), m_execute_list.end(), [](const device_execute_interface *exec) { return exec->m_suspend == 0; });
+}
+
 void device_scheduler::timeslice()
 {
-	// run the CPU up to the next timer, at most one quantum at a time
+	// run the CPUs up to the next timer, at most one quantum at a time
 	while (m_basetime < m_timer_list->m_expire) {
 		attotime target(m_basetime + m_quantum);
 		if (m_timer_list->m_expire < target)
 			target = m_timer_list->m_expire;
 
-		if (device_execute_interface *exec = m_cpu) {
-			exec->m_suspend = exec->m_nextsuspend;
-			exec->m_nextsuspend &= ~SUSPEND_REASON_TIMESLICE;
-			exec->m_eatcycles = exec->m_nexteatcycles;
+		if (m_suspend_changes_pending)
+			apply_suspend_changes();
 
+		for (device_execute_interface *exec : m_execute_list) {
 			if ((exec->m_suspend == 0 || exec->m_eatcycles) && target.seconds() >= exec->m_localtime.seconds()) {
 				attoseconds_t delta = target.attoseconds() - exec->m_localtime.attoseconds();
 				if (delta < 0 && target.seconds() > exec->m_localtime.seconds())
@@ -467,7 +484,7 @@ device_execute_interface::device_execute_interface(const machine_config &mconfig
 	device_interface(device),
 	m_scheduler(mconfig.machine().scheduler())
 {
-	m_scheduler.set_cpu(this);
+	m_scheduler.add_cpu(this);
 }
 
 bool device_execute_interface::executing() const noexcept
@@ -503,6 +520,7 @@ void device_execute_interface::set_input_line(int linenum, int state)
 
 void device_execute_interface::suspend(u32 reason, bool eatcycles)
 {
+	m_scheduler.m_suspend_changes_pending = true;
 	m_nextsuspend |= reason;
 	m_nexteatcycles = eatcycles;
 	abort_timeslice();
@@ -510,6 +528,7 @@ void device_execute_interface::suspend(u32 reason, bool eatcycles)
 
 void device_execute_interface::resume(u32 reason)
 {
+	m_scheduler.m_suspend_changes_pending = true;
 	m_nextsuspend &= ~reason;
 	abort_timeslice();
 }
@@ -574,8 +593,12 @@ address_space::address_space(device_t &device, const address_space_config &confi
 	m_device(device),
 	m_addrmask(make_bitmask<offs_t>(config.m_addr_width))
 {
+	if (config.m_addr_shift < 0 && config.m_endianness == ENDIANNESS_LITTLE && config.m_data_width == (8 << -config.m_addr_shift)) {
+		m_word_shift = -config.m_addr_shift; // addressed by word: ranges, no pages
+		return;
+	}
 	if (config.m_data_width != 16 || config.m_endianness != ENDIANNESS_BIG || config.m_addr_shift != 0)
-		throw emu_fatalerror("%s: only 16-bit big-endian address spaces are supported", device.tag());
+		throw emu_fatalerror("%s: only 16-bit big-endian and word-addressed little-endian address spaces are supported", device.tag());
 	m_pages.resize((u64(m_addrmask) + 1) >> PAGE_BITS);
 	m_handlers.resize(2); // 0 = unmapped, 1 = memory
 }
@@ -638,9 +661,14 @@ void address_space::install_handler(offs_t start, offs_t end, const address_map_
 	if (m_handlers.size() >= 0xffff)
 		throw emu_fatalerror("%s: too many handlers", m_device.tag());
 
+	const bool lane = entry.m_umask16 != 0xffff; // one byte of each word
+	if (lane && (wide || (entry.m_umask16 != 0xff00 && entry.m_umask16 != 0x00ff)))
+		throw emu_fatalerror("%s: map entry %x-%x has a byte mask this layer does not know", m_device.tag(), start, end);
+
 	handler h;
 	h.base = entry_start;
 	h.mask = ~entry.m_mirror; // a handler's offset keeps the select bits, not the mirror bits
+	h.shift = lane;
 	h.r8 = entry.m_r8;
 	h.w8 = entry.m_w8;
 	h.r16 = entry.m_r16;
@@ -651,6 +679,8 @@ void address_space::install_handler(offs_t start, offs_t end, const address_map_
 	const bool reads = bool(entry.m_r8) || bool(entry.m_r16);
 	const bool writes = bool(entry.m_w8) || bool(entry.m_w16);
 	for (u64 a = start; a <= end; a++) {
+		if (lane && bool(a & 1) != (entry.m_umask16 == 0x00ff))
+			continue; // the other byte of the word belongs to another entry
 		io_page &io = page_io(m_pages[a >> PAGE_BITS]);
 		if (reads)
 			io.r[a & PAGE_MASK] = index;
@@ -668,6 +698,33 @@ void address_space::install_entry(const address_map_entry &entry, offs_t base, o
 
 	if (entry.m_submap) {
 		install(*entry.m_submap, start, end);
+		return;
+	}
+
+	if (m_word_shift) {
+		const std::size_t bytes = (std::size_t(end - start) + 1) << m_word_shift;
+		range r { start, end, nullptr, entry.m_ram, entry.m_r64 };
+		if (entry.m_select)
+			throw emu_fatalerror("%s: a word-addressed space takes no select bits", m_device.tag());
+		if (entry.m_region) {
+			memory_region *region = entry.m_map.device().memregion(entry.m_region);
+			if (!region || u64(entry.m_region_offset) + bytes > region->bytes())
+				throw emu_fatalerror("%s: ROM region '%s' is missing or too small", entry.m_map.device().tag(), entry.m_region);
+			r.mem = region->base() + entry.m_region_offset;
+		} else if (entry.m_ram) {
+			m_memory.push_back(std::make_unique<u8[]>(bytes));
+			r.mem = m_memory.back().get();
+		} else if (!entry.m_r64)
+			throw emu_fatalerror("%s: a word-addressed range needs memory or a 64-bit read handler", m_device.tag());
+		// later entries replace earlier ones; every combination of the mirror bits is another image
+		offs_t image = 0;
+		do {
+			range copy = r;
+			copy.start = (start | image) & m_addrmask;
+			copy.end = (end | image) & m_addrmask;
+			m_ranges.insert(m_ranges.begin(), std::move(copy));
+			image = (image - entry.m_mirror) & entry.m_mirror;
+		} while (image != 0);
 		return;
 	}
 
@@ -698,24 +755,11 @@ void address_space::install(const address_map &map, offs_t base, offs_t clip_end
 		install_entry(*entry, base, clip_end);
 }
 
-void address_space::set_write_tap(offs_t lo, offs_t hi, std::function<void(offs_t, u8)> tap)
-{
-	m_wtap_lo = lo;
-	m_wtap_hi = hi;
-	m_wtap = std::move(tap);
-}
-
 void address_space::set_read_tap(offs_t lo, offs_t hi, std::function<void(offs_t, u8)> tap)
 {
 	m_rtap_lo = lo;
 	m_rtap_hi = hi;
 	m_rtap = std::move(tap);
-}
-
-u8 *address_space::memory_at(offs_t address)
-{
-	page &p = m_pages[(address & m_addrmask) >> PAGE_BITS];
-	return p.mem ? p.mem + (address & PAGE_MASK) : nullptr;
 }
 
 u8 address_space::io_read_byte(io_page &io, offs_t address)
@@ -732,7 +776,7 @@ u8 address_space::io_read_byte(io_page &io, offs_t address)
 	const handler &h = m_handlers[index];
 	u8 data;
 	if (h.r8)
-		data = h.r8((address & h.mask) - h.base);
+		data = h.r8(((address & h.mask) - h.base) >> h.shift);
 	else {
 		// big-endian: the even address is the high byte
 		const u16 word = h.r16(((address & ~1 & h.mask) - h.base) >> 1, (address & 1) ? 0x00ff : 0xff00);
@@ -772,11 +816,9 @@ void address_space::io_write_byte(io_page &io, offs_t address, u8 data)
 		return;
 	}
 
-	if (m_wtap && address >= m_wtap_lo && address <= m_wtap_hi)
-		m_wtap(address, data);
 	const handler &h = m_handlers[index];
 	if (h.w8)
-		h.w8((address & h.mask) - h.base, data);
+		h.w8(((address & h.mask) - h.base) >> h.shift, data);
 	else
 		h.w16(((address & ~1 & h.mask) - h.base) >> 1, (address & 1) ? data : data << 8, (address & 1) ? 0x00ff : 0xff00);
 }
@@ -785,10 +827,6 @@ void address_space::io_write_word(io_page &io, offs_t address, u16 data)
 {
 	const u16 index = io.w[address & PAGE_MASK];
 	if (index >= 2 && index == io.w[(address + 1) & PAGE_MASK] && m_handlers[index].w16) {
-		if (m_wtap && address >= m_wtap_lo && address <= m_wtap_hi) {
-			m_wtap(address, data >> 8);
-			m_wtap(address + 1, data);
-		}
 		const handler &h = m_handlers[index];
 		h.w16(((address & h.mask) - h.base) >> 1, data, 0xffff);
 		return;
@@ -803,18 +841,32 @@ void address_space::io_write_word(io_page &io, offs_t address, u16 data)
 
 device_sound_interface::device_sound_interface(const machine_config &, device_t &device) : device_interface(device) {}
 
-sound_stream *device_sound_interface::stream_alloc(int, int outputs, int sample_rate, int)
+sound_stream *device_sound_interface::stream_alloc(int, int outputs, int sample_rate, int flags)
 {
-	m_stream = std::make_unique<sound_stream>(*this, device().machine(), outputs, sample_rate);
-	return m_stream.get();
+	m_streams.push_back(std::make_unique<sound_stream>(*this, device().machine(), outputs, sample_rate, (flags & STREAM_SYNCHRONOUS) != 0));
+	return m_streams.back().get();
 }
 
-sound_stream::sound_stream(device_sound_interface &owner, running_machine &machine, int outputs, u32 sample_rate) :
+sound_stream::sound_stream(device_sound_interface &owner, running_machine &machine, int outputs, u32 sample_rate, bool synchronous) :
 	m_owner(owner),
 	m_machine(machine),
 	m_sample_rate(sample_rate),
 	m_buffer(outputs)
 {
+	if (synchronous) {
+		m_sync_timer = machine.scheduler().timer_alloc([this](s32) {
+			update();
+			reprime_sync_timer();
+		});
+		reprime_sync_timer();
+	}
+}
+
+// MAME's sound_stream::reprime_sync_timer: the next sample not yet written, 1 ns after it begins.
+void sound_stream::reprime_sync_timer()
+{
+	const attotime next(m_write_sample / m_sample_rate, muldivupu_64(m_write_sample % m_sample_rate, ATTOSECONDS_PER_SECOND, m_sample_rate) + ATTOSECONDS_PER_NANOSECOND);
+	m_sync_timer->adjust(next - m_machine.time());
 }
 
 void sound_stream::update()

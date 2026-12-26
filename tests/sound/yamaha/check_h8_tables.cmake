@@ -9,7 +9,7 @@ if(NOT PYTHON OR NOT CORE OR NOT OUT_DIR)
 endif()
 
 file(MAKE_DIRECTORY ${OUT_DIR})
-foreach(table "o h8" "h h8h")
+foreach(table "o h8" "h h8h" "s20 h8s2000" "s26 h8s2600")
     separate_arguments(table)
     list(GET table 0 variant)
     list(GET table 1 name)

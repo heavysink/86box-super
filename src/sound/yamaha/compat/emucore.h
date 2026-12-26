@@ -152,6 +152,11 @@ template <typename... A> inline int log_printf(const char *fmt, A &&...args)
 	std::fputs(util::string_format(fmt, std::forward<A>(args)...).c_str(), stderr);
 	return 0;
 }
+inline int log_printf(const std::string &text)
+{
+	std::fputs(text.c_str(), stderr);
+	return 0;
+}
 } // namespace compat
 
 // A macro, so that log arguments (some build strings) cost nothing when logging is off.

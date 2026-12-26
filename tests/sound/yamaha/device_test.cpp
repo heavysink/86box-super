@@ -1,6 +1,7 @@
-// The 86Box device for the Yamaha DB50XG and DB60XG (src/sound/midi_yamaha.cpp):
+// The 86Box device for the Yamaha DB50XG, DB60XG, MU50 and MU90 (src/sound/midi_yamaha.cpp):
 // when it renders, how it keeps the guest's MIDI stream and 86Box's own
-// commands apart, and what it does when ROMs, queue space or the core fail.
+// commands apart, what it does when ROMs, queue space or the core fail, and
+// the MU90's render thread.
 //
 // Built twice. yamaha_device_tests puts a stand-in in place of the synthesizer
 // core, which records what the device does; it needs no ROMs.
@@ -8,23 +9,30 @@
 // YAMAHA_ROM_DIR to the folder that holds db50xg/ and db60xg/.
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <cstdarg>
 #include <filesystem>
 #include <map>
-#include <random>
 #include <string>
 #include <vector>
 
 #include "../../../src/sound/midi_yamaha.cpp"
 
 namespace {
-std::map<std::string, std::vector<uint8_t>> rom_files; // what rom_fopen finds below roms/sound/yamaha/
+// What rom_fopen finds below roms/sound/yamaha/.
+#ifdef REAL_CORE
+std::map<std::string, std::filesystem::path> rom_files;
+#else
+std::map<std::string, std::vector<uint8_t>> rom_files;
+#endif
 std::string rom_folder;                                // the device's "ROM folder" setting
 std::string rom_revision;                              // and its "Firmware" setting
 int output_rate, output_samples, audio_buffers;
 std::vector<int16_t> audio; // every block given to the mixer
-int error_count, overflow_count;
+int error_count, overflow_count, too_slow_count;
 std::string last_error;
+bool output_fails; // al_set_midi() throws
+std::thread::id emulation_thread; // the test's own: the only one that may use the mixer and the sound output
 }
 
 // What the device and midi.c need from the rest of 86Box.
@@ -39,6 +47,7 @@ const char    *device_get_config_string(const char *name) { return !strcmp(name,
 void           sound_output_init(void) { abort(); }
 void           sound_output_close(void) { abort(); }
 uint32_t       plat_get_ticks(void) { return 0; }
+void           plat_set_thread_name(void *, const char *) { }
 void           plat_delay_ms(uint32_t) { abort(); }
 void           (pclog)(const char *, ...) { }
 void           fatal(const char *, ...) { abort(); }
@@ -55,6 +64,8 @@ void always_log(const char *format, ...)
 {
     if (strstr(format, "overflow"))
         ++overflow_count;
+    if (strstr(format, "too slow"))
+        ++too_slow_count;
 }
 
 FILE *plat_fopen(const char *path, const char *mode) { return fopen(path, mode); }
@@ -67,16 +78,17 @@ FILE *rom_fopen(const char *path, char *)
     auto it = rom_files.find(path + sizeof(prefix) - 1);
     if (it == rom_files.end())
         return nullptr;
-    FILE *file = tmpfile();
-    if (!file)
-        return nullptr;
-    fwrite(it->second.data(), 1, it->second.size(), file);
-    rewind(file);
-    return file;
+#ifdef REAL_CORE
+    return fopen(it->second.string().c_str(), "rb");
+#else
+    return fmemopen(it->second.data(), it->second.size(), "rb");
+#endif
 }
 
 void al_set_midi(int rate, int samples)
 {
+    if (output_fails)
+        throw std::runtime_error("no sound output");
     output_rate    = rate;
     output_samples = samples;
 }
@@ -84,6 +96,7 @@ void sound_give(const void *buffer, uint8_t src, int size)
 {
     EXPECT_EQ(src, I_MIDI);
     EXPECT_EQ(size, output_samples);
+    EXPECT_EQ(std::this_thread::get_id(), emulation_thread) << "a render thread gave sound to the output";
     ++audio_buffers;
     const auto *samples = static_cast<const int16_t *>(buffer);
     audio.insert(audio.end(), samples, samples + size);
@@ -120,10 +133,13 @@ protected:
         rom_files.clear();
         output_rate = output_samples = audio_buffers = 0;
         audio.clear();
-        error_count = overflow_count = 0;
+        error_count = overflow_count = too_slow_count = 0;
         last_error.clear();
+        output_fails = false;
+        paced = true;
         filter_midi   = nullptr;
         filter_midi_p = nullptr;
+        emulation_thread = std::this_thread::get_id();
     }
     void TearDown() override { Stop(); }
 
@@ -141,13 +157,28 @@ protected:
         midi_out_close();
     }
 
-    // Time passes as in 86Box: a poll every 10 ms.
+    // A model with a render thread: wait until that thread has dealt with every block the guest has
+    // finished. After this the test may look at what the thread wrote.
+    void Settle()
+    {
+        if (!synth || !synth->worker.joinable())
+            return;
+        const auto give_up = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+        while (synth->done.load() < synth->block && !synth->worker_failed.load() && std::chrono::steady_clock::now() < give_up)
+            std::this_thread::sleep_for(std::chrono::microseconds(100));
+        ASSERT_TRUE(synth->done.load() == synth->block || synth->worker_failed.load()) << "the render thread did not finish";
+    }
+
+    // Time passes as in 86Box: a poll every 10 ms. With `paced`, a render thread keeps up with the
+    // guest, as on a host that is fast enough.
     void Advance(uint64_t microseconds)
     {
         const uint64_t end = tsc + microseconds;
         for (; next_poll <= end; next_poll += 10000) {
             tsc = next_poll;
             midi_poll();
+            if (paced)
+                Settle();
         }
         tsc = end;
     }
@@ -171,6 +202,7 @@ protected:
     void           *priv    = nullptr;
     const device_t *started = nullptr;
     uint64_t        next_poll = 10000;
+    bool            paced     = true;
 };
 
 } // namespace
@@ -186,6 +218,7 @@ namespace {
 // It keeps what the device sends and how many frames had been rendered when
 // each byte came, and numbers the frames it renders.
 struct stand_in {
+    bool                 start_fails = false;
     int                  created = 0;
     xg_model             model {};
     std::vector<uint8_t> bytes;
@@ -197,6 +230,16 @@ struct stand_in {
     std::string          error;                          // what error() says
 };
 stand_in fake;
+// For the render thread's tests: the stand-in waits in its start-up or in render() while these are set.
+std::atomic<bool> hold_start { false }, hold_render { false }, waiting { false };
+void WaitWhile(const std::atomic<bool> &held)
+{
+    while (held.load()) {
+        waiting = true;
+        std::this_thread::sleep_for(std::chrono::microseconds(100));
+    }
+    waiting = false;
+}
 
 // The stand-in does not check content: these hashes only tell the files apart.
 constexpr char program50[] = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
@@ -207,6 +250,12 @@ constexpr xg_rom_file db50xg_files[3] = { { "xr253a0.ic7", 8, program50 }, { "xq
 constexpr xg_rom_file db60xg_files[3] = { { "xr560b0.ic7", 8, program60 }, { "xq730b0.ic9", 16, wave1 }, { "xq731b0.ic10", 16, wave2 } };
 // Three firmware versions of the MU50, newest first.
 constexpr const char *mu50_versions[] = { "v1.06", "v1.05", "v1.04" };
+constexpr xg_rom_file mu90_files[4] = { { "xs519d0.ic9", 8, program50 }, { "xs518a0.ic22", 16, wave1 }, { "xs743a0.ic23", 16, wave2 }, { "sin-table.bin", 4, wave1 } };
+// Two firmware versions of the MU100, newest first. The MU100R takes the same files.
+constexpr const char *mu100_versions[] = { "v1.11", "v1.06" };
+#define MU100_REST { "xs518b0.ic34", 16, wave1 }, { "xs743b0.ic35", 16, wave2 }, { "xt445a0-828.ic36", 16, wave1 }, { "xt461a0-829.ic37", 16, wave2 }, \
+                   { "xt462a0.ic39", 16, wave1 }, { "xt463a0.ic38", 16, wave2 }, { "sin-table.bin", 4, wave1 }
+constexpr xg_rom_file mu100_files[2][8] = { { { "xu50720.ic11", 8, program60 }, MU100_REST }, { { "xt714h0.ic11", 8, program50 }, MU100_REST } };
 constexpr xg_rom_file mu50_files[3][3] = {
     { { "Yamaha MU50 (1.06) [27C4096].bin", 8, program60 }, { "xq057c0.ic18", 16, wave1 }, { "xq058c0.ic19", 16, wave2 } },
     { { "xr174c0.ic7", 8, program50 }, { "xq057c0.ic18", 16, wave1 }, { "xq058c0.ic19", 16, wave2 } },
@@ -217,23 +266,37 @@ constexpr xg_rom_file mu50_files[3][3] = {
 
 struct xg_synth::impl { };
 
-int         xg_versions(xg_model model) { return model == xg_model::mu50 ? 3 : 1; }
-const char *xg_version_name(xg_model model, int version) { return model == xg_model::mu50 ? mu50_versions[version] : ""; }
+bool        is_mu100(xg_model model) { return model == xg_model::mu100 || model == xg_model::mu100r; }
+int         xg_versions(xg_model model) { return model == xg_model::mu50 ? 3 : is_mu100(model) ? 2 : 1; }
+const char *xg_version_name(xg_model model, int version) { return model == xg_model::mu50 ? mu50_versions[version] : is_mu100(model) ? mu100_versions[version] : ""; }
 
-std::span<const xg_rom_file, 3>
+std::span<const xg_rom_file>
 xg_rom_files(xg_model model, int version)
 {
     if (model == xg_model::mu50)
         return mu50_files[version];
+    if (model == xg_model::mu90)
+        return mu90_files;
+    if (is_mu100(model))
+        return mu100_files[version];
     return model == xg_model::db60xg ? db60xg_files : db50xg_files;
 }
 
-xg_synth::xg_synth(xg_model model, const std::array<std::vector<std::uint8_t>, 3> &roms, int version)
+void
+xg_check_roms(xg_model model, const std::vector<std::vector<std::uint8_t>> &roms, int version)
 {
     const auto files = xg_rom_files(model, version);
     for (size_t i = 0; i < files.size(); i++)
-        if (roms[i].size() != files[i].size)
-            throw std::runtime_error(std::string(files[i].name) + " is not the expected ROM file");
+        if (roms.at(i).size() != files[i].size)
+            throw xg_rom_error(std::string(files[i].name) + " is not the expected ROM file");
+}
+
+xg_synth::xg_synth(xg_model model, const std::vector<std::vector<std::uint8_t>> &roms, int version)
+{
+    xg_check_roms(model, roms, version);
+    if (fake.start_fails)
+        throw std::runtime_error("firmware startup failed");
+    WaitWhile(hold_start);
     fake         = {};
     fake.model   = model;
     fake.program = roms[0][0];
@@ -262,6 +325,7 @@ xg_synth::midi_in(std::uint8_t byte)
 void
 xg_synth::render(std::int16_t *stereo, std::size_t frames)
 {
+    WaitWhile(hold_render);
     for (size_t i = 0; i < frames; i++, fake.frames++)
         stereo[2 * i] = stereo[2 * i + 1] = fake.error.empty() ? int16_t(fake.frames % 30000) : 0;
 }
@@ -280,9 +344,11 @@ protected:
     {
         DeviceTest::SetUp();
         fake = {};
-        for (const auto *device : { &db50xg_device, &db60xg_device })
-            for (const auto &file : xg_rom_files(static_cast<xg_model>(device->local)))
-                rom_files[std::string(device->internal_name) + "/" + file.name].assign(file.size, 0);
+        hold_start = hold_render = false;
+        for (const auto *device : { &db50xg_device, &db60xg_device, &mu90_device, &mu100_device })
+            for (int version = 0; version < xg_versions(static_cast<xg_model>(device->local)); version++)
+                for (const auto &file : xg_rom_files(static_cast<xg_model>(device->local), version))
+                    rom_files[std::string(device->internal_name) + "/" + file.name].assign(file.size, 0);
     }
     // 86Box's own commands arrive all at once, outside the guest's stream.
     static std::vector<uint8_t> AllNotesOff()
@@ -293,6 +359,27 @@ protected:
                 bytes.insert(bytes.end(), { uint8_t(0xb0 | channel), controller, 0x00 });
         return bytes;
     }
+    // What the device sends by itself once a message of the guest's found no room: All Sound Off
+    // on every channel and, but for the channels of `down`, the hold pedal's release after it,
+    // under running status.
+    static std::vector<uint8_t> Silence(unsigned down = 0)
+    {
+        std::vector<uint8_t> bytes;
+        for (uint8_t channel = 0; channel < 16; channel++) {
+            bytes.insert(bytes.end(), { uint8_t(0xb0 | channel), 0x78, 0x00 });
+            if (!(down & (1u << channel)))
+                bytes.insert(bytes.end(), { 0x40, 0x00 });
+        }
+        return bytes;
+    }
+    // Waits until the render thread is held inside the stand-in, for a minute at most.
+    static void WaitUntilHeld()
+    {
+        const auto give_up = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+        while (!waiting.load() && std::chrono::steady_clock::now() < give_up)
+            std::this_thread::sleep_for(std::chrono::microseconds(100));
+        ASSERT_TRUE(waiting.load()) << "the render thread never got there";
+    }
     static std::vector<uint8_t> Joined(std::initializer_list<std::vector<uint8_t>> parts)
     {
         std::vector<uint8_t> all;
@@ -301,6 +388,12 @@ protected:
         return all;
     }
     const std::vector<uint8_t> xg_on = { 0xf0, 0x43, 0x10, 0x4c, 0x00, 0x00, 0x7e, 0x00, 0xf7 };
+
+    void TearDown() override
+    {
+        hold_start = hold_render = false; // or the render thread would never end
+        DeviceTest::TearDown();
+    }
 };
 
 // The settings look for a board's files by content, so each file's name, size
@@ -308,7 +401,21 @@ protected:
 TEST_F(Device, ListsBothBoardsFilesForTheRomScan)
 {
     auto sets = yamaha_rom_sets();
-    ASSERT_EQ(sets.size(), 5u);
+    ASSERT_EQ(sets.size(), 10u);
+    // The MU100 and the MU100R: the same eight files for each firmware version.
+    for (int i = 6; i < 10; i++) {
+        EXPECT_STREQ(sets[i].device, i < 8 ? "mu100" : "mu100r");
+        EXPECT_STREQ(sets[i].name, mu100_versions[i % 2]);
+        ASSERT_EQ(sets[i].chips.size(), 8u);
+        EXPECT_STREQ(sets[i].chips[0].filename, mu100_files[i % 2][0].name);
+        EXPECT_STREQ(sets[i].chips[7].filename, "sin-table.bin");
+    }
+    // The MU90 has a fourth file.
+    EXPECT_STREQ(sets[5].device, "mu90");
+    EXPECT_STREQ(sets[5].name, "");
+    ASSERT_EQ(sets[5].chips.size(), 4u);
+    EXPECT_STREQ(sets[5].chips[3].filename, "sin-table.bin");
+    EXPECT_EQ(sets[5].chips[3].size, 4u);
     // One set for each firmware version of the MU50, named by the version.
     for (int version = 0; version < 3; version++) {
         const auto &set = sets[2 + version];
@@ -447,24 +554,29 @@ TEST_F(Device, RealTimeBytesPassAtOnceAndDoNotEndAMessage)
     EXPECT_EQ(fake.bytes, Joined({ { 0x90, 0x3c, 0xf8, 0xfa, 0x64 }, xg_on }));
 }
 
+// A lost message may have been a Note Off, whose note would sound on. So once there is room again
+// the board gets All Sound Off on every channel, before the guest's next message.
 TEST_F(Device, AFullQueueLosesWholeMessagesAndTheNextOneIsComplete)
 {
     ASSERT_TRUE(Start());
     fake.space = 2;
     Guest({ 0x90, 0x3c, 0x64 }); // room for two of its three bytes: the board gets none of it
     EXPECT_TRUE(fake.bytes.empty());
-    fake.space = 100;
+    fake.space = 143;
+    Advance(10000);
+    EXPECT_TRUE(fake.bytes.empty()) << "the silence goes whole, with room to spare, or not yet";
+    fake.space = 200;
     Guest({ 0x3e, 0x64 }); // running status: the board must get the status byte
-    EXPECT_EQ(fake.bytes, (std::vector<uint8_t> { 0x90, 0x3e, 0x64 }));
+    EXPECT_EQ(fake.bytes, Joined({ Silence(), { 0x90, 0x3e, 0x64 } }));
 
     midi_out_send_command(MIDI_CMD_XG_ON); // the guest's status byte has to be sent again after this
     fake.bytes.clear();
     fake.space = 2;
     Guest({ 0x40, 0x64 }); // two bytes from the guest, three for the board: no room
     EXPECT_TRUE(fake.bytes.empty());
-    fake.space = 100;
+    fake.space = 200;
     Guest({ 0x41, 0x64 });
-    EXPECT_EQ(fake.bytes, (std::vector<uint8_t> { 0x90, 0x41, 0x64 }));
+    EXPECT_EQ(fake.bytes, Joined({ Silence(), { 0x90, 0x41, 0x64 } }));
 
     // A SysEx has no known length. Room for its end mark is kept from its
     // start, so it can lose data but not its end, also when no room appears.
@@ -475,16 +587,195 @@ TEST_F(Device, AFullQueueLosesWholeMessagesAndTheNextOneIsComplete)
     EXPECT_EQ(fake.space, 0u);
     fake.space = 100;
     Guest({ 0x91, 0x40, 0x7f });
-    EXPECT_EQ(fake.bytes, (std::vector<uint8_t> { 0xf0, 0x43, 0xf7, 0x91, 0x40, 0x7f }));
+    EXPECT_EQ(fake.bytes, (std::vector<uint8_t> { 0xf0, 0x43, 0xf7, 0x91, 0x40, 0x7f })) << "lost SysEx data holds no note: no silence";
+    fake.bytes.clear();
+    fake.space = 1;
+    Guest({ 0xf0, 0x43, 0xf7 }); // nor does a SysEx that is lost from its start
+    fake.space = 100;
+    Guest({ 0x91, 0x41, 0x7f });
+    EXPECT_EQ(fake.bytes, (std::vector<uint8_t> { 0x91, 0x41, 0x7f }));
 
     fake.bytes.clear();
     fake.space = 0;
     Guest({ 0x92, 0x40, 0x7f, 0x41, 0x7f }); // a message lost from its first byte, and the one after it
-    fake.space = 100;
+    fake.space = 200;
     Guest({ 0x42, 0x7f });
-    EXPECT_EQ(fake.bytes, (std::vector<uint8_t> { 0x92, 0x42, 0x7f }));
+    EXPECT_EQ(fake.bytes, Joined({ Silence(), { 0x92, 0x42, 0x7f } })) << "one silence for the two lost messages";
     EXPECT_EQ(overflow_count, 1) << "reported once";
     EXPECT_EQ(error_count, 0);
+}
+
+// All Sound Off leaves the hold pedal as it is, and the lost message may have been what lets the
+// pedal go: its release, a controller reset, a reset by SysEx. A pedal left down would hold every
+// later note. So the pedal's release follows the silence on every channel but those where the
+// guest's last word was a press. A lost press is not made up for: it holds no note.
+TEST_F(Device, AfterTheSilenceThePedalIsUpUnlessTheGuestHoldsItDown)
+{
+    // What a new board gets once there is room again, after it took `kept` and had no room for `lost`.
+    const auto after = [&](std::initializer_list<uint8_t> kept, std::initializer_list<uint8_t> lost) {
+        Stop();
+        EXPECT_TRUE(Start());
+        fake.space = 1000;
+        Guest(kept);
+        fake.space = 0;
+        Guest(lost);
+        EXPECT_EQ(fake.bytes, std::vector<uint8_t>(kept));
+        fake.bytes.clear();
+        fake.space = 200;
+        Advance(10000);
+        return fake.bytes;
+    };
+    const std::initializer_list<uint8_t> other = { 0xb5, 0x01, 0x10 }; // a lost message that is not about the pedal
+    EXPECT_EQ(after({}, other), Silence()) << "no pedal was pressed";
+    EXPECT_EQ(after({ 0xb3, 0x40, 0x7f }, other), Silence(1 << 3)) << "the guest holds it down";
+    EXPECT_EQ(after({ 0xb3, 0x40, 0x7f, 0xbf, 0x40, 0x40 }, other), Silence(1 << 3 | 1 << 15)) << "two channels; 64 is down";
+    EXPECT_EQ(after({ 0xb3, 0x40, 0x7f }, { 0xb3, 0x40, 0x00 }), Silence()) << "its release was lost";
+    EXPECT_EQ(after({ 0xb3, 0x40, 0x7f }, { 0xb3, 0x40, 0x3f }), Silence()) << "63 is up";
+    EXPECT_EQ(after({ 0xb3, 0x40, 0x7f, 0x01, 0x05 }, { 0x40, 0x00 }), Silence()) << "under running status";
+    EXPECT_EQ(after({ 0xb3, 0x40, 0x7f }, { 0xb3, 0x79, 0x00 }), Silence()) << "a controller reset was lost";
+    EXPECT_EQ(after({ 0xb3, 0x40, 0x7f, 0xb4, 0x40, 0x7f }, { 0xb4, 0x79, 0x00 }), Silence(1 << 3)) << "on its own channel only";
+    EXPECT_EQ(after({ 0xb3, 0x40, 0x7f }, { 0xf0, 0x7e, 0x7f, 0x09, 0x01, 0xf7, 0xb5, 0x01, 0x10 }), Silence()) << "a reset by SysEx was lost";
+    EXPECT_EQ(after({ 0xb3, 0x40, 0x7f, 0xb3, 0x40, 0x00 }, other), Silence()) << "let go before";
+    EXPECT_EQ(after({ 0xb3, 0x40, 0x7f, 0xb3, 0x79, 0x00 }, other), Silence()) << "reset before";
+    EXPECT_EQ(after({}, { 0xb3, 0x40, 0x7f }), Silence(1 << 3)) << "a lost press is not made up for, nor undone";
+    EXPECT_EQ(after({}, { 0xb3, 0x40, 0x7f, 0xb3, 0x40, 0x00 }), Silence()) << "the last word counts";
+    EXPECT_EQ(after({}, { 0xb3, 0x40, 0x00, 0xb3, 0x40, 0x7f }), Silence(1 << 3)) << "the last word counts";
+
+    // 86Box's own commands are resets and All notes off.
+    Stop();
+    ASSERT_TRUE(Start());
+    Guest({ 0xb3, 0x40, 0x7f });
+    midi_out_send_command(MIDI_CMD_XG_ON);
+    fake.space = 0;
+    Guest(other);
+    fake.bytes.clear();
+    fake.space = 200;
+    Advance(10000);
+    EXPECT_EQ(fake.bytes, Silence());
+
+    // The guest's running status comes back after all of it.
+    Guest({ 0x41, 0x7f });
+    EXPECT_EQ(fake.bytes, Joined({ Silence(), { 0xb5, 0x41, 0x7f } }));
+    EXPECT_EQ(error_count, 0);
+}
+
+// A reset ends every note and lets every pedal go. One that the board did not get whole is made up
+// for by the silence, however much of it was lost and with nothing else lost. Other SysEx is not.
+TEST_F(Device, AResetThatDoesNotArriveWholeIsMadeUpForByTheSilence)
+{
+    const struct {
+        const char          *name;
+        std::vector<uint8_t> bytes;
+        bool                 reset;
+    } messages[] = {
+        { "GM System On", { 0xf0, 0x7e, 0x7f, 0x09, 0x01, 0xf7 }, true },
+        { "GM System On with trailing data", { 0xf0, 0x7e, 0x7f, 0x09, 0x01, 0x00, 0xf7 }, true },
+        { "XG System On", { 0xf0, 0x43, 0x10, 0x4c, 0x00, 0x00, 0x7e, 0x00, 0xf7 }, true },
+        { "XG All Parameter Reset, device 3", { 0xf0, 0x43, 0x12, 0x4c, 0x00, 0x00, 0x7f, 0x00, 0xf7 }, true },
+        { "XG bulk System On", { 0xf0, 0x43, 0x00, 0x4c, 0x00, 0x01, 0x00, 0x00, 0x7e, 0x00, 0x02, 0xf7 }, true },
+        { "XG bulk All Parameter Reset", { 0xf0, 0x43, 0x00, 0x4c, 0x00, 0x01, 0x00, 0x00, 0x7f, 0x00, 0x01, 0xf7 }, true },
+        { "XG bulk without checksum", { 0xf0, 0x43, 0x00, 0x4c, 0x00, 0x01, 0x00, 0x00, 0x7e, 0x00, 0xf7 }, false },
+        { "XG bulk master volume", { 0xf0, 0x43, 0x00, 0x4c, 0x00, 0x01, 0x00, 0x00, 0x04, 0x20, 0x5c, 0xf7 }, false },
+        { "Voice Map on the DB50XG", { 0xf0, 0x43, 0x10, 0x49, 0x00, 0x00, 0x12, 0x01, 0xf7 }, false },
+        { "Bulk Voice Map on the DB50XG", { 0xf0, 0x43, 0x00, 0x49, 0x00, 0x01, 0x00, 0x00, 0x12, 0x01, 0x6c, 0xf7 }, false },
+        { "Leave GS mode", { 0xf0, 0x41, 0x10, 0x42, 0x12, 0x40, 0x00, 0x7f, 0x7f, 0x42, 0xf7 }, false },
+        { "GS Reset", { 0xf0, 0x41, 0x10, 0x42, 0x12, 0x40, 0x00, 0x7f, 0x00, 0x41, 0xf7 }, true },
+        { "GS Reset with trailing data", { 0xf0, 0x41, 0x10, 0x42, 0x12, 0x40, 0x00, 0x7f, 0x00, 0x41, 0x00, 0xf7 }, true },
+        { "GS Reset without checksum", { 0xf0, 0x41, 0x10, 0x42, 0x12, 0x40, 0x00, 0x7f, 0x00, 0xf7 }, false },
+        { "GS System Mode Set on the DB50XG", { 0xf0, 0x41, 0x10, 0x42, 0x12, 0x00, 0x00, 0x7f, 0x00, 0x01, 0xf7 }, false },
+        { "GM System Off", { 0xf0, 0x7e, 0x7f, 0x09, 0x02, 0xf7 }, false },
+        { "XG master volume", { 0xf0, 0x43, 0x10, 0x4c, 0x00, 0x00, 0x04, 0x20, 0xf7 }, false },
+        { "XG System On with trailing data", { 0xf0, 0x43, 0x10, 0x4c, 0x00, 0x00, 0x7e, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf7 }, true },
+        { "XG master volume with trailing data", { 0xf0, 0x43, 0x10, 0x4c, 0x00, 0x00, 0x04, 0x20, 0x00, 0x00, 0x00, 0x00, 0xf7 }, false },
+    };
+    for (const auto &message : messages)
+        for (size_t room = 0; room <= message.bytes.size(); room++) {
+            SCOPED_TRACE(std::string(message.name) + ", room for " + std::to_string(room));
+            Stop();
+            ASSERT_TRUE(Start());
+            Guest({ 0xf0, 0x43, 0x10, 0xf7, 0xb3, 0x40, 0x7f });
+            fake.bytes.clear();
+            fake.space = room;
+            for (uint8_t byte : message.bytes) {
+                Advance(320);
+                midi_raw_out_byte(byte);
+            }
+            EXPECT_EQ(fake.bytes.size(), room < 2 ? 0 : room) << "the start, what fits, and the end";
+            fake.bytes.clear();
+            fake.space = 200;
+            Advance(10000);
+            EXPECT_EQ(fake.bytes, message.reset && room < message.bytes.size() ? Silence() : std::vector<uint8_t>());
+        }
+}
+
+TEST_F(Device, LostSysExSilencesOnlyTheSwp30ModelsThatWouldReset)
+{
+    const std::vector<uint8_t> clocks(ring_bytes, 0xf8);
+    for (const auto *device : { &mu90_device, &mu100_device, &mu100r_device }) {
+        SCOPED_TRACE(device->name);
+        const struct {
+            std::initializer_list<uint8_t> bytes;
+            bool reset;
+        } messages[] = {
+            { { 0xf0, 0x41, 0x10, 0x42, 0x12, 0x00, 0x00, 0x7f, 0x00, 0x01, 0xf7 }, true },
+            { { 0xf0, 0x41, 0x10, 0x42, 0x12, 0x00, 0x00, 0x7f, 0x01, 0x00, 0xf7 }, true },
+            { { 0xf0, 0x43, 0x10, 0x49, 0x00, 0x00, 0x12, 0x00, 0xf7 }, device != &mu90_device },
+            { { 0xf0, 0x43, 0x10, 0x49, 0x00, 0x00, 0x12, 0x01, 0xf7 }, device != &mu90_device },
+            { { 0xf0, 0x43, 0x00, 0x49, 0x00, 0x01, 0x00, 0x00, 0x12, 0x01, 0x6c, 0xf7 }, device != &mu90_device },
+            { { 0xf0, 0x43, 0x00, 0x49, 0x00, 0x01, 0x00, 0x00, 0x12, 0x01, 0xf7 }, false },
+            { { 0xf0, 0x43, 0x00, 0x4c, 0x00, 0x01, 0x00, 0x00, 0x7e, 0x00, 0x02, 0xf7 }, false },
+        };
+        for (const auto &message : messages) {
+            SCOPED_TRACE(testing::PrintToString(message.bytes));
+            ASSERT_TRUE(Start(*device));
+            for (auto byte : clocks)
+                midi_raw_out_byte(byte);
+            ASSERT_EQ(yamaha_space(), 0u);
+            Guest(message.bytes);
+            Advance(30000);
+            EXPECT_TRUE(fake.bytes == (message.reset ? Joined({ clocks, Silence() }) : clocks));
+            Stop();
+            SetUp();
+        }
+    }
+}
+
+// A guest that goes on at the speed of a MIDI cable takes every byte the board gives back. The
+// silence must get in all the same, so nothing new is taken until it has.
+TEST_F(Device, ABusyGuestCannotKeepTheSilenceOut)
+{
+    ASSERT_TRUE(Start());
+    fake.space = 0;
+    Guest({ 0x80, 0x3c, 0x40 }); // lost
+    std::vector<uint8_t> sent;
+    for (int i = 0; i < 300; i++)
+        for (uint8_t byte : { 0xb0, 0x01, i & 0x7f }) {
+            ++fake.space; // the board takes a byte in the time the guest sends one
+            Advance(320);
+            midi_raw_out_byte(byte);
+            sent.push_back(byte);
+        }
+    const auto silence = Silence();
+    ASSERT_GT(fake.bytes.size(), silence.size());
+    EXPECT_TRUE(std::equal(silence.begin(), silence.end(), fake.bytes.begin())) << "the silence first";
+    const std::vector<uint8_t> rest(fake.bytes.begin() + silence.size(), fake.bytes.end());
+    ASSERT_EQ(rest.size() % 3, 0u);
+    EXPECT_GE(rest.size(), sent.size() - 3 * 60) << "it got in within 60 of the guest's messages";
+    EXPECT_TRUE(std::equal(rest.begin(), rest.end(), sent.end() - rest.size())) << "and from then on the guest lost nothing";
+    EXPECT_EQ(overflow_count, 1);
+}
+
+// MIDI clock bytes pass between everything else, but they wait for the silence too.
+TEST_F(Device, AClockStreamCannotKeepTheSilenceOut)
+{
+    ASSERT_TRUE(Start());
+    fake.space = 0;
+    Guest({ 0x80, 0x3c, 0x40 }); // lost
+    for (int i = 0; i < 300; i++) {
+        ++fake.space;
+        Guest({ 0xf8 });
+    }
+    EXPECT_EQ(fake.bytes, Joined({ Silence(), std::vector<uint8_t>(300 - 143, 0xf8) })) << "the silence as soon as it fits, before the 144th clock byte, then every one";
 }
 
 TEST_F(Device, ARealTimeByteDoesNotTakeTheRoomOfTheMessageItFallsIn)
@@ -518,6 +809,9 @@ TEST_F(Device, ASysExTheBoardHasBegunAlwaysEnds)
     fake.space = 2;
     Guest({ 0xf0, 0x90, 0x3c, 0x64 }); // a note cuts the SysEx off and does not fit: the kept room ends the SysEx
     EXPECT_EQ(fake.bytes, (std::vector<uint8_t> { 0xf0, 0xf7 }));
+    fake.space = 200;
+    Advance(10000); // the lost note is made up for by the silence; nothing new is taken before that
+    EXPECT_EQ(fake.bytes, Joined({ { 0xf0, 0xf7 }, Silence() }));
 
     fake.bytes.clear();
     fake.space = 5;
@@ -697,6 +991,27 @@ TEST_F(Device, AWrongRomIsNamedAndNothingStarts)
     EXPECT_EQ(midi_out, nullptr);
 }
 
+// Advice about ROM files only helps when they are what is wrong.
+TEST_F(Device, AFailureThatIsNotTheRomsDoesNotBlameThem)
+{
+    fake.start_fails = true;
+    EXPECT_FALSE(Start());
+    EXPECT_EQ(error_count, 1);
+    EXPECT_NE(last_error.find("firmware startup failed"), std::string::npos) << last_error;
+    EXPECT_EQ(last_error.find("Put them in"), std::string::npos) << last_error;
+    EXPECT_EQ(midi_out, nullptr);
+
+    for (const auto *device : { &db50xg_device, &mu90_device }) {
+        SetUp();
+        output_fails = true;
+        EXPECT_FALSE(Start(*device));
+        EXPECT_EQ(error_count, 1);
+        EXPECT_NE(last_error.find("no sound output"), std::string::npos) << last_error;
+        EXPECT_EQ(last_error.find("Put them in"), std::string::npos) << last_error;
+        EXPECT_EQ(midi_out, nullptr);
+    }
+}
+
 TEST_F(Device, AFailedCoreIsReportedOnceAndStaysSilent)
 {
     ASSERT_TRUE(Start());
@@ -738,41 +1053,384 @@ TEST_F(Device, ARestartForgetsAHalfSentMessageAndWaitingCommands)
 // the next poll would then reach it that much late.
 TEST_F(Device, ALiveRestartKeepsTheGuestsTiming)
 {
-    for (uint64_t opened : { 0, 5000, 9000 }) { // microseconds into the period
-        SetUp();
-        ASSERT_TRUE(Start());
-        Advance(opened);
-        Stop();
-        ASSERT_TRUE(Start()); // the next poll is still due at 10 ms
-        Guest({ 0x90, 0x3c, 0x64, 0x40, 0x64 });
-        EXPECT_EQ(fake.byte_frames, (std::vector<size_t> { 14, 28, 42, 56, 70 })) << "opened at " << opened << " us";
+    for (const auto *device : { &db50xg_device, &mu90_device }) // rendered at once, and on a thread
+        for (uint64_t opened : { 0, 5000, 9000 }) {             // microseconds into the period
+            SCOPED_TRACE(std::string(device->name) + " opened at " + std::to_string(opened) + " us");
+            SetUp();
+            ASSERT_TRUE(Start(*device));
+            Advance(opened);
+            Stop();
+            ASSERT_TRUE(Start(*device)); // the next poll is still due at 10 ms
+            Guest({ 0x90, 0x3c, 0x64, 0x40, 0x64 });
+            Advance(30000);
+            EXPECT_EQ(fake.byte_frames, (std::vector<size_t> { 14, 28, 42, 56, 70 }));
 
-        // The sound: silence up to the moment it opened, then every frame once and in order.
-        Advance(20000);
-        const size_t silent = 441 - (10000 - opened) * 441 / 10000;
-        ASSERT_GE(audio.size(), (silent + 441) * 2);
-        for (size_t frame = 0; frame < silent + 441; frame++)
-            ASSERT_EQ(audio[frame * 2], frame < silent ? 0 : int(frame - silent)) << "frame " << frame << ", opened at " << opened << " us";
-        Stop();
-    }
+            // The sound: silence up to the moment it opened, then every frame once and in order.
+            const size_t silent = 441 - (10000 - opened) * 441 / 10000;
+            ASSERT_GE(audio.size(), (silent + 441) * 2);
+            for (size_t frame = 0; frame < silent + 441; frame++)
+                ASSERT_EQ(audio[frame * 2], frame < silent ? 0 : int(frame - silent)) << "frame " << frame;
+            Stop();
+        }
+}
+
+// The sound card's mixer belongs to the emulation thread: the guest changes it there, and a reset
+// takes it away there. So it is used there only, also for a model that is rendered on a thread.
+static int mixer_calls;
+static void
+Mixer(int channel, double *sample, void *priv)
+{
+    EXPECT_EQ(std::this_thread::get_id(), emulation_thread) << "a render thread used the sound card's mixer";
+    EXPECT_EQ(priv, &mixer_calls);
+    EXPECT_EQ(channel, mixer_calls++ & 1);
+    *sample *= channel ? 100.0 : 0.5; // the right channel clips
 }
 
 TEST_F(Device, TheSoundCardsMidiVolumeApplies)
 {
-    ASSERT_TRUE(Start());
-    static int calls;
-    calls       = 0;
-    filter_midi = [](int channel, double *sample, void *priv) {
-        EXPECT_EQ(priv, &calls);
-        EXPECT_EQ(channel, calls++ & 1);
-        *sample *= channel ? 100.0 : 0.5; // the right channel clips
-    };
-    filter_midi_p = &calls;
-    tsc           = 10000;
+    for (const auto *device : { &db50xg_device, &mu90_device }) {
+        SCOPED_TRACE(device->name);
+        SetUp();
+        ASSERT_TRUE(Start(*device));
+        mixer_calls   = 0;
+        filter_midi   = Mixer;
+        filter_midi_p = &mixer_calls;
+        Advance(synth->worker.joinable() ? 20000 : 10000); // a thread's block is played at the poll after it
+        EXPECT_EQ(mixer_calls, 882);
+        EXPECT_EQ(audio[2 * 400], 200);
+        EXPECT_EQ(audio[2 * 400 + 1], 32767);
+        Stop();
+    }
+}
+
+// A hard reset takes the mixer away and only then closes the devices (sound_close(), then
+// device_close_all()), while the thread can be in the middle of a block.
+TEST_F(Device, TheMu90sThreadLeavesTheMixerAloneWhenAResetTakesItAway)
+{
+    ASSERT_TRUE(Start(mu90_device));
+    mixer_calls   = 0;
+    filter_midi   = Mixer;
+    filter_midi_p = &mixer_calls;
+    Advance(30000);
+    EXPECT_EQ(mixer_calls, 2 * 882);
+
+    paced       = false;
+    hold_render = true;
+    Advance(10000);
+    ASSERT_NO_FATAL_FAILURE(WaitUntilHeld()); // the thread is inside a block
+    const int before = mixer_calls;
+    filter_midi      = nullptr;
+    filter_midi_p    = nullptr;
+    std::thread release([] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        hold_render = false;
+    });
+    Stop();
+    release.join();
+    EXPECT_EQ(mixer_calls, before);
+}
+
+// ======================================================================
+//  the MU90: rendered on a thread of its own
+// ======================================================================
+
+// The guest's bytes reach the board at the same samples as on the emulation
+// thread, and every block comes out whole and in order, one per poll: at the
+// poll after the one that had it rendered, on the emulation thread.
+TEST_F(Device, TheMu90sThreadGivesEachByteAtItsSampleAndEveryBlock)
+{
+    ASSERT_TRUE(Start(mu90_device));
+    EXPECT_EQ(output_rate, 44100);
+    EXPECT_EQ(output_samples, 882);
+    tsc = 2500;
+    midi_raw_out_byte(0x90);
+    tsc = 9999;
+    midi_raw_out_byte(0x3c);
+    tsc = 10000; // the poll's own time, before the poll has run
+    midi_raw_out_byte(0x64);
+    EXPECT_EQ(synth->done.load(), 0u) << "nothing is rendered before the guest has finished the block";
     midi_poll();
-    EXPECT_EQ(calls, 882);
-    EXPECT_EQ(audio[2 * 400], 200);
-    EXPECT_EQ(audio[2 * 400 + 1], 32767);
+    Settle();
+    EXPECT_EQ(int(fake.model), int(xg_model::mu90));
+    EXPECT_EQ(fake.byte_frames, (std::vector<size_t> { 110, 440 })) << "the third byte belongs to the next block";
+    EXPECT_EQ(fake.frames, 441u);
+    EXPECT_EQ(audio_buffers, 0) << "the thread plays nothing itself";
+
+    tsc += 5000;
+    midi_raw_out_byte(0xfe);
+    tsc = 20000;
+    for (int i = 0; i < 9; i++, tsc += 10000) {
+        midi_poll();
+        Settle();
+    }
+    EXPECT_EQ(fake.bytes, (std::vector<uint8_t> { 0x90, 0x3c, 0x64, 0xfe }));
+    EXPECT_EQ(fake.byte_frames, (std::vector<size_t> { 110, 440, 441, 441 + 220 })) << "the same samples as on the emulation thread";
+    EXPECT_EQ(fake.frames, 10u * 441);
+    ASSERT_EQ(audio.size(), 9u * 882) << "the tenth block waits for the next poll";
+    for (size_t frame = 0; frame < 9 * 441; frame++)
+        ASSERT_EQ(audio[2 * frame], int16_t(frame)) << "frame " << frame;
+    EXPECT_EQ(error_count, 0);
+    EXPECT_EQ(too_slow_count, 0);
+}
+
+// The board takes seconds to start. The device is open at once; what the guest sends meanwhile
+// waits, and the sound of that time is not played afterwards.
+TEST_F(Device, TheMu90StartsOnItsThreadAndHoldsTheGuestsBytesUntilThen)
+{
+    hold_start = true;
+    paced      = false;
+    ASSERT_TRUE(Start(mu90_device));
+    Guest({ 0xc0, 0x05, 0x90, 0x3c, 0x64 });
+    Advance(2000000); // 200 polls while the board starts
+    midi_out_send_command(MIDI_CMD_ALL_NOTES_OFF); // 70 frames into a block the guest has not finished
+    EXPECT_EQ(fake.created, 0);
+    EXPECT_EQ(audio_buffers, 0);
+
+    hold_start = false;
+    Settle();
+    EXPECT_EQ(fake.created, 1);
+    EXPECT_EQ(fake.bytes, (std::vector<uint8_t> { 0xc0, 0x05, 0x90, 0x3c, 0x64 }));
+    EXPECT_EQ(fake.byte_frames.back(), 0u) << "all of them before the first sample";
+    EXPECT_EQ(fake.frames, 441u) << "only the newest block is rendered";
+    EXPECT_EQ(too_slow_count, 0) << "a start-up is not a slow computer";
+    EXPECT_EQ(error_count, 0);
+    EXPECT_EQ(overflow_count, 0);
+
+    paced = true;
+    Advance(50000);
+    EXPECT_EQ(audio_buffers, 5) << "the sixth block waits for the next poll";
+    EXPECT_EQ(fake.frames, 6u * 441);
+    EXPECT_EQ(fake.bytes, Joined({ { 0xc0, 0x05, 0x90, 0x3c, 0x64 }, AllNotesOff() }));
+    EXPECT_EQ(fake.byte_frames[5], 441u + 70u) << "at its own place in the next block";
+}
+
+// A host too slow for the MU90 must not fall behind for good: past ten waiting blocks the thread
+// leaves the old ones out, says so once, and no byte is lost or reordered.
+TEST_F(Device, TheMu90sThreadLeavesBlocksOutWhenItIsTooFarBehind)
+{
+    ASSERT_TRUE(Start(mu90_device));
+    Advance(30000);
+    EXPECT_EQ(fake.frames, 3u * 441);
+
+    paced       = false;
+    hold_render = true;
+    std::vector<uint8_t> sent;
+    for (uint8_t note = 0; note < 40; note++) { // 0.4 s of music, a note per block
+        Guest({ 0x90, note, 0x64 });
+        sent.insert(sent.end(), { 0x90, note, 0x64 });
+        Advance(10000 - 3 * 320);
+    }
+    hold_render = false;
+    Settle();
+    EXPECT_EQ(fake.bytes, sent);
+    EXPECT_EQ(too_slow_count, 1);
+    EXPECT_LT(audio_buffers, 3 + 40 - 20) << "most of the 40 late blocks are left out";
+    EXPECT_EQ(audio.size(), size_t(audio_buffers) * 882);
+    EXPECT_EQ(synth->done.load(), synth->block);
+    EXPECT_EQ(overflow_count, 0);
+
+    // up to ten waiting blocks are rendered, all of them, and the next poll plays them
+    const size_t before = fake.frames;
+    hold_render         = true;
+    Advance(100000);
+    hold_render = false;
+    Settle();
+    EXPECT_EQ(fake.frames, before + 10 * 441);
+    const int played = audio_buffers;
+    Advance(10000);
+    EXPECT_EQ(audio_buffers, played + 10);
+    EXPECT_EQ(too_slow_count, 1);
+}
+
+// The ring to the thread holds what a MIDI cable carries in 2.6 s: the thread takes nothing out while
+// it starts the board up, which is about a second. Past that whole messages are lost, as with the
+// board's own queue, and the board is silenced once there is room again: here the lost message is
+// the Note Off of a note that would sound on.
+TEST_F(Device, TheMu90sRingHoldsTheStartUpsMidiAndSilencesTheBoardAfterALostMessage)
+{
+    hold_start = true;
+    paced      = false;
+    ASSERT_TRUE(Start(mu90_device));
+    std::vector<uint8_t> sent;
+    const auto guest = [&](std::initializer_list<uint8_t> message) {
+        Guest(message);
+        sent.insert(sent.end(), message);
+    };
+    guest({ 0x90, 0x3c, 0x62 });
+    while (sent.size() + 3 <= 2 * xg_synth::MIDI_QUEUE) // twice what the board's own queue holds: 0.65 s on a cable
+        guest({ 0xb0, 0x01, uint8_t(sent.size() & 0x3f) });
+    EXPECT_EQ(overflow_count, 0);
+    while (sent.size() + 3 <= ring_bytes)
+        guest({ 0xb0, 0x01, uint8_t(sent.size() & 0x3f) });
+    Guest({ 0x80, 0x3c, 0x40 }); // two bytes of room are left
+    EXPECT_EQ(overflow_count, 1);
+    EXPECT_EQ(fake.created, 0) << "the board was starting up all the while";
+
+    hold_start = false;
+    Settle();
+    paced = true;
+    Advance(10000); // ends the block of the guest's last bytes; the silence goes into the next one
+    EXPECT_TRUE(fake.bytes == sent) << "whole messages, in order: " << fake.bytes.size() << " bytes of " << sent.size();
+    Guest({ 0x91, 0x40, 0x7f });
+    Advance(20000);
+    EXPECT_TRUE(fake.bytes == Joined({ sent, Silence(), { 0x91, 0x40, 0x7f } })) << "one silence, and the guest goes on: " << fake.bytes.size() << " bytes";
+    EXPECT_EQ(overflow_count, 1);
+}
+
+// With more than ten blocks of MIDI waiting for the board, a new note would be played when its time
+// has long gone. It is left out, with its Note Off. The board still gets the end of every note it is
+// playing and all that the notes to come depend on.
+TEST_F(Device, TheMu90LeavesNewNotesOutWhileItsMidiIsLate)
+{
+    ASSERT_TRUE(Start(mu90_device));
+    std::vector<uint8_t> expected;
+    const auto taken = [&](std::initializer_list<uint8_t> bytes) {
+        Guest(bytes);
+        expected.insert(expected.end(), bytes);
+    };
+    taken({ 0x90, 0x3c, 0x64, 0x3c, 0x50, 0x3e, 0x64 }); // one key twice: two voices on some boards
+    Advance(20000);
+
+    paced       = false;
+    hold_render = true;
+    Advance(10000);
+    ASSERT_NO_FATAL_FAILURE(WaitUntilHeld()); // the thread takes nothing out of the ring from here on
+    for (uint8_t i = 0; i < 104; i++)
+        taken({ 0xb0, 0x01, i }); // 312 bytes: ten blocks at cable speed
+    taken({ 0x90, 0x40, 0x64 }); // just in time
+
+    Guest({ 0x90, 0x41, 0x64 }); // late
+    Guest({ 0x42, 0x64 });       // and the next one, under running status
+    Guest({ 0x41, 0x00, 0x80, 0x42, 0x40 }); // their Note Offs, of both kinds
+    Guest({ 0x91, 0x3c, 0x64 }); // a playing key's number on another channel
+    Guest({ 0x81, 0x3c, 0x40 });
+    Guest({ 0x90, 0x3c, 0x00, 0x3c, 0x00 }); // the end of both voices that play
+    expected.insert(expected.end(), { 0x90, 0x3c, 0x00, 0x90, 0x3c, 0x00 });
+    Guest({ 0x3c, 0x00 }); // nothing plays there any more
+    Guest({ 0x80, 0x40 });
+    taken({ 0xf8 }); // a clock byte inside a message
+    Guest({ 0x30 });
+    expected.insert(expected.end(), { 0x80, 0x40, 0x30 });
+    taken({ 0xc0, 0x05, 0xb0, 0x07, 0x50, 0xe0, 0x00, 0x40 }); // a program, a controller, the pitch wheel
+    Guest({ 0xf0, 0x43, 0x10, 0x90, 0x44, 0x64 }); // a late note cuts a SysEx off: the SysEx ends for the board
+    expected.insert(expected.end(), { 0xf0, 0x43, 0x10, 0xf7 });
+    Guest({ 0x3e, 0x00 }); // the end of the last note that plays, under running status
+
+    hold_render = false;
+    Settle();
+    paced = true;
+    expected.insert(expected.end(), { 0x90, 0x3e, 0x00 });
+    Advance(10000);
+    EXPECT_EQ(fake.bytes, expected);
+    Guest({ 0x45, 0x64 }); // in time again
+    Advance(20000);
+    expected.insert(expected.end(), { 0x90, 0x45, 0x64 });
+    EXPECT_EQ(fake.bytes, expected);
+    EXPECT_EQ(overflow_count, 0);
+    EXPECT_EQ(error_count, 0);
+}
+
+// The board's own queue can be full too. The thread keeps such bytes and tries again.
+TEST_F(Device, TheMu90sThreadWaitsForRoomInTheBoardsQueue)
+{
+    ASSERT_TRUE(Start(mu90_device));
+    Advance(10000);
+    fake.space = xg_synth::MIDI_QUEUE - board_bytes + 2; // room for two more; the thread is idle: the next poll hands this over
+    Guest({ 0x90, 0x3c, 0x64, 0x80, 0x3c, 0x40 });
+    Advance(20000);
+    EXPECT_EQ(fake.bytes, (std::vector<uint8_t> { 0x90, 0x3c }));
+    fake.space = xg_synth::MIDI_QUEUE;
+    Advance(10000);
+    EXPECT_EQ(fake.bytes, (std::vector<uint8_t> { 0x90, 0x3c, 0x64, 0x80, 0x3c, 0x40 }));
+    EXPECT_EQ(overflow_count, 0);
+}
+
+TEST_F(Device, AFailureOnTheMu90sThreadIsReportedOnceAndTheDeviceCloses)
+{
+    ASSERT_TRUE(Start(mu90_device));
+    Guest({ 0x90, 0x3c, 0x64 });
+    Advance(20000);
+    fake.error = "the firmware did something unsupported"; // the thread is idle: the next poll hands this over
+    Advance(50000);
+    EXPECT_EQ(error_count, 1);
+    EXPECT_NE(last_error.find("the firmware did something unsupported"), std::string::npos) << last_error;
+    EXPECT_NE(last_error.find("Restart device"), std::string::npos) << last_error;
+
+    const int buffers = audio_buffers;
+    midi_out_send_command(MIDI_CMD_ALL_NOTES_OFF);
+    Guest({ 0x80, 0x3c, 0x40 });
+    Advance(50000);
+    EXPECT_EQ(fake.bytes.size(), 3u);
+    EXPECT_EQ(error_count, 1);
+    EXPECT_EQ(overflow_count, 0) << "a failed board is not a full queue";
+    EXPECT_EQ(audio_buffers, buffers) << "a stopped thread plays nothing";
+    Stop(); // must not wait for a thread that has ended
+}
+
+TEST_F(Device, TheMu90ClosesWhileItsThreadIsBehindOrStarting)
+{
+    paced = false;
+    ASSERT_TRUE(Start(mu90_device));
+    Guest({ 0x90, 0x3c, 0x64 });
+    Advance(80000); // eight blocks wait
+    Stop();
+
+    hold_start = true; // still starting when it is closed
+    ASSERT_TRUE(Start(mu90_device));
+    Guest({ 0x90, 0x3c, 0x64 });
+    Advance(30000);
+    std::thread release([] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        hold_start = false;
+    });
+    Stop();
+    release.join();
+    EXPECT_EQ(error_count, 0);
+}
+
+// The MU100R is the MU100 in another case: it takes the MU100's files, from the MU100's folder, and
+// like the MU100 it is rendered on a thread and has firmware versions to choose from.
+TEST_F(Device, TheMu100RTakesTheMu100sFilesAndFolder)
+{
+    for (const auto *device : { &mu100_device, &mu100r_device }) {
+        rom_revision.clear();
+        ASSERT_TRUE(Start(*device)) << last_error;
+        EXPECT_TRUE(synth->worker.joinable());
+        Advance(20000);
+        EXPECT_EQ(int(fake.model), int(device->local));
+        EXPECT_EQ(fake.version, 0) << "the newest in the folder";
+        EXPECT_EQ(fake.frames, 2u * 441);
+        Stop();
+        SetUp(); // the stand-in's files again
+        rom_revision = "v1.06";
+        ASSERT_TRUE(Start(*device)) << last_error;
+        Advance(10000);
+        EXPECT_EQ(fake.version, 1);
+        Stop();
+        SetUp(); // the stand-in's files again
+    }
+    rom_files.erase("mu100/xt462a0.ic39");
+    EXPECT_FALSE(Start(mu100r_device));
+    EXPECT_NE(last_error.find("Could not open xt462a0.ic39"), std::string::npos) << last_error;
+    EXPECT_NE(last_error.find("xu50720.ic11 for v1.11, xt714h0.ic11 for v1.06"), std::string::npos) << last_error;
+    EXPECT_NE(last_error.find("xt463a0.ic38 and sin-table.bin. Put them in sound/yamaha/mu100 under"), std::string::npos) << last_error;
+}
+
+TEST_F(Device, TheMu90ChecksItsFourFilesBeforeItStartsAThread)
+{
+    rom_files.erase("mu90/sin-table.bin");
+    EXPECT_FALSE(Start(mu90_device));
+    EXPECT_EQ(error_count, 1);
+    EXPECT_NE(last_error.find("Could not open sin-table.bin"), std::string::npos) << last_error;
+    EXPECT_NE(last_error.find("xs519d0.ic9, xs518a0.ic22, xs743a0.ic23 and sin-table.bin"), std::string::npos) << last_error;
+    EXPECT_EQ(midi_out, nullptr);
+
+    rom_files["mu90/sin-table.bin"].assign(5, 0); // one byte too long
+    EXPECT_FALSE(Start(mu90_device));
+    EXPECT_EQ(error_count, 2);
+    EXPECT_NE(last_error.find("sin-table.bin is not the expected ROM file"), std::string::npos) << last_error;
+    EXPECT_EQ(fake.created, 0);
+    EXPECT_EQ(midi_out, nullptr);
 }
 
 } // namespace
@@ -795,8 +1453,59 @@ protected:
     }
     bool StartWithRoms(const device_t &device = db50xg_device)
     {
-        rom_folder = std::string(getenv("YAMAHA_ROM_DIR")) + "/" + device.internal_name;
+        rom_folder = std::string(getenv("YAMAHA_ROM_DIR")) + "/" + yamaha_rom_folder(&device);
         return Start(device);
+    }
+    // The guest's bytes all at once: more than a MIDI port can do.
+    static void Burst(std::initializer_list<int> bytes)
+    {
+        for (int byte : bytes)
+            midi_raw_out_byte(uint8_t(byte));
+    }
+    // Sends modulation messages, and clock bytes at the end, until the queue has just this much room.
+    static void FillQueue(unsigned leave = 0)
+    {
+        const unsigned space = yamaha_space();
+        ASSERT_GE(space, leave);
+        const unsigned bytes = space - leave;
+        for (unsigned i = 0; i < bytes / 3; i++)
+            Burst({ 0xb0, 0x01, int(i & 0x3f) });
+        for (unsigned i = 0; i < bytes % 3; i++)
+            Burst({ 0xf8 });
+        ASSERT_EQ(yamaha_space(), leave);
+    }
+    // The loudest sample since `from` in the recording, which has no gap where the thread left blocks out.
+    static int PeakSince(size_t from)
+    {
+        int peak = 0;
+        for (size_t i = from; i < audio.size(); i++)
+            peak = std::max(peak, std::abs(int(audio[i])));
+        return peak;
+    }
+    // A new note on this channel sounds, and ends after its Note Off.
+    void ExpectANoteEnds(uint8_t channel)
+    {
+        const double from = Now();
+        Guest({ uint8_t(0x90 | channel), 0x43, 0x62 });
+        Advance(300000);
+        Guest({ uint8_t(0x80 | channel), 0x43, 0x40 });
+        EXPECT_GT(Peak(from, Now()), 200) << "a new note on channel " << int(channel) << " sounds";
+        Advance(4000000);
+        EXPECT_EQ(Peak(Now() - 1, Now()), 0) << "and ends with its Note Off: the pedal is up";
+    }
+    // The firmware versions of a model that are in its folder with all their files, newest first.
+    // A library need not have every model, nor every version of one.
+    static std::vector<std::string> Versions(const device_t &device)
+    {
+        const auto               model  = static_cast<xg_model>(device.local);
+        const std::string        folder = std::string(getenv("YAMAHA_ROM_DIR")) + "/" + yamaha_rom_folder(&device) + "/";
+        std::vector<std::string> versions;
+        for (int version = 0; version < xg_versions(model); version++) {
+            const auto files = xg_rom_files(model, version);
+            if (std::all_of(files.begin(), files.end(), [&](const xg_rom_file &file) { return std::filesystem::exists(folder + file.name); }))
+                versions.push_back(xg_version_name(model, version));
+        }
+        return versions;
     }
     // Plays middle C for 0.3 s and gives its loudest sample.
     int NotePeak()
@@ -831,14 +1540,7 @@ TEST_F(DeviceRom, AGuestNotePlaysAndEndsOnBothBoards)
 // the newest firmware in the folder. A library need not have every version.
 TEST_F(DeviceRom, TheMu50PlaysAGuestNoteOnEachFirmware)
 {
-    // A version is there with all three of its files: the wave ROMs can be missing too.
-    const std::string        folder = std::string(getenv("YAMAHA_ROM_DIR")) + "/mu50/";
-    std::vector<std::string> revisions;
-    for (int version = 0; version < xg_versions(xg_model::mu50); version++) {
-        const auto files = xg_rom_files(xg_model::mu50, version);
-        if (std::all_of(files.begin(), files.end(), [&](const xg_rom_file &file) { return std::filesystem::exists(folder + file.name); }))
-            revisions.push_back(xg_version_name(xg_model::mu50, version));
-    }
+    std::vector<std::string> revisions = Versions(mu50_device);
     if (revisions.empty())
         GTEST_SKIP() << "YAMAHA_ROM_DIR/mu50 has no complete firmware version of the MU50";
     revisions.push_back(""); // no version named
@@ -857,6 +1559,176 @@ TEST_F(DeviceRom, TheMu50PlaysAGuestNoteOnEachFirmware)
     }
 }
 
+// One test for each model, so that ctest runs them side by side and says of each model that is not
+// in the library that it was skipped.
+class DeviceRomOn : public DeviceRom, public testing::WithParamInterface<const device_t *> {
+protected:
+    void SetUp() override
+    {
+        DeviceRom::SetUp();
+        if (!IsSkipped() && Versions(*GetParam()).empty())
+            GTEST_SKIP() << "YAMAHA_ROM_DIR has no complete firmware version of the " << GetParam()->name;
+    }
+};
+class DeviceRomOnThread : public DeviceRomOn { };
+std::string ModelName(const testing::TestParamInfo<const device_t *> &info) { return info.param->internal_name; }
+INSTANTIATE_TEST_SUITE_P(Models, DeviceRomOn, testing::Values(&db50xg_device, &db60xg_device, &mu50_device, &mu90_device, &mu100_device, &mu100r_device), ModelName);
+INSTANTIATE_TEST_SUITE_P(Models, DeviceRomOnThread, testing::Values(&mu90_device, &mu100_device, &mu100r_device), ModelName);
+
+// These models are rendered on a thread of their own, where they also start up (4.5 or 5.5 s of
+// their own time). The device is open at once and silent until then. The MU100R runs from the
+// MU100's folder; both take the newest firmware that is there.
+TEST_P(DeviceRomOnThread, PlaysAGuestNote)
+{
+    ASSERT_TRUE(StartWithRoms(*GetParam())) << last_error;
+    ASSERT_TRUE(synth->worker.joinable());
+    Advance(100000); // the first poll waits here for the start-up
+    EXPECT_EQ(Peak(0, Now()), 0) << "silent until the guest plays";
+    EXPECT_GT(NotePeak(), 200);
+    Advance(4000000);
+    EXPECT_EQ(Peak(Now() - 1, Now()), 0) << "the released note has ended";
+    EXPECT_EQ(audio.size(), size_t(audio_buffers) * 882);
+    EXPECT_EQ(audio_buffers, int(synth->block) - 1) << "no block was left out; the last one waits for the next poll";
+    EXPECT_EQ(error_count, 0) << last_error;
+}
+
+// A game can send a third of a second of dense MIDI while the board still starts up on its thread:
+// more than the board's own queue holds. All of it waits, and the Note Off at its end is not lost.
+// The voice is an organ, which sounds for as long as its key is held.
+TEST_P(DeviceRomOnThread, KeepsTheNoteOffOfMidiSentWhileItStartsUp)
+{
+    paced = false; // the guest does not wait for the board
+    ASSERT_TRUE(StartWithRoms(*GetParam())) << last_error;
+    Guest({ 0xc0, 0x10, 0x90, 0x3c, 0x62 });
+    for (int i = 0; i < 339; i++)
+        Guest({ 0xb0, 0x01, uint8_t(i & 0x3f) });
+    Guest({ 0x80, 0x3c, 0x40 }); // the 1025th byte
+    EXPECT_EQ(overflow_count, 0);
+    Settle();
+    paced = true;
+    Advance(4500000 - tsc);
+    EXPECT_GT(Peak(0, Now()), 200) << "the note sounded";
+    EXPECT_EQ(Peak(3.5, 4.5), 0) << "and ended";
+    EXPECT_EQ(error_count, 0) << last_error;
+}
+
+// Fast forward through busy music: 100 notes and Note Offs a second, of which the thread gets to
+// render no more than two blocks in 24. The MIDI of that time must not pile up. The board would play
+// it afterwards, seconds late and in a rush, and no longer hear in time what the guest plays then.
+TEST_P(DeviceRomOnThread, AfterAFastForwardItPlaysWhatTheGuestPlaysThen)
+{
+    ASSERT_TRUE(StartWithRoms(*GetParam())) << last_error;
+    Advance(100000);
+    int count = 0;
+    const auto message = [&] { // each note is held for 0.2 s
+        const uint8_t key = 48 + (count % 2 ? count - 41 : count) / 2 % 24;
+        if (count % 2 == 0)
+            Guest({ 0x90, key, 0x50 });
+        else if (count > 41)
+            Guest({ 0x80, key, 0x40 });
+        Advance(5000 - (count % 2 == 0 || count > 41 ? 960 : 0));
+        count++;
+    };
+    unsigned waiting_bytes = 0;
+    for (int i = 0; i < 60; i++) { // 14 s of the guest's time
+        paced = false;
+        for (int j = 0; j < 48; j++)
+            message();
+        Settle();
+        paced         = true;
+        waiting_bytes = std::max(waiting_bytes, unsigned(std::size(synth->ring)) - yamaha_space());
+    }
+    EXPECT_LT(waiting_bytes, 1000u);
+    EXPECT_EQ(overflow_count, 0);
+
+    // The guest stops: its last keys go up.
+    for (uint8_t key = 48; key < 72; key++)
+        Guest({ 0x80, key, 0x40 });
+    Advance(2000000);
+    size_t from = audio.size();
+    Advance(300000);
+    EXPECT_LT(PeakSince(from), 100) << "nothing of the fast forward is played late";
+    from = audio.size();
+    Guest({ 0x90, 0x3c, 0x7f });
+    Advance(200000);
+    EXPECT_GT(PeakSince(from), 1000) << "a new note sounds at once";
+    EXPECT_EQ(error_count, 0) << last_error;
+}
+
+// More at once than a queue holds: a Note Off, the release of the hold pedal on one channel and a
+// controller reset on another find no room. The device then silences the board and lets the pedals
+// go, and the firmware of each kind of board obeys: the organ note does not sound on, and neither do
+// the next notes on the two channels after their own Note Offs.
+TEST_P(DeviceRomOn, AfterALostNoteOffPedalReleaseAndControllerResetNoNoteSoundsOn)
+{
+    paced = false; // a render thread is still starting up while all of this is sent
+    ASSERT_TRUE(StartWithRoms(*GetParam())) << last_error;
+    Burst({ 0xc0, 0x10, 0xc1, 0x10, 0xb0, 0x40, 0x7f, 0xb1, 0x40, 0x7f, 0x90, 0x3c, 0x62 }); // organs on two channels, both pedals down, middle C
+    ASSERT_NO_FATAL_FAILURE(FillQueue());
+    EXPECT_EQ(overflow_count, 0);
+    Burst({ 0x80, 0x3c, 0x40, 0xb0, 0x40, 0x00, 0xb1, 0x79, 0x00 }); // all three lost
+    EXPECT_EQ(overflow_count, 1);
+    Advance(10000);
+    Settle();
+    paced = true;
+    Advance(1000000);
+    EXPECT_GT(Peak(0, Now()), 200) << "the note sounded";
+    Advance(5000000); // a full ring takes the board 2.6 s
+    EXPECT_EQ(Peak(Now() - 1, Now()), 0) << "and was silenced";
+    ExpectANoteEnds(0);
+    ExpectANoteEnds(1);
+    EXPECT_EQ(overflow_count, 1);
+    EXPECT_EQ(error_count, 0) << last_error;
+}
+
+// A reset is the only thing lost: the board gets its first byte and its end mark. The organ note is
+// held by the pedal alone, which the reset would have let go.
+TEST_P(DeviceRomOn, AfterALostResetNoNoteSoundsOn)
+{
+    for (bool trailing : { false, true }) {
+        SCOPED_TRACE(trailing);
+        paced = false;
+        ASSERT_TRUE(StartWithRoms(*GetParam())) << last_error;
+        Burst({ 0xc0, 0x10, 0xb0, 0x40, 0x7f, 0x90, 0x3c, 0x62, 0x80, 0x3c, 0x40 });
+        ASSERT_NO_FATAL_FAILURE(FillQueue(2));
+        EXPECT_EQ(overflow_count, 0);
+        Burst({ 0xf0, 0x43, 0x10, 0x4c, 0x00, 0x00, 0x7e, 0x00 }); // XG System On
+        if (trailing)
+            Burst({ 0x00, 0x00, 0x00, 0x00 });
+        Burst({ 0xf7 });
+        EXPECT_EQ(overflow_count, 1);
+        Advance(10000);
+        Settle();
+        paced = true;
+        Advance(1000000);
+        EXPECT_GT(Peak(0, Now()), 200) << "the note sounded";
+        Advance(5000000);
+        EXPECT_EQ(Peak(Now() - 1, Now()), 0) << "and was silenced";
+        ExpectANoteEnds(0);
+        EXPECT_EQ(error_count, 0) << last_error;
+        Stop();
+        DeviceTest::SetUp();
+    }
+}
+
+// The pedal's release is lost, and the guest goes on without a gap at the speed of a MIDI cable,
+// which is also the speed at which the board takes its bytes. The silence gets in all the same.
+TEST_P(DeviceRomOn, ABusyGuestCannotKeepTheSilenceOut)
+{
+    paced = false;
+    ASSERT_TRUE(StartWithRoms(*GetParam())) << last_error;
+    Burst({ 0xc0, 0x10, 0xb0, 0x40, 0x7f, 0x90, 0x3c, 0x62, 0x80, 0x3c, 0x40 }); // held by the pedal alone
+    ASSERT_NO_FATAL_FAILURE(FillQueue());
+    Burst({ 0xb0, 0x40, 0x00 }); // lost
+    EXPECT_EQ(overflow_count, 1);
+    paced = true;
+    for (int i = 0; i < 6250; i++) // 6 s
+        Guest({ 0xb0, 0x01, uint8_t(i & 0x3f) });
+    EXPECT_GT(Peak(0, Now()), 200) << "the note sounded";
+    EXPECT_EQ(Peak(Now() - 0.5, Now()), 0) << "and was silenced while the guest went on";
+    EXPECT_EQ(error_count, 0) << last_error;
+}
+
 // A file can be replaced after the settings chose it. The MU50 must then not
 // run a firmware other than the one the settings, or the file's name, say.
 TEST_F(DeviceRom, TheMu50RefusesAnotherVersionsProgramUnderTheChosenName)
@@ -866,12 +1738,9 @@ TEST_F(DeviceRom, TheMu50RefusesAnotherVersionsProgramUnderTheChosenName)
     for (const auto *name : { "yamaha_mu50.bin", "xq057c0.ic18", "xq058c0.ic19" })
         if (!fs::exists(roms / name))
             GTEST_SKIP() << "YAMAHA_ROM_DIR/mu50 has no " << name;
-    const fs::path mixed = fs::temp_directory_path() / ("yamaha-mu50-mixed-" + std::to_string(getpid()));
-    fs::create_directories(mixed);
-    fs::copy_file(roms / "yamaha_mu50.bin", mixed / "xr174c0.ic7", fs::copy_options::overwrite_existing); // v1.04 as v1.05
-    fs::copy_file(roms / "xq057c0.ic18", mixed / "xq057c0.ic18", fs::copy_options::overwrite_existing);
-    fs::copy_file(roms / "xq058c0.ic19", mixed / "xq058c0.ic19", fs::copy_options::overwrite_existing);
-    rom_folder = mixed.string();
+    rom_files["mu50/xr174c0.ic7"] = roms / "yamaha_mu50.bin"; // v1.04 as v1.05
+    rom_files["mu50/xq057c0.ic18"] = roms / "xq057c0.ic18";
+    rom_files["mu50/xq058c0.ic19"] = roms / "xq058c0.ic19";
     for (const char *revision : { "v1.05", "" }) {
         SCOPED_TRACE(revision);
         rom_revision = revision;
@@ -880,14 +1749,14 @@ TEST_F(DeviceRom, TheMu50RefusesAnotherVersionsProgramUnderTheChosenName)
         Stop();
     }
     // Under its own name the same file is v1.04, pinned or not.
-    fs::rename(mixed / "xr174c0.ic7", mixed / "yamaha_mu50.bin");
+    rom_files.erase("mu50/xr174c0.ic7");
+    rom_files["mu50/yamaha_mu50.bin"] = roms / "yamaha_mu50.bin";
     for (const char *revision : { "v1.04", "" }) {
         SCOPED_TRACE(revision);
         rom_revision = revision;
         EXPECT_TRUE(Start(mu50_device)) << last_error;
         Stop();
     }
-    fs::remove_all(mixed);
 }
 
 // XG master volume, a parameter change by System Exclusive.
@@ -954,14 +1823,10 @@ TEST_F(DeviceRom, RefusesTheOtherBoardsProgram)
 {
     namespace fs = std::filesystem;
     const fs::path roms = getenv("YAMAHA_ROM_DIR");
-    const fs::path mixed = fs::temp_directory_path() / ("yamaha_device_test_" + std::to_string(std::random_device {}()));
-    fs::create_directory(mixed);
-    fs::copy_file(roms / "db60xg" / "xr560b0.ic7", mixed / "xr253a0.ic7");
-    fs::copy_file(roms / "db50xg" / "xq730b0.ic9", mixed / "xq730b0.ic9");
-    fs::copy_file(roms / "db50xg" / "xq731b0.ic10", mixed / "xq731b0.ic10");
-    rom_folder = mixed.string();
+    rom_files["db50xg/xr253a0.ic7"] = roms / "db60xg" / "xr560b0.ic7";
+    rom_files["db50xg/xq730b0.ic9"] = roms / "db50xg" / "xq730b0.ic9";
+    rom_files["db50xg/xq731b0.ic10"] = roms / "db50xg" / "xq731b0.ic10";
     EXPECT_FALSE(Start());
-    fs::remove_all(mixed);
     EXPECT_EQ(error_count, 1);
     EXPECT_NE(last_error.find("xr253a0.ic7 is not the expected ROM file"), std::string::npos) << last_error;
     EXPECT_EQ(midi_out, nullptr);

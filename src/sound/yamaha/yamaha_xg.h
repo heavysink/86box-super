@@ -1,5 +1,5 @@
 // license:BSD-3-Clause
-// Public interface of the Yamaha DB50XG / DB60XG / MU50 core.
+// Public interface of the Yamaha DB50XG / DB60XG / MU50 / MU90 / MU100 / MU100R core.
 //
 // It uses standard types only, so a host can include it next to its own
 // headers. (The core's own headers define names such as device_t, which
@@ -14,9 +14,10 @@
 #include <cstdint>
 #include <memory>
 #include <span>
+#include <stdexcept>
 #include <vector>
 
-enum class xg_model { db50xg, db60xg, mu50 };
+enum class xg_model { db50xg, db60xg, mu50, mu90, mu100, mu100r };
 
 struct xg_rom_file {
 	const char *name;   // as in MAME's ROM set
@@ -24,25 +25,35 @@ struct xg_rom_file {
 	const char *sha256; // 64 lower-case hex digits
 };
 
-// How many firmware versions of a model are known: 4 for the MU50, else 1.
+// How many firmware versions of a model are known: 4 for the MU50, MU100 and MU100R, else 1.
 int xg_versions(xg_model model);
 // A version's name, such as "v1.05". Version 0 is the newest. "" for a model with one version.
 const char *xg_version_name(xg_model model, int version);
-// The three files of one version: program ROM, wave ROM 1, wave ROM 2.
-// Only the program ROM differs between a model's versions.
-std::span<const xg_rom_file, 3> xg_rom_files(xg_model model, int version = 0);
+// The files of one version: the program ROM, then the wave ROMs (two; six for the
+// MU100 and MU100R) and, for the MU90, MU100 and MU100R, the sound chip's sine
+// table last (MAME's sin-table.bin). Only the program ROM differs between a
+// model's versions. The MU100R takes the MU100's files.
+std::span<const xg_rom_file> xg_rom_files(xg_model model, int version = 0);
+
+struct xg_rom_error : std::runtime_error {
+	using std::runtime_error::runtime_error;
+};
+
+// Throws xg_rom_error, naming the board and the file, unless roms[i] is the content of
+// xg_rom_files(model, version)[i], as dumped. A program ROM of another version of the same
+// model is not. For a host that makes the xg_synth later, on another thread.
+void xg_check_roms(xg_model model, const std::vector<std::vector<std::uint8_t>> &roms, int version = 0);
 
 class xg_synth {
 public:
 	static constexpr int SAMPLE_RATE = 44100;
 	static constexpr std::size_t MIDI_QUEUE = 1024; // bytes: a third of a second at MIDI speed
 
-	// roms[i] is the content of xg_rom_files(model, version)[i], as dumped.
-	// Checks the three files, powers the board on and lets its firmware start
-	// up (1.5 s of its time; 8 s for the MU50). Throws std::runtime_error, naming the board and
-	// the file, if a ROM is not the expected one: a program ROM of another
-	// version of the same model is not.
-	xg_synth(xg_model model, const std::array<std::vector<std::uint8_t>, 3> &roms, int version = 0);
+	// Checks the files as xg_check_roms() does, powers the board on and lets its
+	// firmware start up: 1.5 s of its time, 8 s for the MU50, 4.5 s for the MU90,
+	// 5.5 s for the MU100 and MU100R. Those three are much slower than the others: each takes
+	// about a third of one processor core of a 2021 desktop PC, and about 1 s to start.
+	xg_synth(xg_model model, const std::vector<std::vector<std::uint8_t>> &roms, int version = 0);
 	~xg_synth();
 
 	// Send one MIDI byte to the board, starting now. Bytes travel at MIDI speed,

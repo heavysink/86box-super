@@ -11,23 +11,27 @@
 
 #include "board.h"
 #include "mu50.h"
+#include "mu90.h"
+#include "mu100.h"
 #include "midi_serial.h"
 
-using xg_rom_images = std::array<std::vector<u8>, 3>;
+using xg_rom_images = std::vector<std::vector<u8>>;
 
 class xg_core {
 public:
-	// Throws std::runtime_error if a ROM image is not the expected file.
-	// fixes: the hanging-note fixes for this board's sound chip (bit 0 decay, bit 1
-	// attack status, see swp00.h); 0 gives MAME's behaviour.
+	// Throws xg_rom_error if a ROM image is not the expected file.
+	// SWP00 only. Bits 0 and 1 fix hanging notes, bit 2 fixes effects.
+	// Use 0 for MAME comparisons and 3 for the original reviewed recordings.
 	xg_core(xg_model model, const xg_rom_images &roms, int fixes = 3, int version = 0);
 
 	running_machine &machine() { return m_machine; }
 	h8h_device &cpu() { return *m_cpu; }
-	swp00_device &swp00() { return *m_swp00; }
-	mu50_board_device *mu50() { return m_mu50; } // null for the daughterboards
+	swp00_device &swp00() { return *m_swp00; } // the daughterboards and the MU50 only
+	mu50_board_device *mu50() { return m_mu50; } // null for the other models
+	mu90_board_device *mu90() { return m_mu90; } // null for the other models
+	mu100_board_device *mu100() { return m_mu100; } // the MU100 or MU100R; null for the other models
 	midi_serial_tx &midi() { return m_midi; }
-	sound_stream &stream() { return *m_swp00->stream(); }
+	sound_stream &stream() { return *m_stream; }
 
 	// Write the stream's pending() frames as 16-bit stereo and mark them taken.
 	void take(s16 *stereo);
@@ -37,13 +41,17 @@ private:
 	machine_config m_config;
 	xg_board_device *m_board = nullptr;
 	mu50_board_device *m_mu50 = nullptr;
+	mu90_board_device *m_mu90 = nullptr;
+	mu100_board_device *m_mu100 = nullptr;
 	h8h_device *m_cpu = nullptr;
 	swp00_device *m_swp00 = nullptr;
+	sound_stream *m_stream = nullptr;
+	int m_right = 1; // the stream's channel for the right side; the left is channel 0
 	midi_serial_tx m_midi;
 };
 
 struct xg_synth::impl {
-	impl(xg_model model, const xg_rom_images &roms, int version) : core(model, roms, 3, version) {}
+	impl(xg_model model, const xg_rom_images &roms, int version) : core(model, roms, 7, version) {}
 	xg_core core;
 	u64 next_sample = 0; // the first sample the host has not had yet
 	std::string error;

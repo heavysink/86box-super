@@ -315,6 +315,8 @@ void probe_device::map(address_map &map)
 	map(0x2500, 0x2500).select(0x3e).w(FUNC(probe_device::byte_w));                 // one register per voice
 	map(0x3000, 0x3003).rw(FUNC(probe_device::word_r), FUNC(probe_device::word_w));
 	map(0x2210, 0x2210).w(FUNC(probe_device::late_w));                              // later entries win
+	map(0x4000, 0x4003).rw(FUNC(probe_device::byte_r), FUNC(probe_device::byte_w)).umask16(0xff00); // the even bytes of two words
+	map(0x4000, 0x4003).w(FUNC(probe_device::late_w)).umask16(0x00ff);                              // and the odd ones
 }
 
 TEST(Core, AddressMapOffsetsLanesAndOverrides)
@@ -346,7 +348,63 @@ TEST(Core, AddressMapOffsetsLanesAndOverrides)
 	space.write_byte(0x2210, 0x66);
 	EXPECT_EQ(space.read_byte(0x2210), 0x80 | 0x10);
 
-	EXPECT_EQ(probe.log, "r8[a5] w8[17e]=11 w8[20]=22 w8[21]=33 w8[a]=44 r16[1]&ffff r16[0]&00ff w16[0]=5500&ff00 late=66 r8[10] ");
+	// an 8-bit handler on one half of each word counts in words; the other half is another entry's
+	EXPECT_EQ(space.read_byte(0x4002), 0x80 | 1);
+	space.write_word(0x4002, 0x7788);
+
+	EXPECT_EQ(probe.log, "r8[a5] w8[17e]=11 w8[20]=22 w8[21]=33 w8[a]=44 r16[1]&ffff r16[0]&00ff w16[0]=5500&ff00 late=66 r8[10] r8[1] w8[1]=77 late=88 ");
+}
+
+// The SWP30's memories: little-endian words addressed by word, with ROM regions that repeat.
+class wide_device : public device_t, public device_memory_interface {
+public:
+	wide_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock = 0);
+
+protected:
+	void device_start() override {}
+	space_config_vector memory_space_config() const override { return { { 0, &m_config } }; }
+
+private:
+	void map(address_map &map)
+	{
+		map(0x000, 0x0ff).rom().region("data", 0).mirror(0x300);
+		map(0x800, 0x80f).rom().region("data", 0x200);
+		map(0x1000, 0x10ff).ram();
+	}
+	address_space_config m_config;
+};
+
+const device_type_impl<wide_device> WIDE("wide", "Wide");
+
+wide_device::wide_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock) :
+	device_t(mconfig, WIDE, tag, owner, clock),
+	device_memory_interface(mconfig, *this),
+	m_config("wave", ENDIANNESS_LITTLE, 32, 25, -2, address_map_constructor(FUNC(wide_device::map), this))
+{
+}
+
+TEST(Core, WordAddressedMemoryMirrorsItsRegionsAndReadsUnmappedAsZero)
+{
+	running_machine machine;
+	machine_config config(machine);
+	std::vector<u8> data(0x400);
+	for (std::size_t i = 0; i < data.size(); i++)
+		data[i] = u8(i * 7);
+	machine.add_region(":data", data);
+	wide_device &wide = config.device_add<wide_device>("wide");
+	machine.start();
+	address_space &space = wide.space();
+
+	const u32 word5 = u32(data[20]) | u32(data[21]) << 8 | u32(data[22]) << 16 | u32(data[23]) << 24; // word 5, little-endian
+	for (offs_t image : { 0x000, 0x100, 0x200, 0x300 })
+		EXPECT_EQ(space.read_le<u32>(image + 5), word5) << image;
+	EXPECT_EQ(space.read_le<u32>(0x400 + 5), 0u) << "past the mirrors";
+	EXPECT_EQ(space.read_le<u32>(0x800), u32(data[0x200]) | u32(data[0x201]) << 8 | u32(data[0x202]) << 16 | u32(data[0x203]) << 24) << "a region offset is in bytes";
+	space.write_le<u32>(5, 0xdeadbeef);
+	EXPECT_EQ(space.read_le<u32>(5), word5) << "ROM is not written";
+	space.write_le<u32>(0x1001, 0xdeadbeef);
+	EXPECT_EQ(space.read_le<u32>(0x1001), 0xdeadbeefu);
+	EXPECT_EQ(space.read_le<u32>(0x1002), 0u);
 }
 
 } // namespace

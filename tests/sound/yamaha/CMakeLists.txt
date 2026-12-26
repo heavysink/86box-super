@@ -15,12 +15,13 @@ target_link_libraries(yamaha_core_tests PRIVATE yamaha_xg GTest::gtest_main)
 
 # The device, built twice: on a stand-in for the core that records what it is
 # sent (no ROMs needed), and on the real core.
+find_package(Threads REQUIRED)
 foreach(target yamaha_device_tests yamaha_device_rom_tests)
     add_executable(${target} device_test.cpp ../../../src/sound/midi.c)
     target_include_directories(${target} PRIVATE
         ${PROJECT_SOURCE_DIR}/src/include ${PROJECT_SOURCE_DIR}/src/cpu ${PROJECT_BINARY_DIR}/src/include)
     target_compile_definitions(${target} PRIVATE USE_YAMAHA)
-    target_link_libraries(${target} PRIVATE GTest::gtest_main)
+    target_link_libraries(${target} PRIVATE GTest::gtest_main Threads::Threads) # the MU90's render thread
 endforeach()
 target_compile_definitions(yamaha_device_rom_tests PRIVATE REAL_CORE)
 target_link_libraries(yamaha_device_rom_tests PRIVATE yamaha_xg)

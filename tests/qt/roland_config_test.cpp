@@ -13,6 +13,9 @@
 #include <QSpinBox>
 #include <QTemporaryDir>
 #include <gtest/gtest.h>
+#ifdef USE_YAMAHA
+#include "../../src/sound/yamaha/yamaha_xg.h"
+#endif
 extern "C" {
 #include <86box/device.h>
 }
@@ -700,6 +703,20 @@ TEST(RolandConfig, YamahaModuleOffersEachFirmwareFoundAndSavesTheChoice)
     EXPECT_EQ(again.findChild<QComboBox *>("firmware")->currentText(), "v1.05");
     EXPECT_EQ(again.match().revision, "v1.05");
 }
+
+#ifdef USE_YAMAHA
+// A model with several firmware versions in one folder saves which one it loads; a model with one does
+// not. The dialog has its own list of them, which must agree with the core's.
+TEST(RolandConfig, YamahaModelsWithSeveralFirmwareVersionsSaveTheirChoice)
+{
+    const std::pair<const char *, xg_model> models[] = { { "db50xg", xg_model::db50xg }, { "db60xg", xg_model::db60xg }, { "mu50", xg_model::mu50 },
+                                                         { "mu90", xg_model::mu90 }, { "mu100", xg_model::mu100 }, { "mu100r", xg_model::mu100r } };
+    for (const auto &[name, model] : models) {
+        EXPECT_EQ(RolandRoms::Match { name }.revisionPicksFiles(), xg_versions(model) > 1) << name;
+        EXPECT_EQ(RolandRoms::Match { name }.storesRevision(), xg_versions(model) > 1) << name;
+    }
+}
+#endif
 
 TEST(RolandConfig, YamahaBoardWithoutFilesIsAManualOptionOnceTheOtherWasFound)
 {

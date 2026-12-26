@@ -12,10 +12,10 @@
 
 std::vector<u8> xg_read_file(const std::string &path);
 
-// "db50xg", "db60xg" or "mu50"
+// "db50xg", "db60xg", "mu50", "mu90", "mu100" or "mu100r"
 xg_model xg_model_named(const std::string &name);
 
-// Reads the three ROM files of one firmware version from a folder. Their content is checked later, by xg_core.
+// Reads the ROM files of one firmware version from a folder. Their content is checked later, by xg_core.
 xg_rom_images xg_load_roms(const std::string &dir, xg_model model, int version = 0);
 
 class xg_session {

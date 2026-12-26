@@ -143,7 +143,7 @@ option(RTMIDI       "RtMidi"                                                    
 option(FLUIDSYNTH   "FluidSynth"                                                 ON)
 option(MUNT         "MUNT"                                                       ON)
 option(SCC1         "Roland SCC-1 and MIDI modules (Nuked-SC55, C++23)"           ON)
-option(YAMAHA       "Yamaha DB50XG and DB60XG (H8 and SWP00 from MAME, C++20)"    ON)
+option(YAMAHA       "Yamaha DB50XG, DB60XG, MU50, MU90, MU100 and MU100R (C++20)"    ON)
 option(SOUNDCANVAS  "Sound Canvas (CLAP)"                                        ON)
 option(VNC          "VNC renderer"                                               OFF)
 option(MINITRACE    "Enable Chrome tracing using the modified minitrace library" OFF)

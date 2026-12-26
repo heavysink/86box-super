@@ -5,7 +5,7 @@
 //
 // It follows MAME's behaviour where timing depends on it (time arithmetic,
 // timer order, CPU time slices, when a sound stream is brought up to date).
-// It has no save states, no debugger and no input ports. One CPU per machine.
+// It has no save states, no debugger and no input ports.
 #ifndef COMPAT_EMU_H
 #define COMPAT_EMU_H
 
@@ -71,6 +71,7 @@ enum { AS_PROGRAM = 0, AS_DATA = 1, AS_IO = 2, AS_OPCODES = 3 };
 #define ROM_END {} };
 #define ROM_NAME(name) rom_##name
 #define ROM_REGION(...)
+#define ROM_REGION16_LE(...)
 #define ROM_LOAD(...)
 #define ROMX_LOAD(...)
 #define ROM_DEFAULT_BIOS(...)
@@ -112,6 +113,7 @@ private:
 
 class device_scheduler {
 	friend class emu_timer;
+	friend class device_execute_interface;
 
 public:
 	explicit device_scheduler(running_machine &machine);
@@ -123,7 +125,7 @@ public:
 	emu_timer *first_timer() const noexcept { return m_timer_list; }
 	device_execute_interface *currently_executing() const noexcept { return m_executing_device; }
 
-	void set_cpu(device_execute_interface *exec) { m_cpu = exec; }
+	void add_cpu(device_execute_interface *exec) { m_cpus.push_back(exec); } // in the order of the device tree
 	void set_quantum(const attotime &quantum) { m_quantum = quantum; }
 	void timeslice();
 	void abort_timeslice() noexcept;
@@ -134,7 +136,11 @@ private:
 	void execute_timers();
 
 	running_machine &m_machine;
-	device_execute_interface *m_cpu = nullptr;
+	void apply_suspend_changes();
+
+	std::vector<device_execute_interface *> m_cpus;         // every executing device
+	std::vector<device_execute_interface *> m_execute_list; // the running ones first, as MAME orders them
+	bool m_suspend_changes_pending = true;
 	device_execute_interface *m_executing_device = nullptr;
 	attotime m_basetime = attotime::zero;
 	attotime m_quantum = attotime::from_hz(60);
@@ -171,6 +177,11 @@ public:
 	device_scheduler &scheduler() noexcept { return m_scheduler; }
 	bool side_effects_disabled() const noexcept { return false; }
 	const char *describe_context() const noexcept { return ""; }
+	u32 rand() noexcept // MAME's generator and seed: a device's noise is the same as there
+	{
+		m_rand_seed = 1664525 * m_rand_seed + 1013904223;
+		return (m_rand_seed >> 16) | (m_rand_seed << 16);
+	}
 
 	// device registry
 	void register_device(device_t &device);
@@ -192,6 +203,7 @@ private:
 	std::vector<device_t *> m_devices; // creation order
 	std::map<std::string, std::unique_ptr<memory_region>> m_regions;
 	emu_timer *m_stop_timer = nullptr;
+	u32 m_rand_seed = 0x9d14abd7;
 	bool m_started = false;
 };
 
@@ -470,17 +482,30 @@ public:
 	size_t length() const { return 0; }
 };
 
-// A ROM region that may be absent, looked up when it is used.
+// A ROM region that may be absent, looked up when it is first used.
 template <class T> class optional_region_ptr {
 public:
 	optional_region_ptr(device_t &device, const char *tag) : m_device(device), m_tag(tag) {}
 	bool found() const { return m_device.memregion(m_tag) != nullptr; }
-	operator T *() const { return reinterpret_cast<T *>(m_device.memregion(m_tag)->base()); }
+	operator T *() const { return target(); }
+	T &operator[](int index) const { return target()[index]; }
+	T *target() const
+	{
+		if (!m_target) {
+			memory_region *region = m_device.memregion(m_tag);
+			if (!region)
+				throw emu_fatalerror("%s: ROM region '%s' is missing", m_device.tag(), m_tag);
+			m_target = reinterpret_cast<T *>(region->base());
+		}
+		return m_target;
+	}
 
 private:
 	device_t &m_device;
 	const char *m_tag;
+	mutable T *m_target = nullptr;
 };
+template <class T> using required_region_ptr = optional_region_ptr<T>; // missing: an error at first use
 
 // ---------------------------------------------------------------- display
 
@@ -709,6 +734,7 @@ namespace compat {
 using read8_fn = std::function<u8(offs_t)>;
 using write8_fn = std::function<void(offs_t, u8)>;
 using read16_fn = std::function<u16(offs_t, u16)>;
+using read64_fn = std::function<u64(offs_t)>;
 using write16_fn = std::function<void(offs_t, u16, u16)>;
 
 // What MAME's memory_access<>::cache and ::specific give a device.
@@ -728,6 +754,20 @@ public:
 private:
 	const u8 *m_base = nullptr;
 	offs_t m_mask = 0;
+};
+
+// Words of 2, 4 or 8 bytes, little-endian, addressed by word: the SWP30's memories.
+template <int DataWidth> class space_access<DataWidth, ENDIANNESS_LITTLE> {
+public:
+	void set(address_space *space) { m_space = space; }
+	inline u16 read_word(offs_t address);
+	inline u32 read_dword(offs_t address);
+	inline u64 read_qword(offs_t address);
+	inline void write_word(offs_t address, u16 data);
+	inline void write_dword(offs_t address, u32 data);
+
+private:
+	address_space *m_space = nullptr;
 };
 
 // 16-bit data, big-endian: the H8 bus.
@@ -800,6 +840,8 @@ public:
 
 	address_map_entry &mirror(offs_t mask) { m_mirror = mask; return *this; }
 	address_map_entry &select(offs_t mask) { m_select = mask; return *this; }
+	// An 8-bit handler on one half of each 16-bit word: 0xff00 the even addresses, 0x00ff the odd ones.
+	address_map_entry &umask16(u16 mask) { m_umask16 = mask; return *this; }
 	address_map_entry &ram() { m_ram = true; m_rom = false; return *this; }
 	address_map_entry &rom() { m_rom = true; m_ram = false; return *this; }
 	address_map_entry &region(const char *tag, offs_t offset) { m_region = tag; m_region_offset = offset; return *this; }
@@ -836,7 +878,9 @@ private:
 	template <typename C, typename M> void bind_r(C *obj, M memfn)
 	{
 		using tr = compat::memfn_traits<M>;
-		if constexpr (sizeof(typename tr::ret) == 1) {
+		if constexpr (sizeof(typename tr::ret) == 8) {
+			m_r64 = [obj, memfn](offs_t offset) { return u64((obj->*memfn)(offset)); };
+		} else if constexpr (sizeof(typename tr::ret) == 1) {
 			if constexpr (tr::count == 0)
 				m_r8 = [obj, memfn](offs_t) { return u8((obj->*memfn)()); };
 			else
@@ -873,6 +917,7 @@ private:
 	address_map &m_map;
 	offs_t m_start, m_end;
 	offs_t m_mirror = 0, m_select = 0;
+	u16 m_umask16 = 0xffff;
 	bool m_ram = false, m_rom = false;
 	const char *m_region = nullptr;
 	offs_t m_region_offset = 0;
@@ -880,6 +925,7 @@ private:
 	compat::write8_fn m_w8;
 	compat::read16_fn m_r16;
 	compat::write16_fn m_w16;
+	compat::read64_fn m_r64;
 	std::unique_ptr<address_map> m_submap;
 };
 
@@ -939,6 +985,8 @@ public:
 	}
 	u16 read_word(offs_t address)
 	{
+		if (m_word_shift)
+			return read_le<u16>(address);
 		address &= m_addrmask;
 		const page &p = m_pages[address >> PAGE_BITS];
 		if (p.rmem) {
@@ -958,6 +1006,8 @@ public:
 	}
 	void write_word(offs_t address, u16 data)
 	{
+		if (m_word_shift)
+			return write_le<u16>(address, data);
 		address &= m_addrmask;
 		const page &p = m_pages[address >> PAGE_BITS];
 		if (p.wmem) {
@@ -968,17 +1018,37 @@ public:
 			io_write_word(*p.io, address, data);
 	}
 
-	// Test hooks: called for each byte the CPU writes to or reads from a handler in [lo, hi].
-	void set_write_tap(offs_t lo, offs_t hi, std::function<void(offs_t, u8)> tap);
-	void set_read_tap(offs_t lo, offs_t hi, std::function<void(offs_t, u8)> tap);
+	// A word-addressed space (see word_shift): one word, little-endian. Unmapped words read as 0.
+	// shortcut: takes the host to be little-endian, as every platform 86Box is built for is; swap bytes here for another.
+	template <typename T> T read_le(offs_t address)
+	{
+		address &= m_addrmask;
+		for (const range &r : m_ranges)
+			if (address - r.start <= r.end - r.start) {
+				if (!r.mem)
+					return T(r.r64(address - r.start));
+				T value;
+				std::memcpy(&value, r.mem + (std::size_t(address - r.start) << m_word_shift), sizeof(T));
+				return value;
+			}
+		return 0;
+	}
+	template <typename T> void write_le(offs_t address, T data)
+	{
+		address &= m_addrmask;
+		for (const range &r : m_ranges)
+			if (address - r.start <= r.end - r.start && r.mem && r.writable)
+				std::memcpy(r.mem + (std::size_t(address - r.start) << m_word_shift), &data, sizeof(T));
+	}
 
-	// Direct pointer to mapped memory (for loading and saving battery RAM), or null.
-	u8 *memory_at(offs_t address);
+	// Test hook for each byte the CPU reads from a handler in [lo, hi].
+	void set_read_tap(offs_t lo, offs_t hi, std::function<void(offs_t, u8)> tap);
 
 private:
 	struct handler {
 		offs_t base = 0;
 		offs_t mask = 0;
+		u8 shift = 0; // 1: an 8-bit handler on every second byte (umask16)
 		compat::read8_fn r8;
 		compat::write8_fn w8;
 		compat::read16_fn r16;
@@ -1007,16 +1077,31 @@ private:
 	void io_write_byte(io_page &io, offs_t address, u8 data);
 	void io_write_word(io_page &io, offs_t address, u16 data);
 
+	// A word-addressed space has no pages: a few ranges, each plain memory or one read handler.
+	struct range {
+		offs_t start, end;
+		u8 *mem;
+		bool writable;
+		compat::read64_fn r64;
+	};
+	std::vector<range> m_ranges;
+	int m_word_shift = 0; // log2 of the bytes in a word; 0 for the H8's byte-addressed bus
+
 	device_t &m_device;
 	offs_t m_addrmask;
 	std::vector<page> m_pages;
 	std::vector<std::unique_ptr<u8[]>> m_memory;
 	std::vector<std::unique_ptr<io_page>> m_io_pages;
 	std::vector<handler> m_handlers;
-	offs_t m_wtap_lo = 1, m_wtap_hi = 0, m_rtap_lo = 1, m_rtap_hi = 0;
-	std::function<void(offs_t, u8)> m_wtap, m_rtap;
+	offs_t m_rtap_lo = 1, m_rtap_hi = 0;
+	std::function<void(offs_t, u8)> m_rtap;
 };
 
+template <int W> inline u16 compat::space_access<W, ENDIANNESS_LITTLE>::read_word(offs_t address) { return m_space->read_le<u16>(address); }
+template <int W> inline u32 compat::space_access<W, ENDIANNESS_LITTLE>::read_dword(offs_t address) { return m_space->read_le<u32>(address); }
+template <int W> inline u64 compat::space_access<W, ENDIANNESS_LITTLE>::read_qword(offs_t address) { return m_space->read_le<u64>(address); }
+template <int W> inline void compat::space_access<W, ENDIANNESS_LITTLE>::write_word(offs_t address, u16 data) { m_space->write_le<u16>(address, data); }
+template <int W> inline void compat::space_access<W, ENDIANNESS_LITTLE>::write_dword(offs_t address, u32 data) { m_space->write_le<u32>(address, data); }
 inline u8 compat::space_access<1, ENDIANNESS_BIG>::read_byte(offs_t address) { return m_space->read_byte(address); }
 inline u16 compat::space_access<1, ENDIANNESS_BIG>::read_word(offs_t address) { return m_space->read_word(address); }
 inline void compat::space_access<1, ENDIANNESS_BIG>::write_byte(offs_t address, u8 data) { m_space->write_byte(address, data); }
@@ -1140,7 +1225,15 @@ private:
 namespace util {
 class disasm_interface {
 public:
+	static constexpr u32 SUPPORTED = 0x80000000;
+	class data_buffer {
+	public:
+		virtual ~data_buffer() = default;
+		virtual u64 r64(offs_t) const { return 0; }
+	};
 	virtual ~disasm_interface() = default;
+	virtual u32 opcode_alignment() const { return 1; }
+	virtual offs_t disassemble(std::ostream &, offs_t, const data_buffer &, const data_buffer &) { return 0; }
 };
 } // namespace util
 
@@ -1171,10 +1264,11 @@ class cpu_device : public device_t, public device_execute_interface, public devi
 protected:
 	cpu_device(const machine_config &mconfig, device_type type, const char *tag, device_t *owner, u32 clock);
 	virtual bool cpu_is_interruptible() const { return false; }
+	bool allow_drc() const { return false; }
 };
 
 // ======================================================================
-//  sound: one output stream per chip, pulled up to date on demand
+//  sound: a chip's streams, pulled up to date on demand
 // ======================================================================
 
 using sample_t = float;
@@ -1185,7 +1279,7 @@ class device_sound_interface;
 
 class sound_stream {
 public:
-	sound_stream(device_sound_interface &owner, running_machine &machine, int outputs, u32 sample_rate);
+	sound_stream(device_sound_interface &owner, running_machine &machine, int outputs, u32 sample_rate, bool synchronous);
 
 	// Render through the sample that contains the current time, as MAME does.
 	void update();
@@ -1194,6 +1288,7 @@ public:
 	int samples() const { return m_samples_to_update; }
 	u64 write_sample() const { return m_write_sample; }
 
+	sample_t get(s32, s32) const { return 0; } // nothing is routed into a chip here
 	void put(s32 output, s32 index, sample_t sample) { m_buffer[output][m_pending + index] = sample; }
 	void put_clamp(s32 output, s32 index, sample_t sample, sample_t clamp = 1.0) { put(output, index, std::clamp(sample, -clamp, clamp)); }
 	void put_int(s32 output, s32 index, s32 sample, s32 max) { put(output, index, double(sample) / max); }
@@ -1213,6 +1308,9 @@ private:
 	int m_samples_to_update = 0;
 	bool m_in_update = false;
 	std::vector<std::vector<sample_t>> m_buffer;
+	// A synchronous stream is written a sample at a time, 1 ns into each sample, as in MAME.
+	void reprime_sync_timer();
+	emu_timer *m_sync_timer = nullptr;
 };
 
 class device_sound_interface : public device_interface {
@@ -1220,10 +1318,10 @@ public:
 	device_sound_interface(const machine_config &mconfig, device_t &device);
 	sound_stream *stream_alloc(int inputs, int outputs, int sample_rate, int flags = STREAM_DEFAULT_FLAGS);
 	virtual void sound_stream_update(sound_stream &stream) = 0;
-	sound_stream *stream() const { return m_stream.get(); }
+	sound_stream *stream(int index = 0) const { return m_streams[index].get(); } // in the order of their allocation
 
 private:
-	std::unique_ptr<sound_stream> m_stream;
+	std::vector<std::unique_ptr<sound_stream>> m_streams;
 };
 
 #endif

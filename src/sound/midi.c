@@ -133,6 +133,9 @@ static const MIDI_OUT_DEVICE midi_out_devices[] = {
     { &db50xg_device        },
     { &db60xg_device        },
     { &mu50_device          },
+    { &mu90_device          },
+    { &mu100_device         },
+    { &mu100r_device        },
 #endif
     { NULL                  }
     // clang-format on

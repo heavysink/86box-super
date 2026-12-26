@@ -19,9 +19,8 @@ public:
 	void map(address_map &map) ATTR_COLD;
 	void require_sync();
 
-	// 86Box: two fixes for notes that never end, each marked "86Box:" in swp00.cpp.
-	// Bit 0 enables the decay fix, bit 1 the attack status fix. Off by default:
-	// a board turns on the ones it was tested with (the DB50XG and DB60XG, both).
+	// 86Box: bit 0 fixes decay, bit 1 attack status and bit 2 effects.
+	// The MAME comparisons leave all three off.
 	void set_hang_fixes(int fixes) { m_hang_fixes = fixes; }
 
 protected:
@@ -358,7 +357,7 @@ private:
 	double sx7(int reg) const;
 	double sx9(int reg) const;
 
-	static s32 saturate(s32 value);
+	s32 saturate(s32 value) const; // 86Box: const
 };
 
 DECLARE_DEVICE_TYPE(SWP00, swp00_device)

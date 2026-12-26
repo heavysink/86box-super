@@ -24,7 +24,7 @@ std::string sha256_hex(const std::vector<u8> &data)
 
 struct rom_set {
 	const char *version;
-	xg_rom_file files[3];
+	xg_rom_file files[8]; // the list ends at the first entry without a name
 };
 
 // The two wave ROMs are the same on all three models, under other names.
@@ -50,18 +50,55 @@ constexpr rom_set mu50_sets[] = {
 	{ "v1.02", { { "xq332e0.bin", 0x80000, "f41e001c37487e0ea434459c5bdf70b3068298c37eb6569d547114879e24d326" }, MU50_WAVES } },
 };
 
+// v1.01, the one version known. The wave ROMs are not those of the others, and the
+// SWP30 has a ROM inside, a sine table, which MAME keeps as a file of its own.
+constexpr rom_set mu90_sets[] = {
+	{ "", { { "xs519d0.ic9", 0x100000, "1449f1f2307991299ca3e2ac3e5ef954b50d86f2eb720959fe6b2cb7d3dd897a" },
+	        { "xs518a0.ic22", 0x400000, "23b8594acf77a66399fcb0a40018ae9d8f6608be6fe80b452a27ff6f22ec6d8a" },
+	        { "xs743a0.ic23", 0x400000, "b5c084ce0618b0c91753f91b572535c1e5f2a9ae1e441085ea743dbfc6298de6" },
+	        { "sin-table.bin", 0x10000, "72e502cd78d2dd8580d318ad146715129f1e1567b9a1dac89a033f6772bf4f39" } } },
+};
+
+// The four versions of MAME 0.289's list, with the version and date each program shows.
+// The first pair of wave ROMs is the MU90's under other names. Each pair gives the two
+// halves of the sound chip's 32-bit words: ic34 and ic35, ic36 and ic37, ic39 and ic38.
+#define MU100_REST \
+	{ "xs518b0.ic34", 0x400000, "23b8594acf77a66399fcb0a40018ae9d8f6608be6fe80b452a27ff6f22ec6d8a" }, \
+	{ "xs743b0.ic35", 0x400000, "b5c084ce0618b0c91753f91b572535c1e5f2a9ae1e441085ea743dbfc6298de6" }, \
+	{ "xt445a0-828.ic36", 0x200000, "ec8e7ed1c574626b9f88752add3fb4cc56e79f3660b5ec4e33026ed635221cde" }, \
+	{ "xt461a0-829.ic37", 0x200000, "b37afa4940816ed896980a77c0f2567557b0c7332ab9f6030e3023e3644dc8f3" }, \
+	{ "xt462a0.ic39", 0x400000, "f697d0530bc5980b1233aa969c0958483f782fb3c3d1b275fd1e5c16eeedd7a2" }, \
+	{ "xt463a0.ic38", 0x400000, "24a0489ee9b9a70eb525e15dde10f5a59fc322d96a6ad3f4a8e3c89930513f14" }, \
+	{ "sin-table.bin", 0x10000, "72e502cd78d2dd8580d318ad146715129f1e1567b9a1dac89a033f6772bf4f39" }
+constexpr rom_set mu100_sets[] = {
+	{ "v1.11", { { "xu50720.ic11", 0x200000, "5d9e56c654d251339ed8bb8d8dc6737e13efda4ee1466243e252ddecb285969e" }, MU100_REST } }, // 99-Aug-03
+	{ "v1.06", { { "xt714h0.ic11", 0x200000, "f7bda8804758931e9532ec912d79ddf603bcc12bbc4e3ee7b8a1d02185ee8c25" }, MU100_REST } }, // 97-Oct-14
+	{ "v1.05", { { "xt71420.ic11", 0x200000, "b49b8547794c3d8df6f361cd2c279997350d9390f64c601b62787362548c43f0" }, MU100_REST } }, // 97-Sep-19
+	{ "v1.03", { { "xt714e0.ic11", 0x200000, "01691431c9aaf9a88574fd4da9b2c1b5db47b94ab930872289689735337b8715" }, MU100_REST } }, // 97-Jul-25
+};
+
 std::span<const rom_set> sets_of(xg_model model)
 {
 	switch (model) {
 	case xg_model::db60xg: return db60xg_sets;
+	case xg_model::mu100:
+	case xg_model::mu100r: return mu100_sets; // the same unit in another case
 	case xg_model::mu50:   return mu50_sets;
+	case xg_model::mu90:   return mu90_sets;
 	default:               return db50xg_sets;
 	}
 }
 
 const char *name_of(xg_model model)
 {
-	return model == xg_model::mu50 ? "MU50" : model == xg_model::db60xg ? "DB60XG" : "DB50XG";
+	switch (model) {
+	case xg_model::db60xg: return "DB60XG";
+	case xg_model::mu50:   return "MU50";
+	case xg_model::mu90:   return "MU90";
+	case xg_model::mu100:  return "MU100";
+	case xg_model::mu100r: return "MU100R";
+	default:               return "DB50XG";
+	}
 }
 
 bool is_file(const std::vector<u8> &image, const xg_rom_file &file)
@@ -72,10 +109,18 @@ bool is_file(const std::vector<u8> &image, const xg_rom_file &file)
 // The daughterboards have set up their sound chip 1.5 s after power-on:
 // samples 0 to 66150 cover that time. The MU50 resets its settings when its
 // battery RAM is empty and shows a welcome; a note sent 7.45 s after power-on
-// is the first that sounds (7.55 s with v1.02). It gets 8 s.
+// is the first that sounds (7.55 s with v1.02). It gets 8 s. The MU90 plays a
+// note sent 3.7 s after power-on and has set its effects up 0.2 s later. It gets 4.5 s.
+// The MU100 and MU100R play a note sent 4.4 s after power-on, on all four versions. They get 5.5 s.
 constexpr u64 startup_samples(xg_model model)
 {
-	return model == xg_model::mu50 ? 8 * 44100 + 1 : 66151;
+	switch (model) {
+	case xg_model::mu50:   return 8 * 44100 + 1;
+	case xg_model::mu90:   return 198451;
+	case xg_model::mu100:
+	case xg_model::mu100r: return 242551;
+	default:               return 66151;
+	}
 }
 
 // The moment the stream has rendered samples 0 to index: index / 44100 s,
@@ -97,28 +142,74 @@ const char *xg_version_name(xg_model model, int version)
 	return sets_of(model)[version].version;
 }
 
-std::span<const xg_rom_file, 3> xg_rom_files(xg_model model, int version)
+std::span<const xg_rom_file> xg_rom_files(xg_model model, int version)
 {
-	return sets_of(model)[version].files;
+	const rom_set &set = sets_of(model)[version];
+	return { set.files, std::size_t(std::find_if(std::begin(set.files), std::end(set.files), [](const xg_rom_file &file) { return !file.name; }) - set.files) };
+}
+
+void xg_check_roms(xg_model model, const std::vector<std::vector<std::uint8_t>> &roms, int version)
+{
+	if (version < 0 || version >= xg_versions(model))
+		throw xg_rom_error(std::string(name_of(model)) + ": there is no such firmware version");
+	// All program ROMs of a kind have the same size, so only the checksum tells boards and versions apart.
+	const auto files = xg_rom_files(model, version);
+	if (roms.size() != files.size())
+		throw xg_rom_error(std::string(name_of(model)) + ": " + std::to_string(files.size()) + " ROM files are needed");
+	for (std::size_t i = 0; i < files.size(); i++)
+		if (!is_file(roms[i], files[i]))
+			throw xg_rom_error(std::string(name_of(model)) + ": " + files[i].name + " is not the expected ROM file");
 }
 
 xg_core::xg_core(xg_model model, const xg_rom_images &roms, int fixes, int version) :
 	m_config(m_machine),
-	m_midi(m_machine, [this](int state) { m_mu50 ? m_mu50->midi_rx(state) : m_board->midi_rx(state); })
+	m_midi(m_machine, [this](int state) { m_mu100 ? m_mu100->midi_rx(state) : m_mu90 ? m_mu90->midi_rx(state) : m_mu50 ? m_mu50->midi_rx(state) : m_board->midi_rx(state); })
 {
-	if (version < 0 || version >= xg_versions(model))
-		throw std::runtime_error(std::string(name_of(model)) + ": there is no such firmware version");
-	// All program ROMs have the same size, so only the checksum tells boards and versions apart.
-	const auto files = xg_rom_files(model, version);
-	for (std::size_t i = 0; i < files.size(); i++)
-		if (!is_file(roms[i], files[i]))
-			throw std::runtime_error(std::string(name_of(model)) + ": " + files[i].name + " is not the expected ROM file");
+	xg_check_roms(model, roms, version);
 
 	// The CPU reads big-endian words; the dump has each word byte-swapped.
 	std::vector<u8> code = roms[0];
 	for (std::size_t i = 0; i + 1 < code.size(); i += 2)
 		std::swap(code[i], code[i + 1]);
 	m_machine.add_region(":cpu", std::move(code));
+
+	const bool mu100 = model == xg_model::mu100 || model == xg_model::mu100r;
+	if (model == xg_model::mu90 || mu100) {
+		// The SWP30 reads 32-bit words: each pair of wave ROMs gives the two halves of every word.
+		// The MU100's second pair is 8 MB into the region and its third 16 MB, where its board maps them.
+		std::vector<u8> wave(mu100 ? 0x1800000 : 0x800000);
+		for (std::size_t pair = 0; pair < (roms.size() - 2) / 2; pair++) {
+			const std::vector<u8> &low = roms[1 + 2 * pair], &high = roms[2 + 2 * pair];
+			for (std::size_t i = 0; i < low.size(); i += 2) {
+				std::copy_n(&low[i], 2, &wave[pair * 0x800000 + i * 2]);
+				std::copy_n(&high[i], 2, &wave[pair * 0x800000 + i * 2 + 2]);
+			}
+		}
+		m_machine.add_region(":swp30", std::move(wave));
+		m_machine.add_region(":swp30:sintab", roms.back());
+		m_machine.add_region(":lcd:cgrom", std::vector<u8>(0x1000)); // as for the MU50
+		swp30_device *swp30;
+		if (mu100) {
+			m_mu100 = &MU100_BOARD(m_config, "board");
+			m_mu100->set_rack(model == xg_model::mu100r);
+			m_cpu = &m_mu100->cpu();
+			swp30 = &m_mu100->swp30();
+		} else {
+			m_mu90 = &MU90_BOARD(m_config, "board");
+			m_cpu = &m_mu90->cpu();
+			swp30 = &m_mu90->swp30();
+		}
+		m_machine.start();
+		m_stream = swp30->stream(1); // the chip's second stream: 0 is its input
+		// The chip has two stereo DACs, channels 0-1 and 2-3. The MU90's firmware puts the left
+		// side on channel 0 and the right side on channel 2, as a note panned hard to either side
+		// shows. MAME 0.289 plays channels 0 and 1, so its MU90 is silent on the right. The
+		// MU100's firmware does use channels 0 and 1.
+		m_right = mu100 ? 1 : 2;
+		m_machine.reset();
+		m_midi.reset();
+		return;
+	}
 
 	std::vector<u8> wave = roms[1];
 	wave.insert(wave.end(), roms[2].begin(), roms[2].end());
@@ -137,6 +228,7 @@ xg_core::xg_core(xg_model model, const xg_rom_images &roms, int fixes, int versi
 	}
 	m_swp00->set_hang_fixes(fixes);
 	m_machine.start();
+	m_stream = m_swp00->stream();
 	m_machine.reset();
 	m_midi.reset();
 }
@@ -145,7 +237,7 @@ void xg_core::take(s16 *stereo)
 {
 	sound_stream &out = stream();
 	const sample_t *left = out.output(0);
-	const sample_t *right = out.output(1);
+	const sample_t *right = out.output(m_right);
 	for (int i = 0; i < out.pending(); i++) {
 		// the same float to 16-bit conversion as MAME's WAV writer
 		*stereo++ = s16(std::clamp(int(left[i] * 32768), -32768, 32767));
@@ -154,7 +246,7 @@ void xg_core::take(s16 *stereo)
 	out.consume();
 }
 
-xg_synth::xg_synth(xg_model model, const std::array<std::vector<std::uint8_t>, 3> &roms, int version) :
+xg_synth::xg_synth(xg_model model, const std::vector<std::vector<std::uint8_t>> &roms, int version) :
 	m_impl(std::make_unique<impl>(model, roms, version))
 {
 	// let the firmware start up, and throw that sound away

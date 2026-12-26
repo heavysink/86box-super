@@ -832,6 +832,11 @@ if(BUILD_TESTING)
         ${PROJECT_SOURCE_DIR}/src/include
         ${PROJECT_BINARY_DIR}/src/include
     )
+    if(YAMAHA)
+        target_compile_definitions(sc55_panel_tests PRIVATE USE_YAMAHA)
+        target_link_libraries(sc55_panel_tests PRIVATE yamaha_xg)
+        set_source_files_properties(../../tests/qt/roland_config_test.cpp PROPERTIES COMPILE_OPTIONS -std=gnu++20) # yamaha_xg.h uses std::span
+    endif()
     target_link_libraries(sc55_panel_tests PRIVATE Qt${QT_MAJOR}::Widgets GTest::gtest)
     if(QT_STATIC)
         if(USE_QT6)

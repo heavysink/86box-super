@@ -1,9 +1,10 @@
 // license:BSD-3-Clause
 // Whole-board tests with the real ROMs. Set YAMAHA_ROM_DIR to a folder that
 // holds db50xg/ and db60xg/ with the files of MAME's ROM sets; without it
-// these tests are skipped.
+// these tests are skipped. mu50/, mu90/ and mu100/ are used if they are there.
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <filesystem>
 
 #include "session.h"
@@ -18,7 +19,14 @@ constexpr int RATE = 44100;
 
 const char *folder_of(xg_model model)
 {
-	return model == xg_model::mu50 ? "mu50" : model == xg_model::db60xg ? "db60xg" : "db50xg";
+	switch (model) {
+	case xg_model::db60xg: return "db60xg";
+	case xg_model::mu50:   return "mu50";
+	case xg_model::mu90:   return "mu90";
+	case xg_model::mu100:
+	case xg_model::mu100r: return "mu100"; // the MU100R takes the MU100's files
+	default:               return "db50xg";
+	}
 }
 
 xg_rom_images roms_of(xg_model model, int version = 0)
@@ -26,8 +34,8 @@ xg_rom_images roms_of(xg_model model, int version = 0)
 	return xg_load_roms(std::string(getenv("YAMAHA_ROM_DIR")) + "/" + folder_of(model), model, version);
 }
 
-// Whether the three files of one firmware version are there. A ROM library
-// need not have the MU50, nor all of its versions: MAME's set has three of the four.
+// Whether the files of one firmware version are there. A ROM library need not have
+// the MU50 or MU90, nor all of the MU50's versions: MAME's set has three of the four.
 bool has_roms(xg_model model, int version = 0)
 {
 	if (!getenv("YAMAHA_ROM_DIR"))
@@ -46,6 +54,17 @@ std::vector<int> installed(xg_model model)
 		if (has_roms(model, version))
 			versions.push_back(version);
 	return versions;
+}
+
+// Those of these models that are there. A test that finds none says that it was skipped: it must
+// not pass without having run on any.
+std::vector<xg_model> there(std::initializer_list<xg_model> models)
+{
+	std::vector<xg_model> found;
+	for (xg_model model : models)
+		if (!installed(model).empty())
+			found.push_back(model);
+	return found;
 }
 
 class WithRoms : public testing::Test {
@@ -92,7 +111,7 @@ struct run {
 	xg_model model;
 	const char *midi;
 	double seconds;
-	u64 mame;  // fingerprint of MAME 0.289's 44.1 kHz recording of this run
+	u64 mame;  // fingerprint of MAME 0.289's 44.1 kHz recording of this run; 0: there is none to compare with
 	u64 fixed; // fingerprint of this program's output with both fixes, as reviewed on 2026-12-24
 	// note patterns only: 16 single notes, the first at 19 s
 	double step = 0, hold = 0;
@@ -120,6 +139,25 @@ const run runs[] = {
 	{ xg_model::mu50, "song", 33, 0x73c32798ed6d3a2a, 0xe0ba358a0f374a9a, 0, 0, 1 },
 	{ xg_model::mu50, "song", 33, 0x8e04e74c3ae35566, 0x70cefb92c4d2be37, 0, 0, 2 },
 	{ xg_model::mu50, "song", 33, 0x720b10826f23c478, 0xaff330868ddb845c, 0, 0, 3 },
+	// The MU90. No release of MAME plays the same: its SWP30 is newer than MAME 0.289's and has a fix of ours, and
+	// its right side comes from another output of the chip than in MAME, where it is silent (see README.86Box).
+	// With 0.289's file and wiring in their place, all five test files matched "mame mu90 -nodrc" sample for sample.
+	// The fingerprints are of the output on 2026-12-25: every note there on both sides, silent before the music and
+	// at the end. Nobody has listened to it.
+	{ xg_model::mu90, "song", 33, 0, 0x72eb47e9ce6a7f84 },
+	{ xg_model::mu90, "strings-long", 40, 0, 0x0da3a1387a888f2b, 1.0, 0.9 },
+	{ xg_model::mu90, "flute-short", 28, 0, 0x33dc4104ed6a6c7f, 0.25, 0.24 },
+	// The MU100 on its four firmware versions, and the MU100R. As for the MU90 no release of MAME plays the same.
+	// With 0.289's SWP30 in place, v1.11 matched "mame mu100 -nodrc" sample for sample on all five test files and
+	// v1.03 on the song. v1.06, v1.05 and the MU100R differed from MAME by at most 4 of 32768 for 3 s of the song, and
+	// matched once one more timer was made to fire at the right moment: MAME's time slices, not the unit (see README.86Box).
+	// The fingerprints are of the output on 2026-12-25, as for the MU90. v1.06 and v1.05 play this song the same.
+	{ xg_model::mu100, "song", 33, 0, 0x13737c6eb10b404d },
+	{ xg_model::mu100, "strings-long", 40, 0, 0x4fe06b2e7c66e79d, 1.0, 0.9 },
+	{ xg_model::mu100, "song", 33, 0, 0x81296e1a4f4333ac, 0, 0, 1 },
+	{ xg_model::mu100, "song", 33, 0, 0x81296e1a4f4333ac, 0, 0, 2 },
+	{ xg_model::mu100, "song", 33, 0, 0xec1b18da28a52b46, 0, 0, 3 },
+	{ xg_model::mu100r, "song", 33, 0, 0xd484be269795d35c },
 };
 
 class Board : public testing::TestWithParam<run> {
@@ -127,19 +165,22 @@ protected:
 	void SetUp() override
 	{
 		if (!has_roms(GetParam().model, GetParam().version))
-			GTEST_SKIP() << "Set YAMAHA_ROM_DIR to the parent of db50xg/, db60xg/ and mu50/; this firmware version is not there";
+			GTEST_SKIP() << "Set YAMAHA_ROM_DIR to the parent of db50xg/, db60xg/, mu50/, mu90/ and mu100/; this firmware version is not there";
 	}
 };
 
 TEST_P(Board, WithoutFixesMatchesMameSampleForSample)
 {
 	const run &r = GetParam();
+	if (!r.mame)
+		GTEST_SKIP() << "no release of MAME has this model's sound chip as it is here";
 	const std::vector<s16> pcm = play(r.model, r.midi, r.seconds, 0, r.version);
 	EXPECT_EQ(pcm.size(), std::size_t(r.seconds * RATE + 1) * 2);
 	EXPECT_EQ(fingerprint(pcm), r.mame) << "0x" << std::hex << fingerprint(pcm);
 }
 
-// Any change to the sound with the fixes on shows up here, for example a
+// The reviewed SWP00 recordings predate the effects fix (bit 2).
+// Any change with the original fixes shows up here, for example a
 // dropped note or swapped channels. If a change is intended, listen to the
 // result and then replace the fingerprint.
 TEST_P(Board, WithFixesSoundsAsReviewed)
@@ -152,8 +193,9 @@ TEST_P(Board, WithFixesSoundsAsReviewed)
 TEST_P(Board, WithFixesEveryNoteSoundsAndEnds)
 {
 	const run &r = GetParam();
-	const std::vector<s16> plain = play(r.model, r.midi, r.seconds, 0, r.version);
-	const std::vector<s16> fixed = play(r.model, r.midi, r.seconds, 3, r.version);
+	// Keep production effects enabled on both sides to isolate the two envelope fixes.
+	const std::vector<s16> plain = play(r.model, r.midi, r.seconds, 4, r.version);
+	const std::vector<s16> fixed = play(r.model, r.midi, r.seconds, 7, r.version);
 
 	if (r.step == 0) {
 		// the song: its last MIDI event is at 30 s; one second later all must be quiet
@@ -174,13 +216,15 @@ TEST_P(Board, WithFixesEveryNoteSoundsAndEnds)
 	for (int note = 0; note < 16; note++)
 		EXPECT_GT(peak(fixed, 19 + note * r.step + 0.02, 19 + note * r.step + 0.12), loudest * 2 / 5) << "note " << note;
 
-	EXPECT_GT(peak(plain, r.seconds - 2, r.seconds), 10) << "without the fixes a note should still be sounding";
+	if (r.model < xg_model::mu90) { // the fixes are the SWP00's: the SWP30 models' notes end without them
+		EXPECT_GT(peak(plain, r.seconds - 2, r.seconds), 10) << "without the fixes a note should still be sounding";
+	}
 	EXPECT_EQ(peak(fixed, r.seconds - 2, r.seconds), 0) << "with the fixes the board must be silent";
 }
 
 INSTANTIATE_TEST_SUITE_P(Runs, Board, testing::ValuesIn(runs), [](const testing::TestParamInfo<run> &info) {
 	const run &r = info.param;
-	std::string name = folder_of(r.model);
+	std::string name = r.model == xg_model::mu100r ? "mu100r" : folder_of(r.model);
 	if (*xg_version_name(r.model, r.version))
 		name += std::string("_") + xg_version_name(r.model, r.version);
 	name += std::string("_") + r.midi;
@@ -237,9 +281,10 @@ int peak(const std::vector<s16> &pcm)
 
 TEST_F(Synth, PlaysAndReleasesALiveNote)
 {
-	for (xg_model model : { xg_model::db50xg, xg_model::db60xg, xg_model::mu50 }) {
-		if (installed(model).empty())
-			continue;
+	const auto models = there({ xg_model::db50xg, xg_model::db60xg, xg_model::mu50, xg_model::mu90, xg_model::mu100, xg_model::mu100r });
+	if (models.empty())
+		GTEST_SKIP() << "YAMAHA_ROM_DIR has no complete set of any model";
+	for (xg_model model : models) {
 		const int version = installed(model).front();
 		xg_synth synth(model, roms_of(model, version), version);
 		EXPECT_EQ(peak(render(synth, 441)), 0) << "nothing sounds after start-up";
@@ -249,6 +294,194 @@ TEST_F(Synth, PlaysAndReleasesALiveNote)
 		render(synth, RATE * 3);
 		EXPECT_EQ(peak(render(synth, RATE)), 0) << "the released note has ended";
 		EXPECT_STREQ(synth.error(), "");
+	}
+}
+
+// The SWP30 has four outputs. The MU90's firmware puts the right side on the third, the MU100's on
+// the second. MAME plays the first two on both, so its MU90 is silent on the right.
+TEST_F(Synth, TheSwp30ModelsPlayALeftNoteOnTheLeftAndARightNoteOnTheRight)
+{
+	const auto models = there({ xg_model::mu90, xg_model::mu100 });
+	if (models.empty())
+		GTEST_SKIP() << "YAMAHA_ROM_DIR has no MU90 or MU100";
+	for (xg_model model : models) {
+	SCOPED_TRACE(folder_of(model));
+	xg_synth synth(model, roms_of(model, installed(model).front()), installed(model).front());
+	const auto side_peaks = [&](u8 pan) {
+		send(synth, { 0xb0, 0x5b, 0x00, 0xb0, 0x5d, 0x00, 0xb0, 0x0a, pan, 0x90, 0x3c, 0x64 }); // no reverb, no chorus
+		const std::vector<s16> pcm = render(synth, RATE / 2);
+		send(synth, { 0x80, 0x3c, 0x40 });
+		render(synth, RATE);
+		std::pair<int, int> peaks {};
+		for (std::size_t i = 0; i < pcm.size(); i += 2) {
+			peaks.first = std::max(peaks.first, std::abs(int(pcm[i])));
+			peaks.second = std::max(peaks.second, std::abs(int(pcm[i + 1])));
+		}
+		return peaks;
+	};
+	const auto left = side_peaks(0), centre = side_peaks(64), right = side_peaks(127);
+	EXPECT_GT(left.first, 1000);
+	EXPECT_EQ(left.second, 0);
+	EXPECT_EQ(right.first, 0);
+	EXPECT_GT(right.second, 1000);
+	EXPECT_GT(centre.first, 1000);
+	EXPECT_EQ(centre.first, centre.second);
+	}
+}
+
+// At a reset the firmware loads its effects again. MAME's chip model then let half-loaded effect
+// code store a full-scale value in the delay memory: a loud click, repeated for seconds.
+TEST_F(Synth, TheSwp30ModelsStaySilentWhenTheirEffectsAreSetUpAgain)
+{
+	const auto models = there({ xg_model::mu90, xg_model::mu100 });
+	if (models.empty())
+		GTEST_SKIP() << "YAMAHA_ROM_DIR has no MU90 or MU100";
+	for (xg_model model : models) {
+	SCOPED_TRACE(folder_of(model));
+	xg_synth synth(model, roms_of(model, installed(model).front()), installed(model).front());
+	EXPECT_EQ(peak(render(synth, RATE * 3)), 0) << "after power-on";
+	send(synth, { 0xf0, 0x7e, 0x7f, 0x09, 0x01, 0xf7 });
+	EXPECT_EQ(peak(render(synth, RATE * 3)), 0) << "after GM system on";
+	send(synth, { 0xf0, 0x41, 0x10, 0x42, 0x12, 0x40, 0x00, 0x7f, 0x00, 0x41, 0xf7 });
+	EXPECT_EQ(peak(render(synth, RATE * 3)), 0) << "after a GS reset";
+	send(synth, { 0xf0, 0x43, 0x10, 0x4c, 0x00, 0x00, 0x7e, 0x00, 0xf7 });
+	EXPECT_EQ(peak(render(synth, RATE * 3)), 0) << "after XG system on";
+	// the effects work afterwards: a note with reverb rings on after its release
+	send(synth, { 0xb0, 0x5b, 0x7f, 0x90, 0x3c, 0x7f });
+	render(synth, RATE / 2);
+	send(synth, { 0x80, 0x3c, 0x40 });
+	render(synth, RATE / 2);
+	EXPECT_GT(peak(render(synth, RATE / 2)), 20) << "the reverb's tail";
+	// and a reset empties them: what a held note left in the reverb is not heard again
+	send(synth, { 0x90, 0x3c, 0x7f, 0x90, 0x40, 0x7f, 0x90, 0x43, 0x7f });
+	render(synth, RATE);
+	send(synth, { 0xf0, 0x7e, 0x7f, 0x09, 0x01, 0xf7 });
+	render(synth, RATE / 2); // the reset itself
+	EXPECT_EQ(peak(render(synth, RATE * 3)), 0) << "after a reset in the middle of a chord";
+	EXPECT_STREQ(synth.error(), "");
+	}
+}
+
+// Notes without a gap at cable speed are more than the MU90's firmware can play. It shows "MIDI Buffer
+// Full!" and bytes overrun its serial port. It must hear again afterwards: with port 9 not wired
+// it turned its MIDI receiver off for good, in MAME too.
+TEST_F(Synth, TheMu90HearsAgainAfterMoreNotesThanItCanPlay)
+{
+	if (installed(xg_model::mu90).empty())
+		GTEST_SKIP() << "YAMAHA_ROM_DIR has no MU90";
+	xg_synth synth(xg_model::mu90, roms_of(xg_model::mu90));
+	for (int i = 0; i < 6250; i++) // six seconds
+		for (int byte : { i % 2 ? 0x80 : 0x90, 48 + (i % 2 ? i + 7 : i) / 2 % 24, i % 2 ? 0x40 : 0x50 }) {
+			synth.midi_in(u8(byte));
+			render(synth, 14);
+		}
+	for (u8 channel = 0; channel < 16; channel++)
+		send(synth, { u8(0xb0 | channel), 0x78, 0x00 });
+	render(synth, RATE * 2);
+	EXPECT_EQ(peak(render(synth, RATE / 2)), 0) << "silent after All Sound Off";
+	send(synth, { 0x90, 0x48, 0x7f });
+	EXPECT_GT(peak(render(synth, RATE / 2)), 1000) << "a new note";
+	EXPECT_STREQ(synth.error(), "");
+}
+
+// Each pair of the MU100's wave ROMs answers at more than one address of the sound chip's bus. No
+// test sound reads through the repeats, so they are read here: a missing one gives zero, a silent voice.
+TEST_F(Synth, TheMu100sWaveRomsRepeatOnTheSoundChipsBus)
+{
+	if (installed(xg_model::mu100).empty())
+		GTEST_SKIP() << "YAMAHA_ROM_DIR/mu100 has no complete firmware version of the MU100";
+	const int version = installed(xg_model::mu100).front();
+	xg_core core(xg_model::mu100, roms_of(xg_model::mu100, version), 3, version);
+	address_space &wave = core.mu100()->swp30().space(AS_DATA);
+	const struct {
+		offs_t address;
+		std::vector<offs_t> repeats;
+	} pairs[] = { { 0x012345, { 0x200000 } }, { 0x412345, { 0x100000, 0x200000, 0x300000 } }, { 0x812345, { 0x200000 } } };
+	std::vector<u32> words;
+	for (const auto &pair : pairs) {
+		words.push_back(wave.read_le<u32>(pair.address));
+		EXPECT_NE(words.back(), 0u) << std::hex << pair.address;
+		for (offs_t repeat : pair.repeats)
+			EXPECT_EQ(wave.read_le<u32>(pair.address + repeat), words.back()) << std::hex << pair.address + repeat;
+	}
+	EXPECT_TRUE(words[0] != words[1] && words[1] != words[2] && words[0] != words[2]) << "three different pairs of ROMs";
+	EXPECT_EQ(wave.read_le<u32>(0xc12345), 0u) << "nothing above the third pair";
+}
+
+// The firmware writes a voice's next sound one register at a time, and the backwards bit comes before the
+// address. A compressed sound that still plays there then has that bit for one sample. MAME calls abort() on it.
+TEST_F(Synth, ACompressedSoundSurvivesTheNextSoundsBackwardsBit)
+{
+	const auto models = there({ xg_model::mu90, xg_model::mu100, xg_model::mu100r });
+	if (models.empty())
+		GTEST_SKIP() << "YAMAHA_ROM_DIR has no SWP30 models";
+	for (xg_model model : models) {
+		SCOPED_TRACE(folder_of(model));
+		const int version = installed(model).front();
+		xg_synth synth(model, roms_of(model, version), version);
+		send(synth, { 0x90, 0x3c, 0x64 }); // the piano's sounds are compressed
+		render(synth, RATE / 10);
+		address_space &bus = xg_synth_test_access::core(synth).cpu().space(AS_PROGRAM);
+		int compressed = 0;
+		for (offs_t voice = 0x400000; voice < 0x402000; voice += 0x80)
+			if (bus.read_word(voice + 0x16 * 2) >> 14 == 3) {
+				compressed++;
+				bus.write_word(voice + 0x14 * 2, 0x8000);
+			}
+		ASSERT_GT(compressed, 0);
+		render(synth, 441);
+		EXPECT_STREQ(synth.error(), "");
+	}
+}
+
+// The effects program writes its output in its last three steps, and a write lands three steps later: in MAME
+// on the next sample's input. The jumps of Lo-Fi are unknown to MAME too. Such an effect was silent or popped.
+TEST_F(Synth, TheSwp30ModelsEffectsLetTheirPartThrough)
+{
+	const auto models = there({ xg_model::mu90, xg_model::mu100, xg_model::mu100r });
+	if (models.empty())
+		GTEST_SKIP() << "YAMAHA_ROM_DIR has no SWP30 models";
+	for (xg_model model : models) {
+		SCOPED_TRACE(folder_of(model));
+		xg_synth synth(model, roms_of(model, installed(model).front()), installed(model).front());
+		send(synth, { 0xb0, 0x5b, 0x00, 0xb0, 0x5d, 0x00, 0xf0, 0x43, 0x10, 0x4c, 0x02, 0x01, 0x5b, 0x00, 0xf7 }); // the variation effect on part 1
+		std::vector<u8> types { 0x01 }; // Hall 1
+		if (model != xg_model::mu90)
+			types.insert(types.end(), { 0x5d, 0x5e, 0x61 }); // Talking Modulator, Lo-Fi, Wah+Distortion+Delay
+		for (u8 type : types) {
+			SCOPED_TRACE(int(type));
+			send(synth, { 0xf0, 0x43, 0x10, 0x4c, 0x02, 0x01, 0x40, type, 0x00, 0xf7 });
+			EXPECT_LT(peak(render(synth, RATE / 2)), 10) << "choosing it is not heard";
+			send(synth, { 0x90, 0x3c, 0x64 });
+			EXPECT_GT(peak(render(synth, RATE / 2)), 300);
+			send(synth, { 0x80, 0x3c, 0x40 });
+			render(synth, RATE * 2);
+		}
+	}
+}
+
+// Chorus as insertion effect moves the left and the right delay on their own, with one index each. MAME knows
+// one index: its right side stepped from sample to sample, a loud hiss.
+TEST_F(Synth, TheSwp30ModelsInsertionChorusIsCleanOnBothSides)
+{
+	const auto models = there({ xg_model::mu90, xg_model::mu100, xg_model::mu100r });
+	if (models.empty())
+		GTEST_SKIP() << "YAMAHA_ROM_DIR has no SWP30 models";
+	for (xg_model model : models) {
+		SCOPED_TRACE(folder_of(model));
+		xg_synth synth(model, roms_of(model, installed(model).front()), installed(model).front());
+		send(synth, { 0xb0, 0x5b, 0x00, 0xb0, 0x5d, 0x00, 0xc0, 0x4f, 0xf0, 0x43, 0x10, 0x4c, 0x03, 0x00, 0x0c, 0x00, 0xf7 }); // an ocarina, insertion effect 1 on part 1
+		send(synth, { 0xf0, 0x43, 0x10, 0x4c, 0x03, 0x00, 0x00, 0x41, 0x00, 0xf7 }); // Chorus 1
+		render(synth, RATE / 2);
+		send(synth, { 0x90, 0x48, 0x70 });
+		render(synth, RATE);
+		const std::vector<s16> pcm = render(synth, RATE);
+		int steps[2] {};
+		for (std::size_t i = 2; i < pcm.size(); i++)
+			steps[i % 2] = std::max(steps[i % 2], std::abs(pcm[i] - pcm[i - 2]));
+		EXPECT_GT(steps[0], 50);
+		EXPECT_GT(steps[1], 50);
+		EXPECT_LT(steps[1], steps[0] * 2) << "left " << steps[0] << ", right " << steps[1];
 	}
 }
 
@@ -277,6 +510,67 @@ TEST_F(Synth, AHeldPianoFadesAndEveryDrumEnds)
 		render(synth, RATE * 4); // the slowest tail then needs 15 s more to pass from one step of the output to none
 		EXPECT_LT(peak(render(synth, RATE)), 8) << "every drum has ended";
 		EXPECT_STREQ(synth.error(), "");
+	}
+}
+
+// The main reverb and the Hall variation effect are one algorithm in the DB50XG's firmware: the same delay
+// lengths, set up in two places. MAME's main reverb took ten addresses from other delay lines.
+TEST_F(Synth, TheSwp00ModelsReverbIsTheirHallVariation)
+{
+	const auto models = there({ xg_model::db50xg, xg_model::db60xg, xg_model::mu50 });
+	if (models.empty())
+		GTEST_SKIP() << "YAMAHA_ROM_DIR has no SWP00 models";
+	for (xg_model model : models) {
+		SCOPED_TRACE(folder_of(model));
+		const auto tail = [&](u8 reverb, u8 variation) {
+			xg_synth synth(model, roms_of(model, installed(model).front()), installed(model).front());
+			send(synth, { 0xf0, 0x43, 0x10, 0x4c, 0x02, 0x01, 0x5a, 0x01, 0xf7, 0xf0, 0x43, 0x10, 0x4c, 0x08, 0x00, 0x11, 0x00, 0xf7 }); // variation as system effect; no dry sound
+			send(synth, { 0xf0, 0x43, 0x10, 0x4c, 0x02, 0x01, 0x00, 0x01, 0x00, 0xf7, 0xf0, 0x43, 0x10, 0x4c, 0x02, 0x01, 0x40, 0x01, 0x00, 0xf7 }); // Hall 1 in both
+			send(synth, { 0xb0, 0x5b, reverb, 0xb0, 0x5d, 0x00, 0xb0, 0x5e, variation, 0xc0, 0x73 }); // a woodblock
+			render(synth, RATE);
+			send(synth, { 0x90, 0x3c, 0x70 });
+			return render(synth, RATE);
+		};
+		const std::vector<s16> main = tail(0x7f, 0x00), hall = tail(0x00, 0x7f);
+		double product = 0, a = 0, b = 0;
+		for (std::size_t i = 0; i < main.size(); i++) {
+			product += double(main[i]) * hall[i];
+			a += double(main[i]) * main[i];
+			b += double(hall[i]) * hall[i];
+		}
+		EXPECT_GT(peak(main), 100);
+		EXPECT_GT(product / std::sqrt(a * b), 0.99) << "1 is the same waveform";
+	}
+}
+
+// Distortion clipped 64 times too low, which left 5 of 32768 of a note, and Auto Pan's second side followed
+// the first one's phase.
+TEST_F(Synth, TheSwp00ModelsDistortionIsHeardAndAutoPanMoves)
+{
+	const auto models = there({ xg_model::db50xg, xg_model::db60xg, xg_model::mu50 });
+	if (models.empty())
+		GTEST_SKIP() << "YAMAHA_ROM_DIR has no SWP00 models";
+	for (xg_model model : models) {
+		SCOPED_TRACE(folder_of(model));
+		xg_synth synth(model, roms_of(model, installed(model).front()), installed(model).front());
+		send(synth, { 0xb0, 0x5b, 0x00, 0xb0, 0x5d, 0x00, 0xc0, 0x4f }); // an ocarina
+		send(synth, { 0xf0, 0x43, 0x10, 0x4c, 0x02, 0x01, 0x5a, 0x00, 0xf7, 0xf0, 0x43, 0x10, 0x4c, 0x02, 0x01, 0x5b, 0x00, 0xf7 }); // the variation effect as insertion on part 1
+		const auto note = [&](u8 type) {
+			send(synth, { 0xf0, 0x43, 0x10, 0x4c, 0x02, 0x01, 0x40, type, 0x00, 0xf7 });
+			render(synth, RATE / 2);
+			send(synth, { 0x90, 0x48, 0x70 });
+			const std::vector<s16> pcm = render(synth, RATE * 2);
+			send(synth, { 0x80, 0x48, 0x40 });
+			render(synth, RATE);
+			return pcm;
+		};
+		for (u8 type : { 0x49, 0x4a, 0x4b }) // Distortion, Overdrive, Amp Simulator
+			EXPECT_GT(peak(note(type)), 100) << int(type);
+		const std::vector<s16> pan = note(0x47);
+		int apart = 0;
+		for (std::size_t i = 0; i < pan.size(); i += 2)
+			apart = std::max(apart, std::abs(pan[i] - pan[i + 1]));
+		EXPECT_GT(apart, 200) << "left and right take turns";
 	}
 }
 
@@ -349,8 +643,8 @@ TEST_F(Synth, SameSoundWhateverTheBlockSizes)
 	};
 	const std::size_t total = RATE * 3 / 2;
 
-	const auto run = [&](std::size_t largest_block) {
-		xg_synth synth(xg_model::db50xg, roms_of(xg_model::db50xg));
+	const auto run = [&](std::size_t largest_block, xg_model model = xg_model::db50xg) {
+		xg_synth synth(model, roms_of(model));
 		std::vector<s16> pcm(total * 2);
 		std::size_t at = 0, size = largest_block;
 		const auto advance = [&](std::size_t to) {
@@ -373,6 +667,13 @@ TEST_F(Synth, SameSoundWhateverTheBlockSizes)
 	EXPECT_GT(peak(whole), 200);
 	EXPECT_EQ(run(441), whole);
 	EXPECT_EQ(run(97), whole);
+
+	// The MU90 has two processors that take turns, the CPU and the sound chip. A stop between two samples must not change their order.
+	if (!has_roms(xg_model::mu90))
+		return;
+	const std::vector<s16> mu90 = run(total, xg_model::mu90);
+	EXPECT_GT(peak(mu90), 200);
+	EXPECT_EQ(run(97, xg_model::mu90), mu90);
 }
 
 TEST_F(Synth, RefusesRomsOfTheWrongBoardOrInTheWrongOrder)
@@ -393,6 +694,34 @@ TEST_F(Synth, RefusesRomsOfTheWrongBoardOrInTheWrongOrder)
 	xg_rom_images longer = db50;
 	longer[2].push_back(0);
 	EXPECT_EQ(refused(xg_model::db50xg, longer), "DB50XG: xq731b0.ic10 is not the expected ROM file");
+	EXPECT_EQ(refused(xg_model::db50xg, { db50[0], db50[1] }), "DB50XG: 3 ROM files are needed");
+	EXPECT_THROW(xg_check_roms(xg_model::db50xg, db60), std::runtime_error);
+	EXPECT_NO_THROW(xg_check_roms(xg_model::db50xg, db50));
+
+	// The MU100 has eight files and four firmware versions, and the MU100R takes the same.
+	const std::vector<int> mu100_versions = installed(xg_model::mu100);
+	if (!mu100_versions.empty()) {
+		const int have = mu100_versions.front();
+		xg_rom_images mu100 = roms_of(xg_model::mu100, have);
+		EXPECT_NO_THROW(xg_check_roms(xg_model::mu100, mu100, have));
+		EXPECT_NO_THROW(xg_check_roms(xg_model::mu100r, mu100, have));
+		std::swap(mu100[5], mu100[6]);
+		EXPECT_EQ(refused(xg_model::mu100, mu100, have), "MU100: xt462a0.ic39 is not the expected ROM file");
+		mu100.pop_back();
+		EXPECT_EQ(refused(xg_model::mu100r, mu100, have), "MU100R: 8 ROM files are needed");
+		if (mu100_versions.size() > 1) {
+			EXPECT_EQ(refused(xg_model::mu100, roms_of(xg_model::mu100, mu100_versions[1]), have),
+			          std::string("MU100: ") + xg_rom_files(xg_model::mu100, have)[0].name + " is not the expected ROM file");
+		}
+	}
+
+	// The MU90 has a fourth file, its sound chip's sine table.
+	if (has_roms(xg_model::mu90)) {
+		const xg_rom_images mu90 = roms_of(xg_model::mu90);
+		EXPECT_EQ(refused(xg_model::mu90, { mu90[0], mu90[1], mu90[2] }), "MU90: 4 ROM files are needed");
+		EXPECT_EQ(refused(xg_model::mu90, { mu90[0], mu90[2], mu90[1], mu90[3] }), "MU90: xs518a0.ic22 is not the expected ROM file");
+		EXPECT_EQ(refused(xg_model::mu90, { mu90[0], mu90[1], mu90[2], db50[0] }), "MU90: sin-table.bin is not the expected ROM file");
+	}
 
 	// The MU50 has several firmware versions. A program ROM passes only as the
 	// version it is, so that the unit never runs another than the one chosen.

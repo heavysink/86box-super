@@ -163,6 +163,9 @@ extern const device_t jv880_device;
 extern const device_t db50xg_device;
 extern const device_t db60xg_device;
 extern const device_t mu50_device;
+extern const device_t mu90_device;
+extern const device_t mu100_device;
+extern const device_t mu100r_device;
 #    endif
 extern const device_t rtmidi_output_device;
 extern const device_t rtmidi_input_device;

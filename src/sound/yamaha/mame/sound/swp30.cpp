@@ -107,7 +107,7 @@ TODOs:
   cccccc 000111  AWM2/Envelope    ssss ssss tttt tttt                      Decay 1 speed and target
   cccccc 001000  AWM2/Envelope    ssss ssss tttt tttt                      Decay 2 speed and target
   cccccc 001001  AWM2/Envelope    ssss ssss gggg gggg                      Release speed & global volume
-  cccccc 001010  AWM2/LFO         tt.s ssss mppp pppp                      LFO type, step, pitch mode, pitch depth
+  cccccc 001010  AWM2/LFO         ttss ssss mppp pppp                      LFO type, step, pitch mode, pitch depth (86Box: six step bits)
   cccccc 001011  AWM2/Pitch envelope  ssss ssss .... ....                  Speed (86Box)
   cccccc 001100   ?
   cccccc 001101   ?
@@ -1572,15 +1572,15 @@ void swp30_device::envelope_block::trigger_release()
 LFO block
 
   cccccc 000101  .... .... .aaa aaaa       LFO amplitude depth
-  cccccc 001010  tt.s ssss mppp pppp       LFO type, step, pitch mode, pitch depth
+  cccccc 001010  ttss ssss mppp pppp       LFO type, step, pitch mode, pitch depth (86Box: six step bits)
 
-The LFO is a slow oscillator with a period between 0.2 and 6
-seconds (0.17 to 5.2Hz).  It starts with a 18-bits counter which is
+The LFO is a slow oscillator with a period between 0.094 and 6
+seconds (86Box: 0.17 to 10.6 Hz).  It starts with a 18-bits counter which is
 initialized to a random value on keyon.  At each sample the value
-of step is added to the counter.  When sep is zero, the counter is
+of step is added to the counter.  When step is zero, the counter is
 frozen.  In addition, somewhere in every 0x4000 block at a somewhat
 unpredictable time, the counter jumps by an extra 0x40.  The final
-period thus ends up being 0x3fc00/step cycles, or between 8423 and
+period thus ends up being 0x3fc00/step cycles, or between 4145 and
 261120 cycles.
 
 From the 18-bits counter a 12-bit state value is created.  How
@@ -1665,7 +1665,7 @@ void swp30_device::lfo_block::type_step_pitch_w(u16 data)
 {
 	m_r_type_step_pitch = data;
 	m_type = data >> 14;
-	m_step = (data >> 8) & 0x1f;
+	m_step = (data >> 8) & 0x3f; // 86Box: six bits, up to 10.6 Hz. MAME reads five, and 6 Hz came out as 0.8 Hz
 	m_pitch_mode = data & 0x80;
 	m_pitch_depth = data & 0x7f;
 }
@@ -1697,9 +1697,10 @@ Pitch envelope block (86Box: MAME has none)
 
 The target is signed, in the unit of the pitch (1024 to the octave).  The level moves there with the steps
 of the volume envelope.  Keyon puts it there at once: the firmware writes the start level, keys the voice on
-and then writes the target.  A voice without an envelope has u clear and target 0.  Worked out from what the
-MU90's and MU100's firmware writes for the XG pitch EG settings, against the MU50, whose firmware moves the
-pitch itself.
+and then writes the target.  It sets u on every voice.  Bit 14 of internal port 4 tells it that the level
+has arrived: it then writes the next stage's speed and target, so a trombone starts above its note, dips
+below it and ends on it.  Worked out from what the MU90's and MU100's firmware writes and does, against the
+MU50, whose firmware moves the pitch itself.
 */
 
 void swp30_device::pitch_envelope_block::clear()
@@ -2684,7 +2685,8 @@ u16 swp30_device::internal_r()
 		// used at 44c4
 		// tests & 0x4000 only
 		//      logerror("read %02x.4\n", chan);
-		return 0x0000;
+		// 86Box: MAME gives 0. The firmware waits for this bit to start the pitch envelope's next stage.
+		return m_pitch_envelope[chan].m_level == util::sext(m_pitch_envelope[chan].m_target, 14) ? 0x4000 : 0x0000;
 
 	case 6:
 		return 0x8000;

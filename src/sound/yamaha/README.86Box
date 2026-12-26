@@ -68,12 +68,15 @@ Local changes to MAME's files. Every changed place is marked "86Box".
   a positive value and 6 for a nonpositive value saved by bit 32. Skipped
   instructions still consume cycles. The unused recompiler is unchanged.
 - sound/swp30.cpp: the vibrato takes the upper 11 of the LFO's 12 bits. MAME
-  takes all 12, which swings the pitch twice as deep and sharp.
-- sound/swp30.cpp, swp30.h: the pitch envelope, which MAME does not have.
-  Register 0b holds its speed, by the rule of the volume envelope, and register
-  10 its target; key-on puts the level on the target. Worked out from what the
-  firmware writes, and compared with the MU50, whose firmware moves the pitch
-  itself.
+  takes all 12, which swings the pitch twice as deep and sharp. The six-bit
+  LFO step supports rates up to 10.6 Hz. Reading five bits wrapped rates
+  above 5.2 Hz back to the low end of the range.
+- sound/swp30.cpp, swp30.h: register 0b sets the pitch envelope speed
+  using the volume envelope step table. Register 10 holds the signed
+  14-bit target. Key-on sets the current level to that target. Bit 14 of
+  internal port 4 signals equality so the firmware can start the next
+  stage. This behavior was inferred from firmware writes and compared
+  with the MU50, whose firmware controls pitch directly.
 - cpu/h8/h8.lst: mulxu.w multiplied two u16 as int, which can overflow. One
   operand is cast to u32.
 - cpu/h8/h8_timer16.cpp, h8_sci.cpp, h8_adc.cpp: five calls of exit() or

@@ -142,22 +142,22 @@ const run runs[] = {
 	// The MU90. No release of MAME plays the same: its SWP30 is newer than MAME 0.289's and has a fix of ours, and
 	// its right side comes from another output of the chip than in MAME, where it is silent (see README.86Box).
 	// With 0.289's file and wiring in their place, all five test files matched "mame mu90 -nodrc" sample for sample.
-	// The fingerprints are of the output on 2026-12-25: every note there on both sides, silent before the music and
+	// The fingerprints are of the output on 2026-12-26: every note there on both sides, silent before the music and
 	// at the end. Nobody has listened to it.
-	{ xg_model::mu90, "song", 33, 0, 0x040d7cc37ddf8617 },
-	{ xg_model::mu90, "strings-long", 40, 0, 0x0da3a1387a888f2b, 1.0, 0.9 },
-	{ xg_model::mu90, "flute-short", 28, 0, 0xa0de8e9c96df2a2b, 0.25, 0.24 },
+	{ xg_model::mu90, "song", 33, 0, 0xafe39673d3c5740f },
+	{ xg_model::mu90, "strings-long", 40, 0, 0x28ff046140f81307, 1.0, 0.9 },
+	{ xg_model::mu90, "flute-short", 28, 0, 0x2f4c0936e3086482, 0.25, 0.24 },
 	// The MU100 on its four firmware versions, and the MU100R. As for the MU90 no release of MAME plays the same.
 	// With 0.289's SWP30 in place, v1.11 matched "mame mu100 -nodrc" sample for sample on all five test files and
 	// v1.03 on the song. v1.06, v1.05 and the MU100R differed from MAME by at most 4 of 32768 for 3 s of the song, and
 	// matched once one more timer was made to fire at the right moment: MAME's time slices, not the unit (see README.86Box).
-	// The fingerprints are of the output on 2026-12-25, as for the MU90. v1.06 and v1.05 play this song the same.
-	{ xg_model::mu100, "song", 33, 0, 0xa70657e6e6085b8a },
-	{ xg_model::mu100, "strings-long", 40, 0, 0x4fe06b2e7c66e79d, 1.0, 0.9 },
-	{ xg_model::mu100, "song", 33, 0, 0x1159e8eb4f522c74, 0, 0, 1 },
-	{ xg_model::mu100, "song", 33, 0, 0x1159e8eb4f522c74, 0, 0, 2 },
-	{ xg_model::mu100, "song", 33, 0, 0x79f3d503b7ae5a98, 0, 0, 3 },
-	{ xg_model::mu100r, "song", 33, 0, 0x57f334b37a0eeea7 },
+	// The fingerprints are of the output on 2026-12-26, as for the MU90. v1.06 and v1.05 play this song the same.
+	{ xg_model::mu100, "song", 33, 0, 0x8c01ab744e67458d },
+	{ xg_model::mu100, "strings-long", 40, 0, 0xca36eab7b6fa4cea, 1.0, 0.9 },
+	{ xg_model::mu100, "song", 33, 0, 0x63d83413ff99c6a6, 0, 0, 1 },
+	{ xg_model::mu100, "song", 33, 0, 0x63d83413ff99c6a6, 0, 0, 2 },
+	{ xg_model::mu100, "song", 33, 0, 0xe8fddd0549f101ac, 0, 0, 3 },
+	{ xg_model::mu100r, "song", 33, 0, 0x6e8a20dd3ced8998 },
 };
 
 class Board : public testing::TestWithParam<run> {
@@ -587,7 +587,7 @@ TEST_F(Synth, EveryEffectSoundsAsReviewed)
 		u64 reviewed;
 	} const effects[] = {
 		{ xg_model::db50xg, { 0x02, 0x01, 0x5b }, { 0x02, 0x01, 0x40 }, 0x1ab552d666154046 },
-		{ xg_model::mu90, { 0x03, 0x00, 0x0c }, { 0x03, 0x00, 0x00 }, 0x10ead37b3743b612 },
+		{ xg_model::mu90, { 0x03, 0x00, 0x0c }, { 0x03, 0x00, 0x00 }, 0xb7417db4d339b183 },
 	};
 	for (const auto &[model, part, type, reviewed] : effects) {
 		if (installed(model).empty())
@@ -672,6 +672,24 @@ TEST_F(Synth, VibratoIsCentredAndAsDeepOnEveryKey)
 	}
 }
 
+// A song can ask for a faster vibrato. The SWP30's LFO takes its speed in six bits. MAME reads five of them, and 6 Hz
+// came out as 0.8 Hz. A sixth of a second holds a whole swing only of the fast one.
+TEST_F(Synth, VibratoIsAsFastOnEveryModel)
+{
+	const auto models = there({ xg_model::db50xg, xg_model::db60xg, xg_model::mu50, xg_model::mu90, xg_model::mu100, xg_model::mu100r });
+	if (models.empty())
+		GTEST_SKIP() << "YAMAHA_ROM_DIR has no complete set of any model";
+	for (xg_model model : models) {
+		xg_synth synth(model, roms_of(model, installed(model).front()), installed(model).front());
+		// vibrato rate (NRPN 1, 8) above its middle; the wheel half up; an ocarina
+		send(synth, { 0xb0, 0x5b, 0x00, 0xb0, 0x5d, 0x00, 0xb0, 0x63, 0x01, 0xb0, 0x62, 0x08, 0xb0, 0x06, 0x50, 0xb0, 0x01, 0x40, 0xc0, 0x4f });
+		send(synth, { 0x90, 60, 0x64 });
+		render(synth, RATE / 2);
+		const auto [low, high] = pitch_range(render(synth, RATE / 6), 60);
+		EXPECT_GT(high - low, 35) << folder_of(model) << ": from " << low << " to " << high;
+	}
+}
+
 // Only the main chorus is heard, without feedback: its moving delay bends the pitch, and as far on every model. On the
 // SWP00 MAME moved it a quarter as far.
 TEST_F(Synth, MainChorusMovesAsFarOnEveryModel)
@@ -708,6 +726,45 @@ TEST_F(Synth, PitchEnvelopeRisesAlikeOnEveryModel)
 		render(synth, RATE);
 		const auto [low, high] = pitch_range(render(synth, RATE / 10), 72);
 		EXPECT_NEAR((low + high) / 2, -500, 20) << folder_of(model) << ": from " << low << " to " << high;
+	}
+}
+
+// Of a note's left side little but the fundamental is left: a running mean over half a period, three times.
+static std::vector<s16> fundamental(std::vector<s16> pcm, int key)
+{
+	const int half = int(RATE / (440 * std::exp2((key - 69) / 12.0)) / 2);
+	for (int pass = 0; pass < 3; pass++)
+		for (std::size_t i = 0; i + 2 * half < pcm.size(); i += 2) {
+			int sum = 0;
+			for (int j = 0; j < half; j++)
+				sum += pcm[i + 2 * j];
+			pcm[i] = s16(sum / half);
+		}
+	pcm.resize(pcm.size() - 6 * half); // the end was not averaged
+	return pcm;
+}
+
+// A pitch envelope can have several stages: the MU90's trombone starts above its note, dips below it and ends on it.
+// The SWP30 tells the firmware when a stage has arrived. MAME never does: the trombone stayed 70 cents flat, and one
+// of the two layers of Chiff Lead 55 cents sharp, which beats against the other.
+TEST_F(Synth, PitchEnvelopeEndsOnTheNotesOwnPitch)
+{
+	const auto models = there({ xg_model::db50xg, xg_model::db60xg, xg_model::mu50, xg_model::mu90, xg_model::mu100, xg_model::mu100r });
+	if (models.empty())
+		GTEST_SKIP() << "YAMAHA_ROM_DIR has no complete set of any model";
+	for (xg_model model : models) {
+		xg_synth synth(model, roms_of(model, installed(model).front()), installed(model).front());
+		send(synth, { 0xb0, 0x5b, 0x00, 0xb0, 0x5d, 0x00 });
+		for (u8 program : { 57, 83 }) { // trombone, chiff lead
+			send(synth, { 0xc0, program, 0x90, 60, 0x64 });
+			render(synth, RATE / 2);
+			const auto [low, high] = pitch_range(fundamental(render(synth, RATE / 4), 60), 60);
+			EXPECT_LE(low, high) << folder_of(model) << ", program " << int(program) << ": no pitch detected";
+			send(synth, { 0x80, 60, 0x40 });
+			render(synth, RATE / 2);
+			EXPECT_NEAR((low + high) / 2, 0, 15) << folder_of(model) << ", program " << int(program) << ": from " << low << " to " << high;
+			EXPECT_LT(high - low, 35) << folder_of(model) << ", program " << int(program) << ": from " << low << " to " << high;
+		}
 	}
 }
 

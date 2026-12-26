@@ -41,7 +41,7 @@ extern "C" {
 static bool
 hasDisplay(int type)
 {
-    return type != MIDI_LCD_MU10 && type != MIDI_LCD_SC8820 && type != MIDI_LCD_SC55ST;
+    return !MIDI_LCD_YAMAHA_NO_LCD(type) && type != MIDI_LCD_SC8820 && type != MIDI_LCD_SC55ST;
 }
 
 static QSize
@@ -158,7 +158,13 @@ renderMu(QImage &image, const midi_lcd_t &lcd)
                 if (rows[row] & (16 >> bit))
                     p.fillRect(x + bit * pitch, y + row * pitch, pitch - 1, pitch - 1, ink);
     };
-    if (lcd.type == MIDI_LCD_MU5) {
+    if (MIDI_LCD_YAMAHA_16(lcd.type)) {
+        // The two 8-character lines are mounted side by side.
+        for (int i = 0; i < 16; ++i)
+            glyph(20 + 48 * i, 18, 8, ram[i < 8 ? i : 40 + i - 8]);
+        return;
+    }
+    if (lcd.type == MIDI_LCD_MU5 || lcd.type == MIDI_LCD_MU15) {
         for (int i = 0; i < 8; ++i)
             glyph(29 + 58 * i, 24, 9, ram[i]);
         const auto *cg = lcd.cgram;
@@ -337,7 +343,7 @@ MidiLcdWindow::poll()
             rack->releaseButtons();
         panel->setEnabled(type == shape);
         rack->setState(lcd);
-        if (MIDI_LCD_SIMPLE(shape) || shape == MIDI_LCD_MU10 || shape == MIDI_LCD_SC8820)
+        if (MIDI_LCD_SIMPLE(shape) || MIDI_LCD_YAMAHA_NO_LCD(shape) || shape == MIDI_LCD_SC8820)
             return;
     }
 
@@ -406,7 +412,8 @@ MidiLcdWindow::setShape(int newShape)
     const bool mt32 = newShape == MIDI_LCD_MT32 || newShape == MIDI_LCD_MT32_PANEL;
     const bool jv880 = newShape == MIDI_LCD_JV880 || newShape == MIDI_LCD_JV880_PANEL;
     const QSize grid = dotGrid(qAbs(newShape));
-    QSize size = MIDI_LCD_YAMAHA(qAbs(newShape)) ? QSize(800, 240) :
+    QSize size = MIDI_LCD_YAMAHA_16(qAbs(newShape)) ? QSize(800, 100) :
+                 MIDI_LCD_YAMAHA(qAbs(newShape)) ? QSize(800, 240) :
                  !grid.isEmpty() ? grid * 4 + QSize(0, qAbs(newShape) == MIDI_LCD_SC880 ? 40 : 0) :
                  jv880 ? QSize(877, 121) :
                  mt32 ? QSize(MIDI_LCD_MT32_WIDTH, MIDI_LCD_MT32_HEIGHT)

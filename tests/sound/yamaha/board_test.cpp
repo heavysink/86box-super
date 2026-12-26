@@ -21,6 +21,11 @@ const char *folder_of(xg_model model)
 {
 	switch (model) {
 	case xg_model::db60xg: return "db60xg";
+	case xg_model::fb01: return "fb01";
+	case xg_model::tg100: return "tg100";
+	case xg_model::mu90b: return "mu90b";
+	case xg_model::mu100b: return "mu100b";
+	case xg_model::mu15:   return "mu15";
 	case xg_model::mu5:    return "mu5";
 	case xg_model::mu10:   return "mu10";
 	case xg_model::mu50:   return "mu50";
@@ -287,21 +292,153 @@ int peak(const std::vector<s16> &pcm)
 	return peak(pcm, 0, 1e9);
 }
 
-TEST_F(Synth, Mu5ResamplingIsIndependentOfBlockSize)
+TEST_F(Synth, ResamplingIsIndependentOfBlockSize)
 {
-	if (!has_roms(xg_model::mu5))
+	const auto models = there({ xg_model::mu5, xg_model::tg100, xg_model::fb01 });
+	if (models.empty())
 		GTEST_SKIP();
-	const auto roms = roms_of(xg_model::mu5);
-	xg_synth whole(xg_model::mu5, roms), split(xg_model::mu5, roms);
-	send(whole, { 0x90, 60, 100 });
-	send(split, { 0x90, 60, 100 });
-	const auto expected = render(whole, RATE);
-	ASSERT_GT(peak(expected), 200);
-	std::vector<s16> actual(2 * RATE);
-	for (int i = 0; i < RATE; i += 113)
-		split.render(actual.data() + i * 2, std::min(113, RATE - i));
-	EXPECT_STREQ(split.error(), "");
-	EXPECT_EQ(expected, actual);
+	for (auto model : models) {
+		SCOPED_TRACE(folder_of(model));
+		const auto roms = roms_of(model);
+		xg_synth whole(model, roms), split(model, roms);
+		send(whole, { 0x90, 60, 100 });
+		send(split, { 0x90, 60, 100 });
+		const auto expected = render(whole, RATE);
+		ASSERT_GT(peak(expected), 200);
+		std::vector<s16> actual(2 * RATE);
+		for (int i = 0; i < RATE; i += 113)
+			split.render(actual.data() + i * 2, std::min(113, RATE - i));
+		EXPECT_STREQ(split.error(), "");
+		EXPECT_EQ(expected, actual);
+	}
+}
+
+TEST_F(Synth, Mu15SampleAddressKeepsUnwrittenBytes)
+{
+	if (!has_roms(xg_model::mu15))
+		GTEST_SKIP();
+	xg_synth synth(xg_model::mu15, roms_of(xg_model::mu15));
+	auto &bus = xg_synth_test_access::core(synth).cpu().space(AS_PROGRAM);
+	constexpr offs_t high = 0xffe63e, low = 0xffe67e; // voice 31
+	bus.write_word(high, 0x8012);
+	bus.write_word(low, 0x3456);
+	bus.write_byte(high + 1, 0x07);
+	bus.write_byte(low, 0xab);
+	EXPECT_EQ(bus.read_word(high), 0x8007);
+	EXPECT_EQ(bus.read_word(low), 0xab56);
+}
+
+// A drum is a one-shot sample: all of it lies before the loop point.
+TEST_F(Synth, TheMu15PlaysItsDrums)
+{
+	if (!has_roms(xg_model::mu15))
+		GTEST_SKIP();
+	xg_synth synth(xg_model::mu15, roms_of(xg_model::mu15));
+	for (u8 key : { 36, 38, 42 }) { // kick, snare, closed hi-hat
+		SCOPED_TRACE(int(key));
+		send(synth, { 0x99, key, 100 });
+		EXPECT_GT(peak(render(synth, RATE / 2)), 1000);
+	}
+}
+
+// Brightness 0 and a full modulation wheel on a bright, steady sound.
+TEST_F(Synth, TheMu15HasItsFilterAndVibrato)
+{
+	if (!has_roms(xg_model::mu15))
+		GTEST_SKIP();
+	const auto play = [&](u8 controller, u8 value) {
+		xg_synth synth(xg_model::mu15, roms_of(xg_model::mu15));
+		send(synth, { 0xc0, 81, 0xb0, controller, value, 0x90, 60, 100 });
+		render(synth, RATE / 2); // the attack
+		return render(synth, RATE / 2);
+	};
+	const auto plain = play(7, 100);
+	EXPECT_LT(peak(play(74, 0)), peak(plain) / 2);
+	EXPECT_NE(play(1, 127), plain);
+}
+
+// After active sensing (FE) stops, the firmware ends the note at its own count of 500 ms.
+TEST_F(Synth, TheMu15ClockMatchesItsFirmware)
+{
+	if (!has_roms(xg_model::mu15))
+		GTEST_SKIP();
+	xg_synth synth(xg_model::mu15, roms_of(xg_model::mu15));
+	send(synth, { 0xb0, 91, 0, 0xc0, 81, 0x90, 60, 100, 0xfe });
+	render(synth, RATE * 3 / 10);
+	EXPECT_GT(peak(render(synth, RATE / 10)), 200);
+	render(synth, RATE * 3 / 10);
+	EXPECT_LT(peak(render(synth, RATE / 10)), 20);
+}
+
+// With PLAY/EDIT held each key opens its printed function. OCT moves the keyboard by an octave.
+TEST_F(Synth, Mu15FunctionAndOctaveKeysReachTheFirmware)
+{
+	if (!has_roms(xg_model::mu15))
+		GTEST_SKIP();
+	xg_synth synth(xg_model::mu15, roms_of(xg_model::mu15));
+	std::uint8_t ddram[80], cgram[64];
+	int leds;
+	const auto hold = [&](std::uint64_t keys) {
+		synth.panel(keys, ddram, cgram, leds);
+		render(synth, RATE / 5);
+		synth.panel(keys, ddram, cgram, leds);
+		return std::string(ddram, ddram + 8);
+	};
+	constexpr std::uint64_t edit = 1 << 5;
+	const std::pair<int, const char *> functions[] = {
+		{ 6, "NoteShft" }, { 7, "Solo    " }, { 8, "Mute    " }, { 13, "Volume  " }, { 14, "Pan     " }, { 21, "DryLevel" },
+		{ 24, "ChoSend " }, { 26, "VarSend " }, { 28, "RevSend " }, { 29, "VibRate " }, { 30, "AtckTime" }, { 31, "VibDelay" },
+		{ 32, "VibDepth" }, { 33, "RelsTime" }, { 34, "Cutoff  " }, { 35, "Reso    " } };
+	hold(0);
+	for (const auto &[key, name] : functions) {
+		hold(edit);
+		EXPECT_EQ(hold(edit | std::uint64_t(1) << key), name);
+		hold(edit);
+		hold(0);
+	}
+	send(synth, { 0xc0, 0x4f }); // ocarina: nearly a sine, so each period crosses zero once
+	const auto crossings = [&] {
+		synth.panel(std::uint64_t(1) << 34, ddram, cgram, leds);
+		render(synth, RATE / 10);
+		const auto pcm = render(synth, RATE / 5);
+		hold(0);
+		hold(0);
+		int count = 0;
+		for (std::size_t i = 2; i < pcm.size(); i += 2)
+			count += pcm[i - 2] < 0 && pcm[i] >= 0;
+		return count;
+	};
+	const int middle = crossings();
+	ASSERT_GT(middle, 0);
+	hold(1 << 18); // OCT -
+	hold(0);
+	EXPECT_NEAR(crossings(), middle / 2, 2);
+	for (int i = 0; i < 2; ++i) {
+		hold(1 << 19); // OCT +
+		hold(0);
+	}
+	EXPECT_NEAR(crossings(), middle * 2, 2);
+}
+
+// Its panel task is started by an A/D interrupt. One press must not run it twice, whatever the moment.
+TEST_F(Synth, OneTg100PressIsOneStep)
+{
+	if (!has_roms(xg_model::tg100))
+		GTEST_SKIP();
+	xg_synth synth(xg_model::tg100, roms_of(xg_model::tg100));
+	std::uint8_t ddram[80], cgram[64];
+	int leds;
+	const auto press = [&](std::uint64_t key, int after) {
+		for (std::uint64_t keys : { key, std::uint64_t(0) }) {
+			synth.panel(keys, ddram, cgram, leds);
+			render(synth, RATE / 10 + (keys ? 0 : after));
+		}
+		synth.panel(0, ddram, cgram, leds);
+		return std::string(ddram, ddram + 8) + std::string(ddram + 40, ddram + 48);
+	};
+	ASSERT_EQ(press(1 << 3, 5000), " 1>Volume:   100"); // EDIT
+	for (int volume = 99; volume > 75; volume--)
+		ASSERT_EQ(press(1 << 1, 5000 + volume * 37), " 1>Volume:    " + std::to_string(volume));
 }
 
 // A pure C6 at 44.1 kHz has a relative second difference of 0.022. Held samples make it larger.
@@ -330,7 +467,7 @@ TEST_F(Synth, Mu5ResamplingKeepsAToneSmooth)
 
 TEST_F(Synth, PlaysAndReleasesALiveNote)
 {
-	const auto models = there({ xg_model::db50xg, xg_model::db60xg, xg_model::mu5, xg_model::mu10, xg_model::mu50, xg_model::mu90, xg_model::mu100, xg_model::mu100r });
+	const auto models = there({ xg_model::db50xg, xg_model::db60xg, xg_model::fb01, xg_model::tg100, xg_model::mu90b, xg_model::mu100b, xg_model::mu15, xg_model::mu5, xg_model::mu10, xg_model::mu50, xg_model::mu90, xg_model::mu100, xg_model::mu100r });
 	if (models.empty())
 		GTEST_SKIP() << "YAMAHA_ROM_DIR has no complete set of any model";
 	for (xg_model model : models) {
@@ -350,7 +487,7 @@ TEST_F(Synth, PlaysAndReleasesALiveNote)
 // the second. MAME plays the first two on both, so its MU90 is silent on the right.
 TEST_F(Synth, TheSwp30ModelsPlayALeftNoteOnTheLeftAndARightNoteOnTheRight)
 {
-	const auto models = there({ xg_model::mu90, xg_model::mu100 });
+	const auto models = there({ xg_model::mu90, xg_model::mu100, xg_model::mu90b, xg_model::mu100b });
 	if (models.empty())
 		GTEST_SKIP() << "YAMAHA_ROM_DIR has no MU90 or MU100";
 	for (xg_model model : models) {
@@ -903,7 +1040,7 @@ TEST_F(Synth, SameSoundWhateverTheBlockSizes)
 		std::initializer_list<u8> bytes;
 	};
 	const event events[] = {
-		{ 0, { 0x90, 0x3c, 0x64 } }, { 10007, { 0x90, 0x43, 0x50 } }, { 22050, { 0x80, 0x3c, 0x40 } }, { 30011, { 0x80, 0x43, 0x40 } }
+		{ 0, { 0x90, 0x3c, 0x64 } }, { 5003, { 0xe0, 0x00, 0x50 } }, { 10007, { 0x90, 0x43, 0x50 } }, { 22050, { 0x80, 0x3c, 0x40 } }, { 30011, { 0x80, 0x43, 0x40 } }
 	};
 	const std::size_t total = RATE * 3 / 2;
 
@@ -931,6 +1068,12 @@ TEST_F(Synth, SameSoundWhateverTheBlockSizes)
 	EXPECT_GT(peak(whole), 200);
 	EXPECT_EQ(run(441), whole);
 	EXPECT_EQ(run(97), whole);
+
+	if (has_roms(xg_model::mu15)) {
+		const std::vector<s16> mu15 = run(total, xg_model::mu15);
+		EXPECT_GT(peak(mu15), 200);
+		EXPECT_EQ(run(97, xg_model::mu15), mu15);
+	}
 
 	// The MU90 has two processors that take turns, the CPU and the sound chip. A stop between two samples must not change their order.
 	if (!has_roms(xg_model::mu90))

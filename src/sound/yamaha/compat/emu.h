@@ -1175,6 +1175,7 @@ protected:
 	void debugger_exception_hook(int) {}
 	void debugger_instruction_hook(offs_t) {}
 	bool access_to_be_redone() const noexcept { return false; }
+	bool access_to_be_redone_noclear() const noexcept { return false; }
 
 private:
 	device_scheduler &m_scheduler;

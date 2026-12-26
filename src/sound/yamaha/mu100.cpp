@@ -41,7 +41,7 @@ void mu100_board_device::device_add_mconfig(machine_config &config)
 	m_cpu->read_adc<4>().set_constant(0);
 	m_cpu->read_adc<5>().set_constant(0);
 	m_cpu->read_adc<6>().set_constant(0x200);
-	m_cpu->read_adc<7>().set([this] { return u16(m_rack ? 0x3ff : 0); });
+	m_cpu->read_adc<7>().set([this] { return m_type; });
 	m_cpu->read_port1().set([this] { return p1_r(); });
 	m_cpu->write_port1().set([this](u8 data) { m_p1 = data; });
 	m_cpu->write_port2().set([this](u8 data) { p2_w(data); });

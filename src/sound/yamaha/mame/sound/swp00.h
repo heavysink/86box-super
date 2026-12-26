@@ -24,12 +24,12 @@ public:
 	void set_hang_fixes(int fixes) { m_hang_fixes = fixes; }
 
 protected:
+	swp00_device(const machine_config &mconfig, device_type type, const char *tag, device_t *owner, uint32_t clock); // 86Box: for the SWX00
 	virtual void device_start() override ATTR_COLD;
 	virtual void device_reset() override ATTR_COLD;
 	virtual void sound_stream_update(sound_stream &stream) override;
 	virtual void rom_bank_pre_change() override;
 
-private:
 	using wave_access_cache = memory_access<24, 0, 0, ENDIANNESS_LITTLE>::cache;
 
 	struct streaming_block {
@@ -197,6 +197,7 @@ private:
 
 	sound_stream *m_stream;
 	bool m_require_sync;
+	bool m_dry_only = false; // 86Box: SWX00 has a different effects unit
 	int m_hang_fixes; // 86Box
 
 	std::array<streaming_block, 0x20> m_streaming;

@@ -409,26 +409,32 @@ protected:
 TEST_F(Device, ListsBothBoardsFilesForTheRomScan)
 {
     auto sets = yamaha_rom_sets();
-    ASSERT_EQ(sets.size(), 12u);
-    EXPECT_STREQ(sets[2].device, "mu5");
-    EXPECT_STREQ(sets[3].device, "mu10");
+    ASSERT_EQ(sets.size(), 17u);
+    EXPECT_STREQ(sets[12].device, "fb01");
+    EXPECT_STREQ(sets[13].device, "tg100");
+    EXPECT_STREQ(sets[14].device, "mu90b");
+    EXPECT_STREQ(sets[15].device, "mu100b");
+    EXPECT_STREQ(sets[16].device, "mu15");
+
+    EXPECT_STREQ(sets[10].device, "mu5");
+    EXPECT_STREQ(sets[11].device, "mu10");
     // The MU100 and the MU100R: the same eight files for each firmware version.
-    for (int i = 8; i < 12; i++) {
-        EXPECT_STREQ(sets[i].device, i < 10 ? "mu100" : "mu100r");
+    for (int i = 6; i < 10; i++) {
+        EXPECT_STREQ(sets[i].device, i < 8 ? "mu100" : "mu100r");
         EXPECT_STREQ(sets[i].name, mu100_versions[i % 2]);
         ASSERT_EQ(sets[i].chips.size(), 8u);
         EXPECT_STREQ(sets[i].chips[0].filename, mu100_files[i % 2][0].name);
         EXPECT_STREQ(sets[i].chips[7].filename, "sin-table.bin");
     }
     // The MU90 has a fourth file.
-    EXPECT_STREQ(sets[7].device, "mu90");
-    EXPECT_STREQ(sets[7].name, "");
-    ASSERT_EQ(sets[7].chips.size(), 4u);
-    EXPECT_STREQ(sets[7].chips[3].filename, "sin-table.bin");
-    EXPECT_EQ(sets[7].chips[3].size, 4u);
+    EXPECT_STREQ(sets[5].device, "mu90");
+    EXPECT_STREQ(sets[5].name, "");
+    ASSERT_EQ(sets[5].chips.size(), 4u);
+    EXPECT_STREQ(sets[5].chips[3].filename, "sin-table.bin");
+    EXPECT_EQ(sets[5].chips[3].size, 4u);
     // One set for each firmware version of the MU50, named by the version.
     for (int version = 0; version < 3; version++) {
-        const auto &set = sets[4 + version];
+        const auto &set = sets[2 + version];
         EXPECT_STREQ(set.device, "mu50");
         EXPECT_STREQ(set.name, mu50_versions[version]);
         ASSERT_EQ(set.chips.size(), 3u);
@@ -1582,8 +1588,8 @@ protected:
 };
 class DeviceRomOnThread : public DeviceRomOn { };
 std::string ModelName(const testing::TestParamInfo<const device_t *> &info) { return info.param->internal_name; }
-INSTANTIATE_TEST_SUITE_P(Models, DeviceRomOn, testing::Values(&db50xg_device, &db60xg_device, &mu5_device, &mu10_device, &mu50_device, &mu90_device, &mu100_device, &mu100r_device), ModelName);
-INSTANTIATE_TEST_SUITE_P(Models, DeviceRomOnThread, testing::Values(&mu90_device, &mu100_device, &mu100r_device), ModelName);
+INSTANTIATE_TEST_SUITE_P(Models, DeviceRomOn, testing::Values(&db50xg_device, &db60xg_device, &mu5_device, &mu10_device, &mu50_device, &mu90_device, &mu100_device, &mu100r_device, &fb01_device, &tg100_device, &mu90b_device, &mu100b_device, &mu15_device), ModelName);
+INSTANTIATE_TEST_SUITE_P(Models, DeviceRomOnThread, testing::Values(&mu90_device, &mu100_device, &mu100r_device, &mu90b_device, &mu100b_device), ModelName);
 
 TEST_P(DeviceRomOn, OnlyModulesHaveInteractivePanels)
 {
@@ -1598,10 +1604,32 @@ TEST_P(DeviceRomOn, OnlyModulesHaveInteractivePanels)
     }
     ASSERT_TRUE(MIDI_LCD_YAMAHA(lcd.type));
     ASSERT_TRUE(lcd.on);
-    if (device == &mu5_device || device == &mu10_device) {
-        EXPECT_EQ(lcd.type, device == &mu5_device ? MIDI_LCD_MU5 : MIDI_LCD_MU10);
+    if (device == &fb01_device || device == &tg100_device) {
+        const bool fm = device == &fb01_device;
+        EXPECT_EQ(lcd.type, fm ? MIDI_LCD_FB01 : MIDI_LCD_TG100);
+        EXPECT_EQ(std::string((char *) lcd.ddram + (fm ? 0 : 40), 8), fm ? "#1 [17] " : "GrandPno");
+        midi_lcd_set_controls(lcd.type, fm ? 1 : 8, 100);
+        midi_lcd_set_controls(lcd.type, 0, 100);
+        Advance(350000);
+        midi_lcd_get(&lcd);
+        const auto line = std::string((char *) lcd.ddram, 8) + std::string((char *) lcd.ddram + 40, 8);
+        EXPECT_EQ(line, fm ? "#1 Combine    ON" : " 1>Volume:   100");
+        EXPECT_GT(NotePeak(), 0);
+        return;
+    }
+    if (device == &mu90b_device || device == &mu100b_device) {
+        EXPECT_EQ(lcd.type, device == &mu90b_device ? MIDI_LCD_MU90B : MIDI_LCD_MU100B);
+        EXPECT_EQ(lcd.led, 0);
+        Guest({ 0x90, 60, 100 });
+        Advance(30000);
+        midi_lcd_get(&lcd);
+        EXPECT_EQ(lcd.led, 1);
+        return;
+    }
+    if (device == &mu5_device || device == &mu15_device || device == &mu10_device) {
+        EXPECT_EQ(lcd.type, device == &mu5_device ? MIDI_LCD_MU5 : device == &mu15_device ? MIDI_LCD_MU15 : MIDI_LCD_MU10);
         EXPECT_EQ(Peak(0, Now()), 0);
-        if (device == &mu5_device) {
+        if (device != &mu10_device) {
             EXPECT_EQ(std::string((char *) lcd.ddram, 8), "GrandPno");
             midi_lcd_set_controls(lcd.type, 1 << 3, 100); // VALUE +
             midi_lcd_set_controls(lcd.type, 0, 100);
@@ -1609,18 +1637,20 @@ TEST_P(DeviceRomOn, OnlyModulesHaveInteractivePanels)
             midi_lcd_get(&lcd);
             EXPECT_EQ(std::string((char *) lcd.ddram, 8), "BritePno");
 
-            constexpr uint64_t octaves = (1u << 19) | (1u << 20), vol = 1u << 28;
-            const double start = Now();
-            midi_lcd_set_controls(lcd.type, vol, 100);
-            midi_lcd_set_controls(lcd.type, 0, 100);
-            Advance(350000);
-            EXPECT_GT(Peak(start, Now()), 200);
-            midi_lcd_set_controls(lcd.type, octaves, 100);
-            midi_lcd_set_controls(lcd.type, octaves | vol, 100);
-            midi_lcd_set_controls(lcd.type, octaves, 100);
-            Advance(350000);
-            midi_lcd_get(&lcd);
-            EXPECT_EQ(std::string((char *) lcd.ddram, 8), ":Volume ");
+            if (device == &mu5_device) {
+                constexpr uint64_t octaves = (1u << 19) | (1u << 20), vol = 1u << 28;
+                const double start = Now();
+                midi_lcd_set_controls(lcd.type, vol, 100);
+                midi_lcd_set_controls(lcd.type, 0, 100);
+                Advance(350000);
+                EXPECT_GT(Peak(start, Now()), 200);
+                midi_lcd_set_controls(lcd.type, octaves, 100);
+                midi_lcd_set_controls(lcd.type, octaves | vol, 100);
+                midi_lcd_set_controls(lcd.type, octaves, 100);
+                Advance(350000);
+                midi_lcd_get(&lcd);
+                EXPECT_EQ(std::string((char *) lcd.ddram, 8), ":Volume ");
+            }
             midi_lcd_set_controls(lcd.type, 0, 100);
         } else {
             EXPECT_EQ(lcd.led, 1);
@@ -1789,7 +1819,8 @@ TEST_P(DeviceRomOn, AfterALostNoteOffPedalReleaseAndControllerResetNoNoteSoundsO
     Advance(5000000); // a full ring takes the board 2.6 s
     EXPECT_EQ(Peak(Now() - 1, Now()), 0) << "and was silenced";
     ExpectANoteEnds(0);
-    ExpectANoteEnds(1);
+    if (GetParam() != &fb01_device) // The factory single configuration listens only on channel 1.
+        ExpectANoteEnds(1);
     EXPECT_EQ(overflow_count, 1);
     EXPECT_EQ(error_count, 0) << last_error;
 }
@@ -1832,6 +1863,11 @@ TEST_P(DeviceRomOn, AfterALostResetNoNoteSoundsOn)
         paced = true;
         Advance(1000000);
         EXPECT_GT(Peak(0, Now()), 200) << "the note sounded";
+        if (GetParam() == &fb01_device) {
+            // XG System On has no effect on this FM module, even when dropped.
+            EXPECT_GT(Peak(Now() - 0.1, Now()), 200);
+            Guest({ 0xb0, 0x40, 0 });
+        }
         Advance(5000000);
         EXPECT_EQ(Peak(Now() - 1, Now()), 0) << "and was silenced";
         ExpectANoteEnds(0);

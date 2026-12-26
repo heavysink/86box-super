@@ -1,6 +1,5 @@
 /*
- * Yamaha DB50XG, DB60XG, MU5, MU10, MU50, MU90, MU100 and MU100R MIDI outputs. The synthesizer core in yamaha/ runs
- * the boards' own firmware (BSD-3-Clause, from MAME; see yamaha/README.86Box).
+ * Yamaha MIDI outputs. See yamaha/README.86Box for the firmware emulator sources.
  */
 #include <algorithm>
 #include <array>
@@ -63,7 +62,7 @@ static bool
 yamaha_uses_swp30(const device_t *device)
 {
     const auto model = static_cast<xg_model>(device->local);
-    return model == xg_model::mu90 || model == xg_model::mu100 || model == xg_model::mu100r;
+    return model == xg_model::mu90b || model == xg_model::mu100b || model == xg_model::mu90 || model == xg_model::mu100 || model == xg_model::mu100r;
 }
 
 /* A model's folder below sound/yamaha in the ROM folders. The MU100R is the MU100 in another case
@@ -204,6 +203,8 @@ yamaha_late()
 static bool
 yamaha_is_reset()
 {
+    if (synth->device == &fb01_device)
+        return false; // FB-01 does not implement GM, GS or XG resets.
     const uint8_t *s = synth->sysex;
     if (synth->sysex_len >= 4 && s[0] == 0x7e)
         return s[2] == 0x09 && s[3] == 0x01; /* GM System On */
@@ -222,7 +223,7 @@ yamaha_is_reset()
         return false;
     if (s[2] == 0x49 && address[2] == 0x12) { /* Voice Map */
         const auto model = static_cast<xg_model>(synth->device->local);
-        return model == xg_model::mu100 || model == xg_model::mu100r;
+        return model == xg_model::mu100b || model == xg_model::mu100 || model == xg_model::mu100r;
     }
     /* XG System On or All Parameter Reset */
     return s[2] == 0x4c && (!bulk || !yamaha_uses_swp30(synth->device)) && (address[2] | 1) == 0x7f && !address[3];
@@ -312,7 +313,8 @@ yamaha_flush_host()
        where the guest's last word was a press. A lost press is not made up for: it holds no note. */
     if (synth->lost && yamaha_space() >= recovery_bytes + recovery_spare) {
         for (uint8_t channel = 0; channel < 16; channel++) {
-            for (uint8_t byte : { uint8_t(0xb0 | channel), uint8_t(0x78), uint8_t(0x00) })
+            /* The FB-01 predates All Sound Off and responds to All Notes Off. */
+            for (uint8_t byte : { uint8_t(0xb0 | channel), uint8_t(synth->device == &fb01_device ? 0x7b : 0x78), uint8_t(0x00) })
                 yamaha_in(byte);
             if (!(synth->down & (1 << channel))) {
                 yamaha_in(0x40);
@@ -678,6 +680,11 @@ yamaha_init(const device_t *device)
         midi->reset      = yamaha_reset;
         midi->poll       = yamaha_poll;
         switch (static_cast<xg_model>(device->local)) {
+            case xg_model::fb01: dev->panel = MIDI_LCD_FB01; break;
+            case xg_model::tg100: dev->panel = MIDI_LCD_TG100; break;
+            case xg_model::mu90b: dev->panel = MIDI_LCD_MU90B; break;
+            case xg_model::mu100b: dev->panel = MIDI_LCD_MU100B; break;
+            case xg_model::mu15:   dev->panel = MIDI_LCD_MU15; break;
             case xg_model::mu5:    dev->panel = MIDI_LCD_MU5; break;
             case xg_model::mu10:   dev->panel = MIDI_LCD_MU10; break;
             case xg_model::mu50:   dev->panel = MIDI_LCD_MU50; break;
@@ -737,6 +744,11 @@ yamaha_device(const char *name, const char *id, uintptr_t model)
 
 extern const device_t db50xg_device = yamaha_device("Yamaha DB50XG", "db50xg", (uintptr_t) xg_model::db50xg);
 extern const device_t db60xg_device = yamaha_device("Yamaha DB60XG", "db60xg", (uintptr_t) xg_model::db60xg);
+extern const device_t fb01_device = yamaha_device("Yamaha FB-01", "fb01", (uintptr_t) xg_model::fb01);
+extern const device_t tg100_device = yamaha_device("Yamaha TG100", "tg100", (uintptr_t) xg_model::tg100);
+extern const device_t mu90b_device = yamaha_device("Yamaha MU90B", "mu90b", (uintptr_t) xg_model::mu90b);
+extern const device_t mu100b_device = yamaha_device("Yamaha MU100B", "mu100b", (uintptr_t) xg_model::mu100b);
+extern const device_t mu15_device   = yamaha_device("Yamaha MU15", "mu15", (uintptr_t) xg_model::mu15);
 extern const device_t mu5_device    = yamaha_device("Yamaha MU5", "mu5", (uintptr_t) xg_model::mu5);
 extern const device_t mu10_device   = yamaha_device("Yamaha MU10", "mu10", (uintptr_t) xg_model::mu10);
 extern const device_t mu50_device   = yamaha_device("Yamaha MU50", "mu50", (uintptr_t) xg_model::mu50);
@@ -749,7 +761,8 @@ std::vector<RolandRomSet>
 yamaha_rom_sets()
 {
     std::vector<RolandRomSet> result;
-    for (const auto *device : { &db50xg_device, &db60xg_device, &mu5_device, &mu10_device, &mu50_device, &mu90_device, &mu100_device, &mu100r_device }) {
+    for (const auto *device : { &db50xg_device, &db60xg_device, &mu50_device, &mu90_device, &mu100_device, &mu100r_device, &mu5_device, &mu10_device,
+                                &fb01_device, &tg100_device, &mu90b_device, &mu100b_device, &mu15_device }) {
         const auto model = static_cast<xg_model>(device->local);
         for (int version = 0; version < xg_versions(model); version++) {
             RolandRomSet set { device->internal_name, xg_version_name(model, version), {} };

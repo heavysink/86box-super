@@ -33,6 +33,19 @@ struct rom_set {
 #define DB_WAVES { "xq730b0.ic9", 0x200000, WAVE_SHA1 }, { "xq731b0.ic10", 0x200000, WAVE_SHA2 }
 #define MU50_WAVES { "xq057c0.ic18", 0x200000, WAVE_SHA1 }, { "xq058c0.ic19", 0x200000, WAVE_SHA2 }
 
+constexpr rom_set mu15_sets[] = {
+	{ "", { { "xv684c0.bin", 0x400000, "483132a024df6b47a8631ecf285975c5df91e8556e629f126cfefda8c16994f8" } } },
+};
+
+constexpr rom_set fb01_sets[] = {
+	{ "", { { "Yamaha_FB01.bin", 0x8000, "c78c36152bac51b037681c2d0d8f3ab73b75e52028fd41915bbd3ff0bc4ae9f2" } } },
+};
+
+constexpr rom_set tg100_sets[] = {
+	{ "", { { "xk731c0.ic4", 0x20000, "b92e1607d4918721093a4925c5f2eeb622f54e8fd74ed0a4ac608f21495be9d4" },
+	        { "xk992a0.ic6", 0x200000, "cd122a7887f6c59f1f76eccc401fc11cd2fd77e118f9c391ff5d927622728629" } } },
+};
+
 constexpr rom_set mu5_sets[] = {
 	{ "", { { "yamaha_mu5_program_xq201a0.bin", 0x20000, "1894287d97d5e4250d4e7cf7381d684728aa52668e85a57e77bfd94a834ab8a1" },
 	        { "yamaha_mu5_waverom_xp50280-801.bin", 0x200000, "b1f3ae7434d73eb8e15747ed518cb1a539e112f68e1cf21981141d5269f0e9d7" } } },
@@ -87,9 +100,27 @@ constexpr rom_set mu100_sets[] = {
 	{ "v1.03", { { "xt714e0.ic11", 0x200000, "01691431c9aaf9a88574fd4da9b2c1b5db47b94ab930872289689735337b8715" }, MU100_REST } }, // 97-Jul-25
 };
 
+constexpr rom_set mu90b_sets[] = {
+	{ "", { { "xt040c0.ic9", 0x100000, "7c70a966aea4d54211a6b897238ee65f718247f2b3dceda04e40abf56a235adf" },
+	        mu90_sets[0].files[1], mu90_sets[0].files[2], mu90_sets[0].files[3] } },
+};
+
+constexpr rom_set mu100b_sets[] = {
+	{ "", { { "xu50710.ic11", 0x200000, "ceda7badd61cbe16fed0a5812df00e3da8d7e81803fde4b21f4d632832593b76" },
+	        { "sx518b0.ic34", 0x400000, mu100_sets[0].files[1].sha256 },
+	        { "sx743b0.ic35", 0x400000, mu100_sets[0].files[2].sha256 },
+	        mu100_sets[0].files[3], mu100_sets[0].files[4], mu100_sets[0].files[5],
+	        mu100_sets[0].files[6], mu100_sets[0].files[7] } },
+};
+
 std::span<const rom_set> sets_of(xg_model model)
 {
 	switch (model) {
+	case xg_model::mu90b: return mu90b_sets;
+	case xg_model::mu100b: return mu100b_sets;
+	case xg_model::mu15:   return mu15_sets;
+	case xg_model::fb01:   return fb01_sets;
+	case xg_model::tg100:  return tg100_sets;
 	case xg_model::mu5:    return mu5_sets;
 	case xg_model::mu10:   return mu10_sets;
 	case xg_model::db60xg: return db60xg_sets;
@@ -104,6 +135,11 @@ std::span<const rom_set> sets_of(xg_model model)
 const char *name_of(xg_model model)
 {
 	switch (model) {
+	case xg_model::mu90b: return "MU90B";
+	case xg_model::mu100b: return "MU100B";
+	case xg_model::mu15:   return "MU15";
+	case xg_model::fb01:   return "FB-01";
+	case xg_model::tg100:  return "TG100";
 	case xg_model::mu5:    return "MU5";
 	case xg_model::mu10:   return "MU10";
 	case xg_model::db60xg: return "DB60XG";
@@ -130,9 +166,14 @@ bool is_file(const std::vector<u8> &image, const xg_rom_file &file)
 constexpr u64 startup_samples(xg_model model)
 {
 	switch (model) {
+	case xg_model::mu15:   return 5 * 44100 + 1;
+	case xg_model::fb01:
+	case xg_model::tg100:
 	case xg_model::mu5:    return 4 * 44100 + 1;
 	case xg_model::mu50:   return 8 * 44100 + 1;
+	case xg_model::mu90b:
 	case xg_model::mu90:   return 198451;
+	case xg_model::mu100b:
 	case xg_model::mu100:
 	case xg_model::mu100r: return 242551;
 	default:               return 66151;
@@ -195,7 +236,11 @@ xg_core::xg_core(xg_model model, const xg_rom_images &roms, int fixes, int versi
 	m_config(m_machine),
 	m_midi(m_machine, [this, model](int state) {
 		// The daughterboards receive on SCI0, all MU modules on SCI1.
-		if (model == xg_model::db50xg || model == xg_model::db60xg)
+		if (m_fb01)
+			m_fb01->midi_bit(state);
+		else if (m_tg100)
+			m_tg100->cpu->sci_rx_w<1>(state);
+		else if (model == xg_model::db50xg || model == xg_model::db60xg)
 			m_cpu->sci_rx_w<0>(state);
 		else
 			m_cpu->sci_rx_w<1>(state);
@@ -203,27 +248,54 @@ xg_core::xg_core(xg_model model, const xg_rom_images &roms, int fixes, int versi
 {
 	xg_check_roms(model, roms, version);
 
-	// The CPU reads big-endian words; only the MU5 dump is already in that order.
+	const auto start = [this](auto stream) {
+		m_machine.start();
+		m_stream = stream();
+		m_machine.reset();
+		m_midi.reset();
+	};
+	// The LCD controller's character ROM. It is empty until the host gives a font.
+	m_machine.add_region(":lcd:cgrom", std::vector<u8>(0x1000));
+
+	if (model == xg_model::fb01) {
+		m_machine.add_region(":cpu", roms[0]);
+		m_fb01 = &FB01(m_config, "board", 6'000'000);
+		start([this] { return m_fb01->stream(); });
+		return;
+	}
+
+	// The MultiPCM modules already have big-endian program dumps.
 	std::vector<u8> code = roms[0];
-	if (model != xg_model::mu5)
+	if (model != xg_model::mu5 && model != xg_model::tg100)
 		for (std::size_t i = 0; i + 1 < code.size(); i += 2)
 			std::swap(code[i], code[i + 1]);
 	m_machine.add_region(":cpu", std::move(code));
 
-	if (model == xg_model::mu5) {
-		m_machine.add_region(":pcm", roms[1]);
-		m_machine.add_region(":lcd:cgrom", std::vector<u8>(0x1000));
-		m_mu5 = &MU5_BOARD(m_config, "board");
-		m_cpu = &*m_mu5->cpu;
-		m_machine.start();
-		m_stream = m_mu5->pcm->stream();
-		m_machine.reset();
-		m_midi.reset();
+	if (model == xg_model::mu15) {
+		m_machine.add_region(":cpu:swx00", roms[0]);
+		m_mu15 = &MU15(m_config, "board");
+		m_cpu = &*m_mu15->cpu;
+		start([this] { return m_mu15->cpu->stream(); });
 		return;
 	}
 
-	const bool mu100 = model == xg_model::mu100 || model == xg_model::mu100r;
-	if (model == xg_model::mu90 || mu100) {
+	if (model == xg_model::tg100) {
+		m_machine.add_region(":pcm", roms[1]);
+		m_tg100 = &TG100(m_config, "board");
+		start([this] { return m_tg100->pcm->stream(); });
+		m_tg100->cpu->set_input_line(0, ASSERT_LINE); // tied high
+		return;
+	}
+	if (model == xg_model::mu5) {
+		m_machine.add_region(":pcm", roms[1]);
+		m_mu5 = &MU5_BOARD(m_config, "board");
+		m_cpu = &*m_mu5->cpu;
+		start([this] { return m_mu5->pcm->stream(); });
+		return;
+	}
+
+	const bool mu100 = model == xg_model::mu100 || model == xg_model::mu100r || model == xg_model::mu100b;
+	if (model == xg_model::mu90 || model == xg_model::mu90b || mu100) {
 		// The SWP30 reads 32-bit words: each pair of wave ROMs gives the two halves of every word.
 		// The MU100's second pair is 8 MB into the region and its third 16 MB, where its board maps them.
 		std::vector<u8> wave(mu100 ? 0x1800000 : 0x800000);
@@ -236,11 +308,10 @@ xg_core::xg_core(xg_model model, const xg_rom_images &roms, int fixes, int versi
 		}
 		m_machine.add_region(":swp30", std::move(wave));
 		m_machine.add_region(":swp30:sintab", roms.back());
-		m_machine.add_region(":lcd:cgrom", std::vector<u8>(0x1000)); // as for the MU50
 		swp30_device *swp30;
 		if (mu100) {
 			m_mu100 = &MU100_BOARD(m_config, "board");
-			m_mu100->set_rack(model == xg_model::mu100r);
+			m_mu100->set_type(model == xg_model::mu100r ? 0x3ff : model == xg_model::mu100b ? 0x200 : 0);
 			m_cpu = &m_mu100->cpu();
 			swp30 = &m_mu100->swp30();
 		} else {
@@ -248,15 +319,12 @@ xg_core::xg_core(xg_model model, const xg_rom_images &roms, int fixes, int versi
 			m_cpu = &m_mu90->cpu();
 			swp30 = &m_mu90->swp30();
 		}
-		m_machine.start();
-		m_stream = swp30->stream(1); // the chip's second stream: 0 is its input
 		// The chip has two stereo DACs, channels 0-1 and 2-3. The MU90's firmware puts the left
 		// side on channel 0 and the right side on channel 2, as a note panned hard to either side
 		// shows. MAME 0.289 plays channels 0 and 1, so its MU90 is silent on the right. The
 		// MU100's firmware does use channels 0 and 1.
 		m_right = mu100 ? 1 : 2;
-		m_machine.reset();
-		m_midi.reset();
+		start([swp30] { return swp30->stream(1); }); // the chip's second stream: 0 is its input
 		return;
 	}
 
@@ -266,8 +334,6 @@ xg_core::xg_core(xg_model model, const xg_rom_images &roms, int fixes, int versi
 	m_machine.add_region(":swp00", std::move(wave));
 
 	if (model == xg_model::mu50) {
-		// The LCD controller's character ROM. It is empty until the host gives a font.
-		m_machine.add_region(":lcd:cgrom", std::vector<u8>(0x1000));
 		m_mu50 = &MU50_BOARD(m_config, "board");
 		m_cpu = &m_mu50->cpu();
 		m_swp00 = &m_mu50->swp00();
@@ -279,10 +345,7 @@ xg_core::xg_core(xg_model model, const xg_rom_images &roms, int fixes, int versi
 		m_swp00 = &m_board->swp00();
 	}
 	m_swp00->set_hang_fixes(fixes);
-	m_machine.start();
-	m_stream = m_swp00->stream();
-	m_machine.reset();
-	m_midi.reset();
+	start([this] { return m_swp00->stream(); });
 }
 
 void xg_core::take(s16 *stereo)
@@ -321,6 +384,8 @@ bool xg_synth::midi_in(std::uint8_t byte)
 	if (!midi_space())
 		return false;
 	m_impl->core.midi().send(byte);
+	if (m_impl->screenless)
+		m_impl->activity_end = m_impl->next_sample + SAMPLE_RATE / 20;
 	return true;
 }
 
@@ -332,16 +397,16 @@ void xg_synth::render(std::int16_t *stereo, std::size_t frames)
 			s.core.machine().run_until(rendered_through(s.next_sample + frames - 1));
 			s.core.stream().update();
 			auto &out = s.core.stream();
-			if (s.core.mu5()) {
-				// MultiPCM runs at 9.4 MHz / 224. Delay two samples for causal Catmull-Rom interpolation.
+			if (out.sample_rate() != SAMPLE_RATE) {
+				// Delay two source samples for causal Catmull-Rom interpolation.
 				u64 phase = ((s.next_sample - 1) % SAMPLE_RATE) * out.sample_rate() % SAMPLE_RATE;
 				int source = 0;
 				for (std::size_t i = 0; i < frames; ++i) {
 					phase += out.sample_rate();
-					if (phase >= SAMPLE_RATE) {
+					while (phase >= SAMPLE_RATE) {
 						phase -= SAMPLE_RATE;
 						if (source >= out.pending())
-							throw emu_fatalerror("missing MU5 sample");
+							throw emu_fatalerror("missing source sample");
 						for (int ch = 0; ch < 2; ++ch) {
 							auto &h = s.history[ch];
 							h[0] = h[1];
@@ -379,18 +444,25 @@ const char *xg_synth::error() const
 bool xg_synth::panel(std::uint64_t buttons, std::uint8_t ddram[80], std::uint8_t cgram[64], int &leds)
 {
 	auto &core = m_impl->core;
-	mu50_lcd_device *lcd;
-	if (auto *board = core.board(); board && board->mu10()) {
-		leds = board->led();
+	mu50_lcd_device *lcd = nullptr;
+	if (auto *board = core.board(); m_impl->screenless || (board && board->mu10())) {
+		leds = m_impl->screenless ? m_impl->next_sample < m_impl->activity_end : board->led();
 		std::fill_n(ddram, 80, 0);
 		std::fill_n(cgram, 64, 0);
 		return true;
 	}
-	if (auto *board = core.mu5()) {
-		board->buttons = buttons;
-		leds = 0;
-		lcd = &*board->lcd;
-	} else if (auto *board = core.mu50()) {
+	const auto plain = [&](auto *board) { // one word of keys, no lamps
+		if (board) {
+			board->buttons = buttons;
+			lcd = &*board->lcd;
+			leds = 0;
+		}
+	};
+	plain(core.fb01());
+	plain(core.tg100());
+	plain(core.mu15());
+	plain(core.mu5());
+	if (auto *board = core.mu50()) {
 		// Each MU50 row has five switches on bits 2..6. There is no EQ key.
 		const auto key = [buttons](int bit, int column) { return BIT(buttons, bit) << column; };
 		board->set_buttons(0, key(7, 2) | key(6, 3) | key(5, 4) | key(4, 5) | key(3, 6));
@@ -406,7 +478,8 @@ bool xg_synth::panel(std::uint64_t buttons, std::uint8_t ddram[80], std::uint8_t
 		board->set_buttons(buttons);
 		leds = board->leds();
 		lcd = &board->lcd();
-	} else
+	}
+	if (!lcd)
 		return false;
 	std::copy_n(lcd->display_ram(), 40, ddram);
 	std::copy_n(lcd->display_ram() + 0x40, 40, ddram + 40);

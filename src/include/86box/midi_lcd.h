@@ -52,7 +52,14 @@
 #define MIDI_LCD_MU100R 33
 #define MIDI_LCD_MU5 34
 #define MIDI_LCD_MU10 35
-#define MIDI_LCD_YAMAHA(t) ((t) >= MIDI_LCD_MU50 && (t) <= MIDI_LCD_MU10)
+#define MIDI_LCD_FB01 36
+#define MIDI_LCD_TG100 37
+#define MIDI_LCD_MU90B 38
+#define MIDI_LCD_MU100B 39
+#define MIDI_LCD_MU15 40
+#define MIDI_LCD_YAMAHA_16(t) ((t) == MIDI_LCD_FB01 || (t) == MIDI_LCD_TG100)
+#define MIDI_LCD_YAMAHA_NO_LCD(t) ((t) == MIDI_LCD_MU10 || (t) == MIDI_LCD_MU90B || (t) == MIDI_LCD_MU100B)
+#define MIDI_LCD_YAMAHA(t) ((t) >= MIDI_LCD_MU50 && (t) <= MIDI_LCD_MU15)
 #define MIDI_LCD_SIMPLE(t) ((t) >= MIDI_LCD_SC55ST && (t) <= MIDI_LCD_CM64)
 #define MIDI_LCD_MODULE(t) ((t) >= MIDI_LCD_SC880 && (t) <= MIDI_LCD_XV3080)
 #define MIDI_LCD_SC155_PANEL(t) ((t) == MIDI_LCD_SC155MK2 || (t) == MIDI_LCD_SC155)

@@ -23,9 +23,6 @@ public:
 	// Before the machine starts: true for the MU100R.
 	void set_rack(bool rack) { m_rack = rack; }
 
-	// MIDI IN A, one serial bit at a time (1 = idle)
-	void midi_rx(int state) { m_cpu->sci_rx_w<1>(state); }
-
 	h8s2655_device &cpu() { return *m_cpu; }
 	swp30_device &swp30() { return *m_swp30; }
 

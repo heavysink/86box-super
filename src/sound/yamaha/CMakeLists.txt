@@ -18,6 +18,9 @@ add_library(yamaha_xg STATIC
     mame/cpu/h8/h8_timer8.cpp
     mame/cpu/h8/h8_timer16.cpp
     mame/cpu/h8/h8_watchdog.cpp
+    mame/sound/gew.cpp
+    mame/sound/multipcm.cpp
+    mu5.cpp
     mame/sound/swp00.cpp
     mame/sound/swp30.cpp
     mame/video/hd44780.cpp

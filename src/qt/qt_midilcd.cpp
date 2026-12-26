@@ -41,7 +41,7 @@ extern "C" {
 static bool
 hasDisplay(int type)
 {
-    return type != MIDI_LCD_SC8820 && type != MIDI_LCD_SC55ST;
+    return type != MIDI_LCD_MU10 && type != MIDI_LCD_SC8820 && type != MIDI_LCD_SC55ST;
 }
 
 static QSize
@@ -158,6 +158,52 @@ renderMu(QImage &image, const midi_lcd_t &lcd)
                 if (rows[row] & (16 >> bit))
                     p.fillRect(x + bit * pitch, y + row * pitch, pitch - 1, pitch - 1, ink);
     };
+    if (lcd.type == MIDI_LCD_MU5) {
+        for (int i = 0; i < 8; ++i)
+            glyph(29 + 58 * i, 24, 9, ram[i]);
+        const auto *cg = lcd.cgram;
+        // The MU5 routes custom glyph rows to seven-segment digits and 16 part meters.
+        auto digit = [&](int x, int a, int b) {
+            if (a & 16) p.fillRect(x + 6, 36, 26, 6, ink);
+            if (a & 8)  p.fillRect(x, 42, 6, 26, ink);
+            if (a & 4)  p.fillRect(x + 32, 42, 6, 26, ink);
+            if (a & 2)  p.fillRect(x + 6, 68, 26, 6, ink);
+            if (a & 1)  p.fillRect(x, 74, 6, 26, ink);
+            if (b & 8)  p.fillRect(x + 6, 100, 26, 6, ink);
+            if (b & 16) p.fillRect(x + 32, 74, 6, 26, ink);
+        };
+        digit(503, cg[6], cg[14]);
+        digit(548, cg[5], cg[13]);
+        for (int i = 0; i < 3; ++i)
+            digit(638 + 45 * i, cg[2 - i], cg[10 - i]);
+        // Before the value: L, C or R of the pan, a minus or a plus, which has two strokes of its own.
+        digit(593, (cg[4] & 8) << 1 | (cg[4] & 2) << 2 | (cg[3] & 6) | (cg[4] & 1), (cg[12] & 16) >> 1 | (cg[11] & 16));
+        if (cg[3] & 1) p.fillRect(609, 54, 6, 14, ink);
+        if (cg[4] & 4) p.fillRect(609, 74, 6, 14, ink);
+        p.setPen(ink);
+        QFont font = p.font();
+        font.setPixelSize(20);
+        font.setBold(true);
+        p.setFont(font);
+        p.drawText(QRect(493, 4, 103, 28), Qt::AlignCenter, "PART");
+        p.drawText(QRect(628, 4, 146, 28), Qt::AlignCenter, "VALUE");
+        // The keyboard's octave, up to four up or down. The unit shows small arrows.
+        const int up = !!(cg[11] & 4) + !!(cg[10] & 4) + !!(cg[9] & 4) + !!(cg[8] & 4);
+        const int down = !!(cg[12] & 8) + !!(cg[12] & 4) + !!(cg[13] & 4) + !!(cg[14] & 4);
+        p.drawText(QRect(29, 94, 240, 21), Qt::AlignVCenter,
+                   QLatin1String(cg[11] & 8 ? "OCT " : "") + QString(up, QLatin1Char('>')) + QString(down, QLatin1Char('<')));
+        for (int part = 0; part < 16; ++part) {
+            const int x = 18 + 48 * part;
+            for (int row = 0; row < 16; ++row) {
+                const int address = part ? 16 + (part - 1) / 5 * 8 + row % 8 + (row / 8) * 24 : 8 + row % 8;
+                const int mask = part ? 16 >> ((part - 1) % 5) : 2 >> (row / 8);
+                if (cg[address] & mask)
+                    p.fillRect(x, 116 + 6 * row, 39, 4, ink);
+            }
+            p.drawText(QRect(x, 211, 39, 28), Qt::AlignCenter, QString::number(part + 1));
+        }
+        return;
+    }
     // Each meter character packs two heights in base nine. A space is two zeros.
     auto level = [](int ch, int side) {
         const int pair = ch >= 0x80 && ch <= 0xcf ? ch - 0x7f : 0;
@@ -291,7 +337,7 @@ MidiLcdWindow::poll()
             rack->releaseButtons();
         panel->setEnabled(type == shape);
         rack->setState(lcd);
-        if (MIDI_LCD_SIMPLE(shape) || shape == MIDI_LCD_SC8820)
+        if (MIDI_LCD_SIMPLE(shape) || shape == MIDI_LCD_MU10 || shape == MIDI_LCD_SC8820)
             return;
     }
 

@@ -159,6 +159,46 @@ TEST(Sc55Panel, LampOnlyChangeRedrawsOnce)
     EXPECT_EQ(state.serial, serial + 1);
 }
 
+TEST(YamahaPanel, PortableModules)
+{
+    for (int type : { MIDI_LCD_MU5, MIDI_LCD_MU10 }) {
+        midi_lcd_set_type(type);
+        MidiLcdWindow window;
+        window.show();
+        EXPECT_TRUE(window.windowTitle().contains(type == MIDI_LCD_MU5 ? "MU5" : "MU10"));
+        const auto buttons = window.findChildren<QAbstractButton *>();
+        ASSERT_EQ(buttons.size(), type == MIDI_LCD_MU5 ? 34 : 0);
+        for (auto *button : buttons)
+            EXPECT_TRUE(button->parentWidget()->rect().contains(button->geometry()));
+        if (type == MIDI_LCD_MU5) {
+            auto *hold = buttons.last();
+            ASSERT_TRUE(hold->isCheckable());
+            auto *enter = buttons[buttons.size() - 2];
+            EXPECT_TRUE(enter->toolTip().contains("OCT HOLD"));
+            hold->click();
+            enter->click();
+            window.hide();
+            EXPECT_FALSE(hold->isChecked());
+            constexpr uint64_t octaves = (1u << 19) | (1u << 20);
+            int knob;
+            for (uint64_t state : { octaves, octaves | (UINT64_C(1) << 35), octaves, uint64_t(0) })
+                for (int i = 0; i < 10; ++i) {
+                    EXPECT_EQ(midi_lcd_read_controls(&knob, nullptr), state);
+                }
+            window.show();
+        }
+        auto *dial = window.findChild<QDial *>();
+        ASSERT_NE(dial, nullptr);
+        dial->setValue(37);
+        int gain;
+        midi_lcd_read_controls(&gain, nullptr);
+        EXPECT_EQ(gain, 37);
+        dial->setValue(100);
+        EXPECT_FALSE(window.grab().isNull());
+    }
+    midi_lcd_set_type(MIDI_LCD_NONE);
+}
+
 TEST(YamahaPanel, ModelControlsAndDisplay)
 {
     for (int type : { MIDI_LCD_MU50, MIDI_LCD_MU90, MIDI_LCD_MU100, MIDI_LCD_MU100R }) {
@@ -342,6 +382,53 @@ TEST(YamahaPanel, EverySignAndSegmentShows)
         EXPECT_FALSE(seen.contains(image)) << "code " << code;
         seen.append(image);
     }
+    ini_section_set_int(section, "lcd_only", saved);
+    midi_lcd_set_type(MIDI_LCD_NONE);
+}
+
+// The MU5's display is not made of letters: the firmware lights its strokes and bars through the dots of eight custom
+// characters. A random walk through the menus lit 309 of the 320 dots. Each must show, and these at their places.
+TEST(YamahaPanel, Mu5ShowsEverySegmentTheFirmwareUses)
+{
+    auto section = ini_find_or_create_section(nullptr, "MIDI LCD");
+    const int saved = ini_section_get_int(section, "lcd_only", 0);
+    ini_section_set_int(section, "lcd_only", 1);
+    midi_lcd_set_type(MIDI_LCD_MU5);
+    midi_lcd_t state;
+    midi_lcd_get(&state);
+    auto grab = [&] {
+        midi_lcd_set_chars(1, state.ddram, state.cgram, 0, -1);
+        MidiLcdWindow view;
+        view.resize(800, 240);
+        view.show();
+        return view.grab().toImage().scaled(view.size());
+    };
+    const auto empty = grab();
+    for (int row = 0; row < 64; ++row)
+        for (int bit = 1; bit < 32; bit *= 2) {
+            const bool unused = row == 7 || (row == 3 && bit >= 8) || (row == 4 && bit == 16) || (row == 15 && bit >= 4);
+            state.cgram[row] = bit;
+            EXPECT_EQ(grab() == empty, unused) << "row " << row << ", bit " << bit;
+            state.cgram[row] = 0;
+        }
+    const struct { int row, bit, x, y; } places[] = {
+        // the last digit: top, upper left, upper right, middle, lower left, lower right, bottom
+        { 0, 16, 747, 39 }, { 0, 8, 731, 55 }, { 0, 4, 763, 55 }, { 0, 2, 747, 71 }, { 0, 1, 731, 87 }, { 8, 16, 763, 87 }, { 8, 8, 747, 103 },
+        // the top of the other digits
+        { 6, 16, 522, 39 }, { 5, 16, 567, 39 }, { 2, 16, 657, 39 }, { 1, 16, 702, 39 },
+        // the sign or letter before the value: the same strokes, then the plus's upright
+        { 4, 8, 612, 39 }, { 4, 2, 596, 55 }, { 3, 4, 628, 55 }, { 3, 2, 612, 71 }, { 4, 1, 596, 87 }, { 11, 16, 628, 87 }, { 12, 16, 612, 103 },
+        { 3, 1, 612, 61 }, { 4, 4, 612, 81 },
+        // level bars: top and bottom of parts 1 and 2, top of part 7, bottom of part 16
+        { 8, 2, 37, 118 }, { 15, 1, 37, 208 }, { 16, 16, 85, 118 }, { 47, 16, 85, 208 }, { 24, 16, 325, 118 }, { 63, 1, 757, 208 },
+    };
+    for (const auto &place : places) {
+        state.cgram[place.row] = place.bit;
+        EXPECT_NE(grab().pixel(place.x, place.y), empty.pixel(place.x, place.y)) << "row " << place.row << ", bit " << place.bit;
+        state.cgram[place.row] = 0;
+    }
+    state.ddram[7] = 0xff; // a full block as the name's last letter
+    EXPECT_NE(grab().pixel(455, 60), empty.pixel(455, 60));
     ini_section_set_int(section, "lcd_only", saved);
     midi_lcd_set_type(MIDI_LCD_NONE);
 }

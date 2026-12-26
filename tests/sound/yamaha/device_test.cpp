@@ -305,7 +305,7 @@ xg_synth::xg_synth(xg_model model, const std::vector<std::vector<std::uint8_t>> 
 }
 xg_synth::~xg_synth() = default;
 
-bool xg_synth::panel(uint16_t, uint8_t *ddram, uint8_t *cgram, int &leds)
+bool xg_synth::panel(uint64_t, uint8_t *ddram, uint8_t *cgram, int &leds)
 {
 	std::fill_n(ddram, 80, ' ');
 	std::fill_n(cgram, 64, 0);
@@ -409,24 +409,26 @@ protected:
 TEST_F(Device, ListsBothBoardsFilesForTheRomScan)
 {
     auto sets = yamaha_rom_sets();
-    ASSERT_EQ(sets.size(), 10u);
+    ASSERT_EQ(sets.size(), 12u);
+    EXPECT_STREQ(sets[2].device, "mu5");
+    EXPECT_STREQ(sets[3].device, "mu10");
     // The MU100 and the MU100R: the same eight files for each firmware version.
-    for (int i = 6; i < 10; i++) {
-        EXPECT_STREQ(sets[i].device, i < 8 ? "mu100" : "mu100r");
+    for (int i = 8; i < 12; i++) {
+        EXPECT_STREQ(sets[i].device, i < 10 ? "mu100" : "mu100r");
         EXPECT_STREQ(sets[i].name, mu100_versions[i % 2]);
         ASSERT_EQ(sets[i].chips.size(), 8u);
         EXPECT_STREQ(sets[i].chips[0].filename, mu100_files[i % 2][0].name);
         EXPECT_STREQ(sets[i].chips[7].filename, "sin-table.bin");
     }
     // The MU90 has a fourth file.
-    EXPECT_STREQ(sets[5].device, "mu90");
-    EXPECT_STREQ(sets[5].name, "");
-    ASSERT_EQ(sets[5].chips.size(), 4u);
-    EXPECT_STREQ(sets[5].chips[3].filename, "sin-table.bin");
-    EXPECT_EQ(sets[5].chips[3].size, 4u);
+    EXPECT_STREQ(sets[7].device, "mu90");
+    EXPECT_STREQ(sets[7].name, "");
+    ASSERT_EQ(sets[7].chips.size(), 4u);
+    EXPECT_STREQ(sets[7].chips[3].filename, "sin-table.bin");
+    EXPECT_EQ(sets[7].chips[3].size, 4u);
     // One set for each firmware version of the MU50, named by the version.
     for (int version = 0; version < 3; version++) {
-        const auto &set = sets[2 + version];
+        const auto &set = sets[4 + version];
         EXPECT_STREQ(set.device, "mu50");
         EXPECT_STREQ(set.name, mu50_versions[version]);
         ASSERT_EQ(set.chips.size(), 3u);
@@ -1580,7 +1582,7 @@ protected:
 };
 class DeviceRomOnThread : public DeviceRomOn { };
 std::string ModelName(const testing::TestParamInfo<const device_t *> &info) { return info.param->internal_name; }
-INSTANTIATE_TEST_SUITE_P(Models, DeviceRomOn, testing::Values(&db50xg_device, &db60xg_device, &mu50_device, &mu90_device, &mu100_device, &mu100r_device), ModelName);
+INSTANTIATE_TEST_SUITE_P(Models, DeviceRomOn, testing::Values(&db50xg_device, &db60xg_device, &mu5_device, &mu10_device, &mu50_device, &mu90_device, &mu100_device, &mu100r_device), ModelName);
 INSTANTIATE_TEST_SUITE_P(Models, DeviceRomOnThread, testing::Values(&mu90_device, &mu100_device, &mu100r_device), ModelName);
 
 TEST_P(DeviceRomOn, OnlyModulesHaveInteractivePanels)
@@ -1596,6 +1598,45 @@ TEST_P(DeviceRomOn, OnlyModulesHaveInteractivePanels)
     }
     ASSERT_TRUE(MIDI_LCD_YAMAHA(lcd.type));
     ASSERT_TRUE(lcd.on);
+    if (device == &mu5_device || device == &mu10_device) {
+        EXPECT_EQ(lcd.type, device == &mu5_device ? MIDI_LCD_MU5 : MIDI_LCD_MU10);
+        EXPECT_EQ(Peak(0, Now()), 0);
+        if (device == &mu5_device) {
+            EXPECT_EQ(std::string((char *) lcd.ddram, 8), "GrandPno");
+            midi_lcd_set_controls(lcd.type, 1 << 3, 100); // VALUE +
+            midi_lcd_set_controls(lcd.type, 0, 100);
+            Advance(350000);
+            midi_lcd_get(&lcd);
+            EXPECT_EQ(std::string((char *) lcd.ddram, 8), "BritePno");
+
+            constexpr uint64_t octaves = (1u << 19) | (1u << 20), vol = 1u << 28;
+            const double start = Now();
+            midi_lcd_set_controls(lcd.type, vol, 100);
+            midi_lcd_set_controls(lcd.type, 0, 100);
+            Advance(350000);
+            EXPECT_GT(Peak(start, Now()), 200);
+            midi_lcd_set_controls(lcd.type, octaves, 100);
+            midi_lcd_set_controls(lcd.type, octaves | vol, 100);
+            midi_lcd_set_controls(lcd.type, octaves, 100);
+            Advance(350000);
+            midi_lcd_get(&lcd);
+            EXPECT_EQ(std::string((char *) lcd.ddram, 8), ":Volume ");
+            midi_lcd_set_controls(lcd.type, 0, 100);
+        } else {
+            EXPECT_EQ(lcd.led, 1);
+            Guest({ 0x90, 60, 100 });
+            Advance(30000);
+            midi_lcd_get(&lcd);
+            EXPECT_EQ(lcd.led, 0);
+            Advance(80000);
+            midi_lcd_get(&lcd);
+            EXPECT_EQ(lcd.led, 1);
+            Guest({ 0x80, 60, 0 });
+        }
+        ExpectANoteEnds(0);
+        EXPECT_EQ(error_count, 0) << last_error;
+        return;
+    }
     EXPECT_EQ(lcd.led, 1);
     EXPECT_EQ(std::string((char *) lcd.ddram + 9, 5), "Grand");
     EXPECT_EQ(lcd.ddram[18], '1');
@@ -1753,6 +1794,20 @@ TEST_P(DeviceRomOn, AfterALostNoteOffPedalReleaseAndControllerResetNoNoteSoundsO
     EXPECT_EQ(error_count, 0) << last_error;
 }
 
+TEST_F(DeviceRom, Mu5IgnoresLostXgAndGsResets)
+{
+    if (Versions(mu5_device).empty())
+        GTEST_SKIP() << "YAMAHA_ROM_DIR/mu5 has no complete firmware";
+    ASSERT_TRUE(StartWithRoms(mu5_device)) << last_error;
+    ASSERT_NO_FATAL_FAILURE(FillQueue());
+    Burst({ 0xf0, 0x43, 0x10, 0x4c, 0x00, 0x00, 0x7e, 0x00, 0xf7 });
+    EXPECT_FALSE(synth->lost);
+    Burst({ 0xf0, 0x41, 0x10, 0x42, 0x12, 0x40, 0x00, 0x7f, 0x00, 0x41, 0xf7 });
+    EXPECT_FALSE(synth->lost);
+    Burst({ 0xf0, 0x7e, 0x7f, 0x09, 0x01, 0xf7 });
+    EXPECT_TRUE(synth->lost);
+}
+
 // A reset is the only thing lost: the board gets its first byte and its end mark. The organ note is
 // held by the pedal alone, which the reset would have let go.
 TEST_P(DeviceRomOn, AfterALostResetNoNoteSoundsOn)
@@ -1764,7 +1819,10 @@ TEST_P(DeviceRomOn, AfterALostResetNoNoteSoundsOn)
         Burst({ 0xc0, 0x10, 0xb0, 0x40, 0x7f, 0x90, 0x3c, 0x62, 0x80, 0x3c, 0x40 });
         ASSERT_NO_FATAL_FAILURE(FillQueue(2));
         EXPECT_EQ(overflow_count, 0);
-        Burst({ 0xf0, 0x43, 0x10, 0x4c, 0x00, 0x00, 0x7e, 0x00 }); // XG System On
+        if (GetParam() == &mu5_device)
+            Burst({ 0xf0, 0x7e, 0x7f, 0x09, 0x01 }); // GM System On
+        else
+            Burst({ 0xf0, 0x43, 0x10, 0x4c, 0x00, 0x00, 0x7e, 0x00 }); // XG System On
         if (trailing)
             Burst({ 0x00, 0x00, 0x00, 0x00 });
         Burst({ 0xf7 });

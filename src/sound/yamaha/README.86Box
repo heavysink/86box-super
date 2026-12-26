@@ -1,10 +1,11 @@
-Yamaha DB50XG / DB60XG / MU50 / MU90 / MU100 / MU100R synthesizer core for 86Box.
+Yamaha DB50XG / DB60XG / MU5 / MU10 / MU50 / MU90 / MU100 / MU100R synthesizer core for 86Box.
 User and maintenance notes: doc/hardware/yamaha-xg.md
 
 mame/ holds files of MAME 0.289 (tag mame0289, https://github.com/mamedev/mame),
 BSD-3-Clause, see LICENSE. Each file names its copyright holders.
   mame/cpu/h8/    from src/devices/cpu/h8/    the files an H8/3002, an H8/3003 and an H8S/2655 need
   mame/sound/     from src/devices/sound/     swp00.cpp, swp00.h; swp30.cpp, swp30.h (see below)
+  mame/sound/     from src/devices/sound/     gew.cpp, gew.h, multipcm.cpp, multipcm.h (MU5, see below)
   mame/emu/       from src/emu/               attotime.cpp, attotime.h
   mame/video/     from src/devices/video/     hd44780.cpp, hd44780.h (the MU50's and MU90's LCD controller)
 
@@ -22,7 +23,18 @@ and the SWP30 take turns, in slices that end at every timer, and a slice that
 ends between two samples can move one of the CPU's writes to the chip by a
 sample. MAME has a timer there that the player lacks; which one was not found.
 
-Local changes to MAME's files. Every changed place is marked "86Box".
+Local changes to MAME's files. The GEW edits are listed here. Other changes are marked "86Box".
+- sound/gew.cpp, gew.h, multipcm.cpp and multipcm.h are from MAME
+  commit 5cf9567feaaae59bf7f11b3db9f7b64ab7220425
+  (src/devices/sound, Miguel Angel Horna). The MU5 uses a fixed clock and
+  byte reads. Omit save states, sample dumping and clock changes, use
+  std::make_unique for zeroed arrays and ignore writes to unused slots.
+  For fast playback, interpolate adjacent samples even when the step skips
+  samples. Level 0x7f is silent. Vibrato and tremolo use a 32-bit phase
+  and 12 fractional bits for their scale factors.
+  The MU5 board follows ymmu5.cpp by R. Belmont. The MU10 uses the DB
+  board with the MIDI port and external pins from ymmu10.cpp by R. Belmont
+  and Olivier Galibert.
 - video/hd44780.h: read-only display RAM, character RAM and display enable accessors for the MU panels.
 - sound/swp00.cpp, swp00.h: two fixes for notes that never fade or never end, one for the effects,
   compressed samples and vibrato.
@@ -109,11 +121,13 @@ compat/cpu/drcuml.h and drcumlsh.h stand in for MAME's recompiler, which the
 SWP30 sets up even when it is not used: nothing is compiled, and the chip runs
 its interpreter.
 
-board.* (the two daughterboards), mu50.* (the MU50, after MAME's ymmu50.cpp
+board.* (the two daughterboards and MU10), mu5.* (the MU5),
+mu50.* (the MU50, after MAME's ymmu50.cpp
 and mulcd.cpp), mu90.* (the MU90, after ymmu90.cpp), mu100.* (the MU100 and
 MU100R, after ymmu100.cpp, with both plug-in board slots empty), midi_serial.*,
 xg_core.h and yamaha_xg.* are the machines, their MIDI input and the interface
-86Box uses. The MU90's right side is the SWP30's third output, not the second
+86Box uses. The MU5 output is converted to 44.1 kHz with four-point cubic
+interpolation. The MU90's right side is the SWP30's third output, not the second
 as in MAME's driver, where the right side is silent (yamaha_xg.cpp, m_right).
 The MU100's is the second, as in MAME.
 

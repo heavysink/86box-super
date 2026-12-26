@@ -10,7 +10,7 @@
 #include "yamaha_xg.h"
 
 #include "board.h"
-#include "mu50.h"
+#include "mu5.h"
 #include "mu90.h"
 #include "mu100.h"
 #include "midi_serial.h"
@@ -27,7 +27,9 @@ public:
 
 	running_machine &machine() { return m_machine; }
 	h8h_device &cpu() { return *m_cpu; }
-	swp00_device &swp00() { return *m_swp00; } // the daughterboards and the MU50 only
+	swp00_device &swp00() { return *m_swp00; } // the daughterboards, MU10 and MU50 only
+	mu5_board_device *mu5() { return m_mu5; }
+	xg_board_device *board() { return m_board; }
 	mu50_board_device *mu50() { return m_mu50; } // null for the other models
 	mu90_board_device *mu90() { return m_mu90; } // null for the other models
 	mu100_board_device *mu100() { return m_mu100; } // the MU100 or MU100R; null for the other models
@@ -41,6 +43,7 @@ private:
 	running_machine m_machine;
 	machine_config m_config;
 	xg_board_device *m_board = nullptr;
+	mu5_board_device *m_mu5 = nullptr;
 	mu50_board_device *m_mu50 = nullptr;
 	mu90_board_device *m_mu90 = nullptr;
 	mu100_board_device *m_mu100 = nullptr;
@@ -54,6 +57,7 @@ private:
 struct xg_synth::impl {
 	impl(xg_model model, const xg_rom_images &roms, int version) : core(model, roms, 7, version) {}
 	xg_core core;
+	s16 history[2][4] {}; // MU5 interpolation across host blocks
 	u64 next_sample = 0; // the first sample the host has not had yet
 	std::string error;
 };

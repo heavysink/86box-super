@@ -33,6 +33,16 @@ struct rom_set {
 #define DB_WAVES { "xq730b0.ic9", 0x200000, WAVE_SHA1 }, { "xq731b0.ic10", 0x200000, WAVE_SHA2 }
 #define MU50_WAVES { "xq057c0.ic18", 0x200000, WAVE_SHA1 }, { "xq058c0.ic19", 0x200000, WAVE_SHA2 }
 
+constexpr rom_set mu5_sets[] = {
+	{ "", { { "yamaha_mu5_program_xq201a0.bin", 0x20000, "1894287d97d5e4250d4e7cf7381d684728aa52668e85a57e77bfd94a834ab8a1" },
+	        { "yamaha_mu5_waverom_xp50280-801.bin", 0x200000, "b1f3ae7434d73eb8e15747ed518cb1a539e112f68e1cf21981141d5269f0e9d7" } } },
+};
+
+constexpr rom_set mu10_sets[] = {
+	{ "", { { "xs289a0.ic07", 0x80000, "e02a5b068e44cf4d50726986a9cddfd7e5f0955f79ed89a707536cbb1a5a513d" },
+	        { "xr709a0.ic11", 0x400000, "9756a9371d3c057b6fd7e1d6716c5e31fac9515356d056ab1ce651306a53ace9" } } },
+};
+
 constexpr rom_set db50xg_sets[] = {
 	{ "", { { "xr253a0.ic7", 0x80000, "a0eec6fe782f8b2e8e4278f1f6b1ea81ec67dcde6018df732cb6f0e238804c61" }, DB_WAVES } },
 };
@@ -80,6 +90,8 @@ constexpr rom_set mu100_sets[] = {
 std::span<const rom_set> sets_of(xg_model model)
 {
 	switch (model) {
+	case xg_model::mu5:    return mu5_sets;
+	case xg_model::mu10:   return mu10_sets;
 	case xg_model::db60xg: return db60xg_sets;
 	case xg_model::mu100:
 	case xg_model::mu100r: return mu100_sets; // the same unit in another case
@@ -92,6 +104,8 @@ std::span<const rom_set> sets_of(xg_model model)
 const char *name_of(xg_model model)
 {
 	switch (model) {
+	case xg_model::mu5:    return "MU5";
+	case xg_model::mu10:   return "MU10";
 	case xg_model::db60xg: return "DB60XG";
 	case xg_model::mu50:   return "MU50";
 	case xg_model::mu90:   return "MU90";
@@ -106,6 +120,7 @@ bool is_file(const std::vector<u8> &image, const xg_rom_file &file)
 	return image.size() == file.size && sha256_hex(image) == file.sha256;
 }
 
+// The MU5 first accepts notes around 3.25 s and gets 4 s. The MU10 accepts them by 0.75 s.
 // The daughterboards have set up their sound chip 1.5 s after power-on:
 // samples 0 to 66150 cover that time. The MU50 resets its settings when its
 // battery RAM is empty and shows a welcome; a note sent 7.45 s after power-on
@@ -115,6 +130,7 @@ bool is_file(const std::vector<u8> &image, const xg_rom_file &file)
 constexpr u64 startup_samples(xg_model model)
 {
 	switch (model) {
+	case xg_model::mu5:    return 4 * 44100 + 1;
 	case xg_model::mu50:   return 8 * 44100 + 1;
 	case xg_model::mu90:   return 198451;
 	case xg_model::mu100:
@@ -122,6 +138,20 @@ constexpr u64 startup_samples(xg_model model)
 	default:               return 66151;
 	}
 }
+
+// Catmull-Rom between the middle samples. A peak can overshoot full scale.
+constexpr s16 cubic_sample(const s16 (&h)[4], double t)
+{
+	const int a = h[2] - h[0];
+	const int b = 2 * h[0] - 5 * h[1] + 4 * h[2] - h[3];
+	const int c = 3 * (h[1] - h[2]) + h[3] - h[0];
+	const double sample = h[1] + 0.5 * t * (a + t * (b + t * c));
+	return s16(std::clamp(sample, -32768.0, 32767.0));
+}
+
+static_assert(cubic_sample({ -1000, 1000, 1000, -1000 }, 0.5) == 1250);
+static_assert(cubic_sample({ 0, 32767, 32767, 0 }, 0.5) == 32767);
+static_assert(cubic_sample({ 0, -32768, -32768, 0 }, 0.5) == -32768);
 
 // The moment the stream has rendered samples 0 to index: index / 44100 s,
 // rounded up to a whole attosecond (rounded down, it would be one sample short).
@@ -163,15 +193,34 @@ void xg_check_roms(xg_model model, const std::vector<std::vector<std::uint8_t>> 
 
 xg_core::xg_core(xg_model model, const xg_rom_images &roms, int fixes, int version) :
 	m_config(m_machine),
-	m_midi(m_machine, [this](int state) { m_mu100 ? m_mu100->midi_rx(state) : m_mu90 ? m_mu90->midi_rx(state) : m_mu50 ? m_mu50->midi_rx(state) : m_board->midi_rx(state); })
+	m_midi(m_machine, [this, model](int state) {
+		// The daughterboards receive on SCI0, all MU modules on SCI1.
+		if (model == xg_model::db50xg || model == xg_model::db60xg)
+			m_cpu->sci_rx_w<0>(state);
+		else
+			m_cpu->sci_rx_w<1>(state);
+	})
 {
 	xg_check_roms(model, roms, version);
 
-	// The CPU reads big-endian words; the dump has each word byte-swapped.
+	// The CPU reads big-endian words; only the MU5 dump is already in that order.
 	std::vector<u8> code = roms[0];
-	for (std::size_t i = 0; i + 1 < code.size(); i += 2)
-		std::swap(code[i], code[i + 1]);
+	if (model != xg_model::mu5)
+		for (std::size_t i = 0; i + 1 < code.size(); i += 2)
+			std::swap(code[i], code[i + 1]);
 	m_machine.add_region(":cpu", std::move(code));
+
+	if (model == xg_model::mu5) {
+		m_machine.add_region(":pcm", roms[1]);
+		m_machine.add_region(":lcd:cgrom", std::vector<u8>(0x1000));
+		m_mu5 = &MU5_BOARD(m_config, "board");
+		m_cpu = &*m_mu5->cpu;
+		m_machine.start();
+		m_stream = m_mu5->pcm->stream();
+		m_machine.reset();
+		m_midi.reset();
+		return;
+	}
 
 	const bool mu100 = model == xg_model::mu100 || model == xg_model::mu100r;
 	if (model == xg_model::mu90 || mu100) {
@@ -212,7 +261,8 @@ xg_core::xg_core(xg_model model, const xg_rom_images &roms, int fixes, int versi
 	}
 
 	std::vector<u8> wave = roms[1];
-	wave.insert(wave.end(), roms[2].begin(), roms[2].end());
+	if (model != xg_model::mu10)
+		wave.insert(wave.end(), roms[2].begin(), roms[2].end());
 	m_machine.add_region(":swp00", std::move(wave));
 
 	if (model == xg_model::mu50) {
@@ -223,6 +273,8 @@ xg_core::xg_core(xg_model model, const xg_rom_images &roms, int fixes, int versi
 		m_swp00 = &m_mu50->swp00();
 	} else {
 		m_board = &XG_BOARD(m_config, "board");
+		if (model == xg_model::mu10)
+			m_board->set_mu10();
 		m_cpu = &m_board->cpu();
 		m_swp00 = &m_board->swp00();
 	}
@@ -279,9 +331,36 @@ void xg_synth::render(std::int16_t *stereo, std::size_t frames)
 		try {
 			s.core.machine().run_until(rendered_through(s.next_sample + frames - 1));
 			s.core.stream().update();
-			if (std::size_t(s.core.stream().pending()) != frames)
-				throw emu_fatalerror("the sound stream is out of step");
-			s.core.take(stereo);
+			auto &out = s.core.stream();
+			if (s.core.mu5()) {
+				// MultiPCM runs at 9.4 MHz / 224. Delay two samples for causal Catmull-Rom interpolation.
+				u64 phase = ((s.next_sample - 1) % SAMPLE_RATE) * out.sample_rate() % SAMPLE_RATE;
+				int source = 0;
+				for (std::size_t i = 0; i < frames; ++i) {
+					phase += out.sample_rate();
+					if (phase >= SAMPLE_RATE) {
+						phase -= SAMPLE_RATE;
+						if (source >= out.pending())
+							throw emu_fatalerror("missing MU5 sample");
+						for (int ch = 0; ch < 2; ++ch) {
+							auto &h = s.history[ch];
+							h[0] = h[1];
+							h[1] = h[2];
+							h[2] = h[3];
+							h[3] = s16(out.output(ch)[source] * 32768);
+						}
+						++source;
+					}
+					const double t = double(phase) / SAMPLE_RATE;
+					for (int ch = 0; ch < 2; ++ch)
+						stereo[i * 2 + ch] = cubic_sample(s.history[ch], t);
+				}
+				out.consume();
+			} else {
+				if (std::size_t(out.pending()) != frames)
+					throw emu_fatalerror("the sound stream is out of step");
+				s.core.take(stereo);
+			}
 			s.next_sample += frames;
 			return;
 		} catch (const std::exception &failure) {
@@ -297,11 +376,21 @@ const char *xg_synth::error() const
 	return m_impl->error.c_str();
 }
 
-bool xg_synth::panel(std::uint16_t buttons, std::uint8_t ddram[80], std::uint8_t cgram[64], int &leds)
+bool xg_synth::panel(std::uint64_t buttons, std::uint8_t ddram[80], std::uint8_t cgram[64], int &leds)
 {
 	auto &core = m_impl->core;
 	mu50_lcd_device *lcd;
-	if (auto *board = core.mu50()) {
+	if (auto *board = core.board(); board && board->mu10()) {
+		leds = board->led();
+		std::fill_n(ddram, 80, 0);
+		std::fill_n(cgram, 64, 0);
+		return true;
+	}
+	if (auto *board = core.mu5()) {
+		board->buttons = buttons;
+		leds = 0;
+		lcd = &*board->lcd;
+	} else if (auto *board = core.mu50()) {
 		// Each MU50 row has five switches on bits 2..6. There is no EQ key.
 		const auto key = [buttons](int bit, int column) { return BIT(buttons, bit) << column; };
 		board->set_buttons(0, key(7, 2) | key(6, 3) | key(5, 4) | key(4, 5) | key(3, 6));

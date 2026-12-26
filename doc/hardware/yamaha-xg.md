@@ -1,4 +1,4 @@
-# Yamaha DB50XG, DB60XG, MU50, MU90, MU100 and MU100R
+# Yamaha DB50XG, DB60XG, MU5, MU10, MU50, MU90, MU100 and MU100R
 
 The DB50XG and DB60XG are wavetable daughterboards for the Wave Blaster header
 of a sound card. 86Box runs each board's own firmware on an emulated H8/3002
@@ -44,6 +44,39 @@ device restarts and shares it with Sound Canvas gain knobs. The power switch and
 inputs are decorative. The LCD uses an approximate character font and
 segment layout. The LCD omits the MIC, LINE and BANK/PGM# legends.
 Neither daughterboard has a panel.
+
+## MU5 and MU10
+
+Select **Yamaha → Configure → Synthesizer / sound module** and scan the
+folder containing the extracted files. For the default location, use
+these folders under `roms/sound/yamaha/`. Each pair is checked by SHA-256.
+
+| Folder | Program | Wave data |
+| --- | --- | --- |
+| `mu5/` | `yamaha_mu5_program_xq201a0.bin` | `yamaha_mu5_waverom_xp50280-801.bin` |
+| `mu10/` | `xs289a0.ic07` | `xr709a0.ic11` |
+
+Open **Tools → Sound → Show MIDI synthesizer panel** for either module.
+
+- **MU5** runs its General MIDI firmware on an H8/3002 with a YMW-258-F
+  (MultiPCM). The panel shows the eight-character name, part, signed value,
+  pan, octave and level meters from LCD memory. Use brackets for PART, minus and plus for
+  VALUE, Up and Down for octave, M for mute and Backspace for exit.
+  The 25 keys marked with digits and functions play notes by default.
+  Hold both Up and Down or click **OCT HOLD** before using a printed
+  function such as VOL or entering digits and pressing Return. Click
+  **OCT HOLD** again to play notes. Leaving the panel releases both keys.
+  The layout is approximate. The display uses the existing character controller in
+  place of the LC7985.
+- **MU10** uses the H8/3002 and SWP00 with a single wave ROM. Like the
+  hardware, it has no LCD. The POWER light stays on and briefly goes
+  dark when a note arrives.
+- Start with the volume low when switching to the MU5. In tests it played
+  about 10 dB louder than the other modules. Loud passages can clip inside
+  the emulated chip before the volume knob takes effect. The output level
+  has not been calibrated against a physical MU5.
+- Both panels control output volume. Analog inputs, MIDI output from the
+  modules and persistent battery RAM are unsupported.
 
 ## MU50
 
@@ -310,9 +343,9 @@ boards' files have the same sizes, so only the checksum can refuse a DB60XG
 program under the DB50XG's name. After putting the files right, use
 **Tools → Sound → MIDI output device → Restart device**.
 
-Use the program ROM as it was dumped. Each of its 16-bit words has its two
-bytes swapped, and the loader swaps them back. ROM images are not distributed
-with the code.
+Use the program ROM as dumped. The loader reads the MU5 program directly
+and swaps the bytes of each 16-bit word for all other models. ROM images
+are not distributed with the code.
 
 ## Behaviour
 
@@ -350,11 +383,12 @@ with the code.
   86Box sends All Sound Off to all 16 channels, between two of the guest's
   messages. All Sound Off ends the sound also while a pedal holds it, which
   All Notes Off does not. Losing all or part of a reset also triggers All
-  Sound Off. All six models accept GM System On, GS Reset, XG System On and
-  XG All Parameter Reset, even with trailing data. The MU90, MU100 and
+  Sound Off. All eight models accept GM System On. The seven XG models also
+  accept GS Reset, XG System On and XG All Parameter Reset, even with
+  trailing data. The MU90, MU100 and
   MU100R also reset on GS System Mode Set. On the MU100 and MU100R, a Voice Map
   change ends notes whether sent as a parameter change or a bulk dump.
-  The DB50XG, DB60XG and MU50 accept XG resets in bulk dumps. Losing any
+  The DB50XG, DB60XG, MU10 and MU50 accept XG resets in bulk dumps. Losing any
   of these messages triggers recovery only on models where the message
   would have ended the notes.
 - **That silence comes before anything new.** It needs 80 bytes of room, and
@@ -390,7 +424,7 @@ with the code.
 In MAME 0.289, notes on these boards can hold their level when they should
 fade, and can play on after the key is released. There are two causes. Both
 are fixed in `mame/sound/swp00.cpp`, and each SWP00 has its own switch for the
-fixes (`set_hang_fixes`). The DB50XG, DB60XG and MU50 enable both.
+fixes (`set_hang_fixes`). The DB50XG, DB60XG, MU10 and MU50 enable both.
 
 1. **A new target after the decay is done.** The chip's envelope has one decay
    stage. The firmware makes the later ones itself: when a voice has reached
@@ -429,7 +463,7 @@ no longer be compared with MAME's, and nobody has measured a real board.
 ## Effects, compressed samples and vibrato of the SWP00
 
 A third bit of the same switch corrects MAME's SWP00 in three more places. All
-three are enabled on the DB50XG, DB60XG and MU50:
+three are enabled on the DB50XG, DB60XG, MU10 and MU50:
 
 - **Effects.** The main reverb and chorus, and the variation's choruses,
   echoes, gate and early reflections, Auto Pan and Distortion work as the
@@ -493,7 +527,8 @@ these tests).
 | Tests | ROMs | What they check |
 | --- | --- | --- |
 | `YamahaPanel.*` in `sc55_panel_tests` | no | Model controls, gain after reopening, mode lamps, SELECT shortcuts, wheel wraparound, LCD meters, symbols and selection arrows |
-| `DeviceRomOn.OnlyModulesHaveInteractivePanels` | yes | The daughterboards have no panel. On each MU, PART and SELECT change the display, mode keys light the expected lamps and zero gain silences a note |
+| `DeviceRomOn.OnlyModulesHaveInteractivePanels` | yes | The daughterboards have no panel. The MU5 keyboard plays notes and selects functions with both OCT keys held. The MU10 POWER lamp flashes on a note. On the larger modules, PART and SELECT change the display, mode keys light the expected lamps and zero gain silences a note |
+| `MultiPcm.*` | no | MU5 sample interpolation above the recorded pitch, silence at level 7F, tremolo speed and mean pitch with vibrato |
 | `Swp00.*` | no | Each fix with it off, where the fault shows, and on: a release at every position within a sample, a quieter target after the decay, the next note's target left alone, an attack that never reads as dead. Two chips side by side keep their own setting |
 | `MidiSerial.*`, `Core.*` | no | The MIDI transmitter's bit times, and the stand-in core's timers and memory map |
 | `Device.*` | no | The 86Box device on a stand-in for the synthesizer: rendering up to each byte's time, host commands between messages, real-time bytes, a full queue, All Sound Off after a lost channel message (whole, once, and not after lost SysEx data), the hold pedal let go after it on every channel but those where the guest's last word was a press (a lost release, a lost controller reset and a lost SysEx all leave it up; running status; 86Box's own commands; a lost press not made up for), a guest that goes on at cable speed, with messages or clock bytes alone, not keeping the silence out and losing nothing once it is in, GM, GS and XG resets with and without trailing data, other SysEx messages with room for none, some and all of their bytes, GS System Mode Set, Voice Map and XG bulk resets on a full queue, leaving GS mode without triggering recovery, a port reset in the middle of a message, missing or wrong ROMs, a failed start that is not the ROMs' fault, a failed core, a restart, a restart 0, 5 and 9 ms into a sound block (also for a model with a render thread), the sound card's volume, the list of ROM files given to the settings |
@@ -501,14 +536,14 @@ these tests).
 | `Runs/Board.WithoutFixes*` | yes | With the fixes off, ten runs give the same samples as MAME 0.289: a 20 s song and four note patterns on each board |
 | `Runs/Board.WithFixes*`, `TwoBoards.*` | yes | Every note sounds and ends. The SWP00 fingerprints use the original hanging-note fixes alone to match the reviewed recordings. Two boards keep independent settings. |
 | `Synth.TheSwp00Models*`, `Synth.TheSwp30Models*` | yes | With the effects fixes enabled, compare main and variation Hall, check distortion levels and Auto Pan, and test variation output, Lo-Fi switching and insertion chorus on the applicable models. Compressed sounds swing around zero. |
-| `Synth.VibratoIs*`, `Synth.MainChorus*`, `Synth.PitchEnvelope*`, `Synth.EveryEffect*` | yes | All six models are checked for vibrato depth, symmetry and speed, chorus pitch range, and the timing and final pitch of multi-stage slides. A chord through every effect type gives the reviewed output on the DB50XG and MU90 |
-| `Synth.*` | yes | The core's interface: a live note, a held piano note that fades, all 61 drums of the standard kit ending, 3,000 bytes in a row each read by the firmware 320 to 360 µs after it was sent, any block size, wrong ROMs, a bounded queue, a contained fault |
+| `Synth.VibratoIs*`, `Synth.MainChorus*`, `Synth.PitchEnvelope*`, `Synth.EveryEffect*` | yes | All seven XG models are checked for vibrato depth, symmetry and speed, chorus pitch range, and the timing and final pitch of multi-stage slides. A chord through every effect type gives the reviewed output on the DB50XG and MU90 |
+| `Synth.*` | yes | The core's interface: a live note, a held piano note that fades, all 61 drums of the standard kit ending, 3,000 consecutive MIDI bytes read within 320–360 µs on both daughterboards and the MU10, and within 320–400 µs on the MU5, any block size, wrong ROMs, a bounded queue, a contained fault |
 | `RolandConfig.Yamaha*`, `RolandConfig.OkWaits*`, `RolandConfig.AFoundSet*`, `RolandConfig.AfterARefusedSet*`, `RolandConfig.ARepaired*`, `RolandRoms.FindsBoards*` | no | The settings, in `sc55_panel_tests` (`ctest -R '^Sc55Panel$'`): the dialog opens on the daughterboards, lists both boards, counts only Yamaha sets in a folder that also has Roland ones, keeps a saved board, takes a folder typed by hand, and once one board was found offers the other only with the manual options. **OK** is refused while a scan runs, at the first scan and at a later one, also after the choices are changed meanwhile. A found board whose program ROM has gone or become the other board's since the scan is refused, also with the other board whole in the same folder, and a folder given by hand is still taken. After such a refusal a scan that finds the set only in a subfolder, or not at all, leaves the model unchosen and **OK** off, also when the choices are shown again; the old folder does not come back as a manual one and no other board is chosen. The set can then be chosen where it was found, or the old folder by asking for the manual option. A set put back in place is chosen again by the scan, and a whole set that is only outside a new scan folder stays chosen as the saved folder. With `ROLAND_ROM_DIR` set, `RolandConfig.YamahaScanLeavesRolandImagesAlone` checks that a Yamaha scan of a folder with Munt and 88emu images reports the two boards only. The scan finds two boards that share their wave ROMs, in a folder each or in one folder, and not a board whose program ROM is the other board's |
 | `Runs/Board.*/mu50_*`, `Synth.*`, `DeviceRom.TheMu50*` | yes, in `mu50/` | The MU50: eight runs against MAME 0.289 (five on v1.06, the song on the other three versions) with the fixes off, the same runs ending in silence with them on, a live note after the 8 s start-up, a board's program and another version's program refused, a guest note on each firmware through the device, and another version's program under the chosen file name refused by the device. Each of these asks only for the files it needs, the two wave ROMs included, so a library with MAME's three versions runs all but the v1.06 runs and one without a wave ROM skips the MU50. `Device.TheMu50*` and `RolandConfig.YamahaModule*` need no ROMs: which firmware the device loads (the one the settings name, else the newest there, no other in place of a named one that is missing, and none for a name the model does not have), and the dialog listing the versions found and saving the choice. `RolandConfig.ManualDefault*` and `RolandConfig.ASavedFirmware*`: **Manual / default** saves no version even after another was looked at, a saved version whose program ROM has gone is shown as unavailable and cannot be accepted, a saved version name the model does not have gets the advice to choose and keeps it after a scan and after Enter, and a saved version outside the scan folder stays chosen and is still checked at **OK** |
 | `Runs/Board.*/mu90_*`, `Synth.TheSwp30Models*`, `Synth.TheMu90Hears*`, `Synth.*`, `*DeviceRomOnThread.*/mu90` | yes, in `mu90/` | The MU90: the test song and two note patterns give the output of 2026-12-25, with every note there and silence at the end (the comparison with MAME is skipped, see the MU90's section); a note panned hard left or right is on that side only; power-on, a GM, GS and XG reset and a reset in the middle of a chord leave silence, and the reverb works afterwards; a live note after the 4.5 s start-up; the same sound whatever the block sizes; three or wrongly ordered files and a wrong sine table refused; a new note heard after six seconds of notes at cable speed; and a guest note through the device on its own thread with no block left out |
 | `Runs/Board.*/mu100*`, `Synth.TheSwp30Models*`, `Synth.TheMu100sWaveRoms*`, `Synth.*`, `*DeviceRomOnThread.*/mu100*`, `Device.TheMu100R*`, `Core.WordAddressed*`, `RolandConfig.YamahaModelsWithSeveral*` | yes, in `mu100/`; the last three no | The MU100 and MU100R: the test song on each of the four firmware versions, a note pattern on v1.11 and the song on the MU100R give the output of 2026-12-25 with every note there and silence at the end; panned notes and resets as for the MU90; a live note after the 5.5 s start-up on both models; files in the wrong order, seven files and another version's program refused, and the MU100's files accepted for the MU100R; each of the three pairs of wave ROMs read at every address where the sound chip's bus repeats it; a guest note through each device on its own thread from one shared folder, with the newest firmware version that is there complete. Without ROMs: the MU100R loads the MU100's files from the MU100's folder, both are on a thread and take the firmware the settings name; the memory map's mirrored word-addressed ROM and its 8-bit registers on half a word; the settings save a firmware choice for exactly the models of which the core knows several versions |
 | `Device.TheMu90*`, `Device.AFailureOnTheMu90*` | no | The MU90's render thread on the stand-in: each byte reaches the synthesizer at the same sample as on the emulation thread and every block comes out in order, played by the emulation thread at the poll after the one that had it rendered; the sound card's mixer is used on the emulation thread only, also when a reset takes it away while the thread is inside a block; the device opens while the unit starts and keeps the guest's bytes until then; a thread more than ten blocks behind leaves the old blocks out, logs it once and loses no byte, and ten waiting blocks are all played; with more than 312 bytes waiting new notes are left out with their Note Offs, while programs, controllers, SysEx, clock bytes and the end of every playing note still go; during the start-up the ring takes twice what the unit's own queue holds without a loss, and past its 8,192 bytes it loses whole messages and the unit is then silenced once; a full queue in the unit delays bytes and loses none; a failure on the thread is reported once and the device closes; closing with blocks waiting or during the start-up; all four files are checked before a thread starts. The 40 device tests ran 30 times under ThreadSanitizer without a report, and all Yamaha tests pass under AddressSanitizer and UndefinedBehaviorSanitizer. The stand-in's ROM files are in memory: no test here needs room in `/tmp` |
-| `DeviceRom.*`, `Models/DeviceRomOn.*`, `Models/DeviceRomOnThread.*` | yes | The device on the real core: a guest note on both boards, a SysEx that changes the sound, All notes off from 86Box, also after a port reset inside a SysEx, a restart in the middle of a message, the other board's program refused. The last two are one test for each model, so `ctest -j` runs the models side by side, and a model that is not in the library is reported as skipped. On the MU90, MU100 and MU100R, 1,025 bytes sent while the unit starts up, ending in the Note Off of a held organ note, all arrive and the note ends; and after 14 s of fast forward through 100 notes a second, with at most two blocks in 24 rendered, the MIDI has not piled up, nothing old is played and a new note sounds at once. On all six models, with the hold pedals of two channels down, an organ note whose Note Off found no room in a full queue is silenced, and the next notes end after their own Note Offs on the channel whose pedal release was lost and on the one whose controller reset was lost. A note that the pedal alone holds is silenced when XG System On is the only thing lost, and also while the guest goes on for six seconds at cable speed without a gap. The three `Synth.*` tests that run on whichever models are there are skipped, not passed, when there is none |
+| `DeviceRom.*`, `Models/DeviceRomOn.*`, `Models/DeviceRomOnThread.*` | yes | The device on the real core: a guest note on both boards, a SysEx that changes the sound, All notes off from 86Box, also after a port reset inside a SysEx, a restart in the middle of a message, the other board's program refused. The last two are one test for each model, so `ctest -j` runs the models side by side, and a model that is not in the library is reported as skipped. On the MU90, MU100 and MU100R, 1,025 bytes sent while the unit starts up, ending in the Note Off of a held organ note, all arrive and the note ends; and after 14 s of fast forward through 100 notes a second, with at most two blocks in 24 rendered, the MIDI has not piled up, nothing old is played and a new note sounds at once. On all eight models, with the hold pedals of two channels down, an organ note whose Note Off found no room in a full queue is silenced, and the next notes end after their own Note Offs on the channel whose pedal release was lost and on the one whose controller reset was lost. A note that the pedal alone holds is silenced when the only lost message is GM System On for the MU5 or XG System On for the other models, and also while the guest goes on for six seconds at cable speed without a gap. The `Synth.*` tests that run on whichever models are there are skipped, not passed, when there is none |
 
 ## Checked in the running program
 

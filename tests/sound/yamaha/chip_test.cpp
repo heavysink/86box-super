@@ -1,12 +1,15 @@
 // license:BSD-3-Clause
-// Tests that need no ROMs: the stand-in core, the MIDI transmitter, and the
-// two SWP00 fixes for notes that never end. Each fix is checked with it off
-// (the bug shows) and on.
+// Tests that need no ROMs: the stand-in core, the MIDI transmitter, the MU5's
+// sound chip, and the two SWP00 fixes for notes that never end. Each of these
+// two is checked with it off (the bug shows) and on.
 #include <gtest/gtest.h>
+
+#include <cmath>
 
 #include "emu.h"
 
 #include "midi_serial.h"
+#include "sound/multipcm.h"
 #include "sound/swp00.h"
 
 namespace {
@@ -207,6 +210,103 @@ TEST(Swp00, AttackNeverLooksDeadAndNothingElseChanges)
 	ASSERT_EQ(plain.size(), fixed.size());
 	for (std::size_t i = 0; i < plain.size(); i++)
 		EXPECT_EQ(fixed[i], looks_dead(plain[i]) ? 0x37 : plain[i]) << "at step " << i;
+}
+
+// ---------------------------------------------------------------- MultiPCM
+
+const double turn_per_sample = 2 * std::acos(-1.0) / 64;
+
+// The MU5's sound chip plays one recording, a sine wave of 64 samples in a loop: octave 1 is its own speed.
+std::vector<sample_t> multipcm_note(double seconds, int octave, int pitch, int level, int vibrato = 0, int tremolo = 0, u8 loop = 0)
+{
+	std::vector<u8> rom(0x10000);
+	const u8 header[] = { 0x00, 0x10, 0x00, 0x00, loop, 0xff, 0xc0, 0x00, 0xf0, 0x00, 0x0f, 0x00 }; // 8 bits, starts at 0x1000, ends at 64, held
+	std::copy(std::begin(header), std::end(header), rom.begin());
+	for (int i = 0; i < 64; i++)
+		rom[0x1000 + i] = u8(s8(std::lround(120 * std::sin(turn_per_sample * i))));
+
+	running_machine machine;
+	machine_config config(machine);
+	machine.add_region(":", std::move(rom)); // the chip is the whole machine here
+	multipcm_device &pcm = MULTIPCM(config, "pcm", 9'400'000);
+	machine.start();
+	machine.reset();
+	pcm.write(1, 0); // voice 0
+	for (const auto &[reg, data] : { std::pair { 0, 0 }, { 5, level << 1 | 1 }, { 2, (pitch & 63) << 2 }, { 3, octave << 4 | pitch >> 6 }, { 1, 0 }, { 6, vibrato }, { 10, tremolo }, { 4, 0x80 } }) {
+		pcm.write(2, reg);
+		pcm.write(0, data);
+	}
+	machine.run_until(attotime::from_double(seconds));
+	sound_stream &out = *pcm.stream();
+	out.update();
+	return { out.output(0), out.output(0) + out.pending() };
+}
+
+constexpr double MULTIPCM_RATE = 9'400'000 / 224.0;
+constexpr double MULTIPCM_SPEEDS[] = { 0.168, 2.019, 3.196, 4.206, 5.215, 5.888, 6.224, 7.066 }; // of vibrato and tremolo, in hertz
+
+// What is not the sine must be small. MAME mixed the wrong neighbours in every note faster than its recording.
+TEST(MultiPcm, ANoteFasterThanItsRecordingIsAsCleanAsASlowerOne)
+{
+	for (const auto &[octave, pitch] : { std::pair { 0, 512 }, { 1, 0 }, { 1, 300 }, { 1, 1000 }, { 2, 700 } }) {
+		const std::vector<sample_t> wave = multipcm_note(0.2, octave, pitch, 0);
+		const double turn = turn_per_sample * std::exp2(octave - 1) * (1 + pitch / 1024.0);
+		double all = 0, noise = 0;
+		for (int i = 1000; i < 3000; i++) {
+			const double rest = wave.at(i - 1) + wave.at(i + 1) - 2 * std::cos(turn) * wave[i]; // 0 in a pure sine
+			all += wave[i] * wave[i];
+			noise += rest * rest;
+		}
+		EXPECT_GT(all, 1.0);
+		EXPECT_LT(std::sqrt(noise / all), 0.02) << "octave " << octave << ", pitch " << pitch;
+	}
+}
+
+// At four samples per step, a two-sample loop must stay on the last two (negative) samples.
+TEST(MultiPcm, OneStepCanCrossTheLoopTwice)
+{
+	const auto wave = multipcm_note(0.1, 3, 0, 0, 0, 0, 62);
+	ASSERT_GT(wave.size(), 1000u);
+	EXPECT_LT(*std::max_element(wave.begin() + 1000, wave.end()), 0);
+}
+
+// The MU5 sets the lowest level for volume 0 and lets the note go on.
+TEST(MultiPcm, TheLowestLevelIsSilence)
+{
+	const auto loudest = [](const std::vector<sample_t> &wave) { return *std::max_element(wave.begin(), wave.end()); };
+	EXPECT_GT(loudest(multipcm_note(0.1, 1, 0, 0x7e)), 0);
+	EXPECT_EQ(loudest(multipcm_note(0.1, 1, 0, 0x7f)), 0);
+}
+
+// Ten and a half swings after the start the tremolo is loudest, after eleven quietest. MAME was up to 20 % slow,
+// and the slowest speed stood still.
+TEST(MultiPcm, TremoloKeepsItsSpeed)
+{
+	for (int speed = 0; speed < 8; speed++) {
+		const double swing = MULTIPCM_RATE / MULTIPCM_SPEEDS[speed]; // in samples
+		const std::vector<sample_t> wave = multipcm_note(11.1 / MULTIPCM_SPEEDS[speed], 1, 0, 0, speed << 3, 7);
+		ASSERT_GT(wave.size(), std::size_t(11 * swing) + 32);
+		const auto loud = [&](double swings) {
+			const auto from = wave.begin() + int(swings * swing) - 32;
+			return *std::max_element(from, from + 64);
+		};
+		EXPECT_GT(loud(10.5), 0.8) << "speed " << speed;
+		EXPECT_LT(loud(11), 0.08) << "speed " << speed;
+	}
+}
+
+// Vibrato goes as far up as down: a hundred swings leave the mean pitch where it was. In MAME it was 3 cents low.
+TEST(MultiPcm, VibratoKeepsTheMeanPitch)
+{
+	const int samples = int(100 / MULTIPCM_SPEEDS[7] * MULTIPCM_RATE);
+	for (int depth = 1; depth < 8; depth++) {
+		const std::vector<sample_t> wave = multipcm_note(100.5 / MULTIPCM_SPEEDS[7], 1, 0, 0, 7 << 3 | depth);
+		ASSERT_GT(wave.size(), std::size_t(samples));
+		int cycles = 0;
+		for (int i = 1; i <= samples; i++)
+			cycles += wave.at(i - 1) < 0 && wave[i] >= 0;
+		EXPECT_NEAR(cycles, samples / 64, 5) << "depth " << depth; // 5 of 9279 are 1 cent
+	}
 }
 
 // ---------------------------------------------------------------- MIDI input

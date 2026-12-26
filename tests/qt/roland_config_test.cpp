@@ -709,7 +709,8 @@ TEST(RolandConfig, YamahaModuleOffersEachFirmwareFoundAndSavesTheChoice)
 // not. The dialog has its own list of them, which must agree with the core's.
 TEST(RolandConfig, YamahaModelsWithSeveralFirmwareVersionsSaveTheirChoice)
 {
-    const std::pair<const char *, xg_model> models[] = { { "db50xg", xg_model::db50xg }, { "db60xg", xg_model::db60xg }, { "mu50", xg_model::mu50 },
+    const std::pair<const char *, xg_model> models[] = { { "db50xg", xg_model::db50xg }, { "db60xg", xg_model::db60xg }, { "mu5", xg_model::mu5 }, { "mu10", xg_model::mu10 },
+                                                         { "mu50", xg_model::mu50 },
                                                          { "mu90", xg_model::mu90 }, { "mu100", xg_model::mu100 }, { "mu100r", xg_model::mu100r } };
     for (const auto &[name, model] : models) {
         EXPECT_EQ(RolandRoms::Match { name }.revisionPicksFiles(), xg_versions(model) > 1) << name;

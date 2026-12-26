@@ -1,5 +1,5 @@
 /*
- * Yamaha DB50XG, DB60XG, MU50, MU90, MU100 and MU100R MIDI outputs. The synthesizer core in yamaha/ runs
+ * Yamaha DB50XG, DB60XG, MU5, MU10, MU50, MU90, MU100 and MU100R MIDI outputs. The synthesizer core in yamaha/ runs
  * the boards' own firmware (BSD-3-Clause, from MAME; see yamaha/README.86Box).
  */
 #include <algorithm>
@@ -207,6 +207,8 @@ yamaha_is_reset()
     const uint8_t *s = synth->sysex;
     if (synth->sysex_len >= 4 && s[0] == 0x7e)
         return s[2] == 0x09 && s[3] == 0x01; /* GM System On */
+    if (synth->device == &mu5_device)
+        return false; // The GM-only MU5 ignores GS and XG resets.
     if (synth->sysex_len >= 9 && s[0] == 0x41 && s[2] == 0x42 && s[3] == 0x12 && !s[5] && s[6] == 0x7f)
         return (s[4] == 0x40 && !s[7]) || (!s[4] && yamaha_uses_swp30(synth->device)); /* GS Reset or System Mode Set */
     if (synth->sysex_len < 7 || s[0] != 0x43)
@@ -676,6 +678,8 @@ yamaha_init(const device_t *device)
         midi->reset      = yamaha_reset;
         midi->poll       = yamaha_poll;
         switch (static_cast<xg_model>(device->local)) {
+            case xg_model::mu5:    dev->panel = MIDI_LCD_MU5; break;
+            case xg_model::mu10:   dev->panel = MIDI_LCD_MU10; break;
             case xg_model::mu50:   dev->panel = MIDI_LCD_MU50; break;
             case xg_model::mu90:   dev->panel = MIDI_LCD_MU90; break;
             case xg_model::mu100:  dev->panel = MIDI_LCD_MU100; break;
@@ -733,6 +737,8 @@ yamaha_device(const char *name, const char *id, uintptr_t model)
 
 extern const device_t db50xg_device = yamaha_device("Yamaha DB50XG", "db50xg", (uintptr_t) xg_model::db50xg);
 extern const device_t db60xg_device = yamaha_device("Yamaha DB60XG", "db60xg", (uintptr_t) xg_model::db60xg);
+extern const device_t mu5_device    = yamaha_device("Yamaha MU5", "mu5", (uintptr_t) xg_model::mu5);
+extern const device_t mu10_device   = yamaha_device("Yamaha MU10", "mu10", (uintptr_t) xg_model::mu10);
 extern const device_t mu50_device   = yamaha_device("Yamaha MU50", "mu50", (uintptr_t) xg_model::mu50);
 extern const device_t mu90_device   = yamaha_device("Yamaha MU90", "mu90", (uintptr_t) xg_model::mu90);
 extern const device_t mu100_device  = yamaha_device("Yamaha MU100", "mu100", (uintptr_t) xg_model::mu100);
@@ -743,7 +749,7 @@ std::vector<RolandRomSet>
 yamaha_rom_sets()
 {
     std::vector<RolandRomSet> result;
-    for (const auto *device : { &db50xg_device, &db60xg_device, &mu50_device, &mu90_device, &mu100_device, &mu100r_device }) {
+    for (const auto *device : { &db50xg_device, &db60xg_device, &mu5_device, &mu10_device, &mu50_device, &mu90_device, &mu100_device, &mu100r_device }) {
         const auto model = static_cast<xg_model>(device->local);
         for (int version = 0; version < xg_versions(model); version++) {
             RolandRomSet set { device->internal_name, xg_version_name(model, version), {} };

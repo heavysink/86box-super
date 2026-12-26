@@ -21,6 +21,8 @@ const char *folder_of(xg_model model)
 {
 	switch (model) {
 	case xg_model::db60xg: return "db60xg";
+	case xg_model::mu5:    return "mu5";
+	case xg_model::mu10:   return "mu10";
 	case xg_model::mu50:   return "mu50";
 	case xg_model::mu90:   return "mu90";
 	case xg_model::mu100:
@@ -55,6 +57,10 @@ std::vector<int> installed(xg_model model)
 			versions.push_back(version);
 	return versions;
 }
+
+constexpr std::initializer_list<xg_model> serial_models = { xg_model::db50xg, xg_model::db60xg, xg_model::mu5, xg_model::mu10 };
+constexpr std::initializer_list<xg_model> swp00_models = { xg_model::db50xg, xg_model::db60xg, xg_model::mu10, xg_model::mu50 };
+constexpr std::initializer_list<xg_model> xg_models = { xg_model::db50xg, xg_model::db60xg, xg_model::mu10, xg_model::mu50, xg_model::mu90, xg_model::mu100, xg_model::mu100r };
 
 // Those of these models that are there. A test that finds none says that it was skipped: it must
 // not pass without having run on any.
@@ -119,6 +125,8 @@ struct run {
 };
 
 const run runs[] = {
+	// MU10 song compared with MAME 0.289. The fixed output is a regression baseline.
+	{ xg_model::mu10, "song", 33, 0x3c4a7b5bc3eb219a, 0x671b98124430ddc1 },
 	{ xg_model::db50xg, "song", 33, 0x1ac475bd2d3dea04, 0x6403efbf7fd3b901 },
 	{ xg_model::db60xg, "song", 33, 0x8b4cd53e4f7d5ee0, 0xe74c8eaffcbb68e2 },
 	{ xg_model::db50xg, "strings-long", 40, 0xc1d2f91cad814ec3, 0x25b8b8c21ed6f286, 1.0, 0.9 },
@@ -279,9 +287,50 @@ int peak(const std::vector<s16> &pcm)
 	return peak(pcm, 0, 1e9);
 }
 
+TEST_F(Synth, Mu5ResamplingIsIndependentOfBlockSize)
+{
+	if (!has_roms(xg_model::mu5))
+		GTEST_SKIP();
+	const auto roms = roms_of(xg_model::mu5);
+	xg_synth whole(xg_model::mu5, roms), split(xg_model::mu5, roms);
+	send(whole, { 0x90, 60, 100 });
+	send(split, { 0x90, 60, 100 });
+	const auto expected = render(whole, RATE);
+	ASSERT_GT(peak(expected), 200);
+	std::vector<s16> actual(2 * RATE);
+	for (int i = 0; i < RATE; i += 113)
+		split.render(actual.data() + i * 2, std::min(113, RATE - i));
+	EXPECT_STREQ(split.error(), "");
+	EXPECT_EQ(expected, actual);
+}
+
+// A pure C6 at 44.1 kHz has a relative second difference of 0.022. Held samples make it larger.
+TEST_F(Synth, Mu5ResamplingKeepsAToneSmooth)
+{
+	if (!has_roms(xg_model::mu5))
+		GTEST_SKIP();
+	xg_synth synth(xg_model::mu5, roms_of(xg_model::mu5));
+	send(synth, { 0xc0, 0x4f, 0x90, 84, 100 }); // ocarina
+	render(synth, RATE / 4);
+	const auto pcm = render(synth, RATE / 4);
+	for (int ch = 0; ch < 2; ++ch) {
+		SCOPED_TRACE(ch);
+		double energy = 0, bend = 0;
+		for (std::size_t i = 2 + ch; i + 2 < pcm.size(); i += 2) {
+			const double d = pcm[i - 2] - 2.0 * pcm[i] + pcm[i + 2];
+			energy += double(pcm[i]) * pcm[i];
+			bend += d * d;
+		}
+		ASSERT_GT(energy, 0);
+		const double roughness = std::sqrt(bend / energy);
+		EXPECT_GT(roughness, 0.015);
+		EXPECT_LT(roughness, 0.03);
+	}
+}
+
 TEST_F(Synth, PlaysAndReleasesALiveNote)
 {
-	const auto models = there({ xg_model::db50xg, xg_model::db60xg, xg_model::mu50, xg_model::mu90, xg_model::mu100, xg_model::mu100r });
+	const auto models = there({ xg_model::db50xg, xg_model::db60xg, xg_model::mu5, xg_model::mu10, xg_model::mu50, xg_model::mu90, xg_model::mu100, xg_model::mu100r });
 	if (models.empty())
 		GTEST_SKIP() << "YAMAHA_ROM_DIR has no complete set of any model";
 	for (xg_model model : models) {
@@ -490,7 +539,11 @@ TEST_F(Synth, TheSwp30ModelsInsertionChorusIsCleanOnBothSides)
 // and a drum that was released late rang on for good.
 TEST_F(Synth, AHeldPianoFadesAndEveryDrumEnds)
 {
-	for (xg_model model : { xg_model::db50xg, xg_model::db60xg }) {
+	const auto models = there(serial_models);
+	if (models.empty())
+		GTEST_SKIP();
+	for (xg_model model : models) {
+		SCOPED_TRACE(folder_of(model));
 		xg_synth synth(model, roms_of(model));
 		send(synth, { 0x90, 0x30, 0x64 }); // piano is the instrument after start-up
 		render(synth, RATE);
@@ -517,7 +570,7 @@ TEST_F(Synth, AHeldPianoFadesAndEveryDrumEnds)
 // lengths, set up in two places. MAME's main reverb took ten addresses from other delay lines.
 TEST_F(Synth, TheSwp00ModelsReverbIsTheirHallVariation)
 {
-	const auto models = there({ xg_model::db50xg, xg_model::db60xg, xg_model::mu50 });
+	const auto models = there(swp00_models);
 	if (models.empty())
 		GTEST_SKIP() << "YAMAHA_ROM_DIR has no SWP00 models";
 	for (xg_model model : models) {
@@ -547,7 +600,7 @@ TEST_F(Synth, TheSwp00ModelsReverbIsTheirHallVariation)
 // the first one's phase.
 TEST_F(Synth, TheSwp00ModelsDistortionIsHeardAndAutoPanMoves)
 {
-	const auto models = there({ xg_model::db50xg, xg_model::db60xg, xg_model::mu50 });
+	const auto models = there(swp00_models);
 	if (models.empty())
 		GTEST_SKIP() << "YAMAHA_ROM_DIR has no SWP00 models";
 	for (xg_model model : models) {
@@ -613,7 +666,7 @@ TEST_F(Synth, EveryEffectSoundsAsReviewed)
 // swung around a value far from zero, up to 61 % of its peak.
 TEST_F(Synth, TheSwp00ModelsCompressedSoundsStayCentred)
 {
-	const auto models = there({ xg_model::db50xg, xg_model::db60xg, xg_model::mu50 });
+	const auto models = there(swp00_models);
 	if (models.empty())
 		GTEST_SKIP() << "YAMAHA_ROM_DIR has no SWP00 models";
 	for (xg_model model : models) {
@@ -653,7 +706,7 @@ static std::pair<double, double> pitch_range(const std::vector<s16> &pcm, int ke
 // many times too deep on the SWP00's low notes, and on the SWP30 twice as deep and sharp.
 TEST_F(Synth, VibratoIsCentredAndAsDeepOnEveryKey)
 {
-	const auto models = there({ xg_model::db50xg, xg_model::db60xg, xg_model::mu50, xg_model::mu90, xg_model::mu100, xg_model::mu100r });
+	const auto models = there(xg_models);
 	if (models.empty())
 		GTEST_SKIP() << "YAMAHA_ROM_DIR has no complete set of any model";
 	for (xg_model model : models) {
@@ -676,7 +729,7 @@ TEST_F(Synth, VibratoIsCentredAndAsDeepOnEveryKey)
 // came out as 0.8 Hz. A sixth of a second holds a whole swing only of the fast one.
 TEST_F(Synth, VibratoIsAsFastOnEveryModel)
 {
-	const auto models = there({ xg_model::db50xg, xg_model::db60xg, xg_model::mu50, xg_model::mu90, xg_model::mu100, xg_model::mu100r });
+	const auto models = there(xg_models);
 	if (models.empty())
 		GTEST_SKIP() << "YAMAHA_ROM_DIR has no complete set of any model";
 	for (xg_model model : models) {
@@ -694,7 +747,7 @@ TEST_F(Synth, VibratoIsAsFastOnEveryModel)
 // SWP00 MAME moved it a quarter as far.
 TEST_F(Synth, MainChorusMovesAsFarOnEveryModel)
 {
-	const auto models = there({ xg_model::db50xg, xg_model::db60xg, xg_model::mu50, xg_model::mu90, xg_model::mu100, xg_model::mu100r });
+	const auto models = there(xg_models);
 	if (models.empty())
 		GTEST_SKIP() << "YAMAHA_ROM_DIR has no complete set of any model";
 	// variation as a system effect, which part 1's dry level needs; dry level 0; the chorus's speed, depth and feedback
@@ -715,7 +768,7 @@ TEST_F(Synth, MainChorusMovesAsFarOnEveryModel)
 // firmware of the SWP00 models moves the pitch itself, that of the SWP30 models leaves it to the chip, where MAME has nothing.
 TEST_F(Synth, PitchEnvelopeRisesAlikeOnEveryModel)
 {
-	const auto models = there({ xg_model::db50xg, xg_model::db60xg, xg_model::mu50, xg_model::mu90, xg_model::mu100, xg_model::mu100r });
+	const auto models = there(xg_models);
 	if (models.empty())
 		GTEST_SKIP() << "YAMAHA_ROM_DIR has no complete set of any model";
 	for (xg_model model : models) {
@@ -749,7 +802,7 @@ static std::vector<s16> fundamental(std::vector<s16> pcm, int key)
 // of the two layers of Chiff Lead 55 cents sharp, which beats against the other.
 TEST_F(Synth, PitchEnvelopeEndsOnTheNotesOwnPitch)
 {
-	const auto models = there({ xg_model::db50xg, xg_model::db60xg, xg_model::mu50, xg_model::mu90, xg_model::mu100, xg_model::mu100r });
+	const auto models = there(xg_models);
 	if (models.empty())
 		GTEST_SKIP() << "YAMAHA_ROM_DIR has no complete set of any model";
 	for (xg_model model : models) {
@@ -768,14 +821,25 @@ TEST_F(Synth, PitchEnvelopeEndsOnTheNotesOwnPitch)
 	}
 }
 
+// H8/300H MIDI receive register. The modules use the second serial port.
+offs_t midi_receive(xg_model model)
+{
+	return model == xg_model::mu5 || model == xg_model::mu10 ? 0xffffbd : 0xffffb5;
+}
+
 // The firmware must take every byte, also a long run without pauses. A tap on
-// the CPU's serial receive register (FFFFB5) sees what it reads.
+// the CPU's serial receive register sees what it reads.
 TEST_F(Synth, FirmwareReceivesEveryByteInOrder)
 {
-	for (xg_model model : { xg_model::db50xg, xg_model::db60xg }) {
+	const auto models = there(serial_models);
+	if (models.empty())
+		GTEST_SKIP();
+	for (xg_model model : models) {
+		const offs_t receive = midi_receive(model);
+		SCOPED_TRACE(folder_of(model));
 		xg_synth synth(model, roms_of(model));
 		std::vector<u8> received;
-		xg_synth_test_access::core(synth).cpu().space(AS_PROGRAM).set_read_tap(0xffffb5, 0xffffb5, [&](offs_t, u8 data) { received.push_back(data); });
+		xg_synth_test_access::core(synth).cpu().space(AS_PROGRAM).set_read_tap(receive, receive, [&](offs_t, u8 data) { received.push_back(data); });
 
 		std::vector<u8> sent = { 0xf0, 0x43, 0x10, 0x4c, 0x00, 0x00, 0x7e, 0x00, 0xf7 }; // XG reset
 		for (u8 byte : sent)
@@ -796,17 +860,23 @@ TEST_F(Synth, FirmwareReceivesEveryByteInOrder)
 // about a third of a millisecond later, however long the stream goes on.
 TEST_F(Synth, FirmwareHasEachPacedByteAThirdOfAMillisecondLater)
 {
-	for (xg_model model : { xg_model::db50xg, xg_model::db60xg }) {
+	const auto models = there(serial_models);
+	if (models.empty())
+		GTEST_SKIP();
+	for (xg_model model : models) {
+		const offs_t receive = midi_receive(model);
+		SCOPED_TRACE(folder_of(model));
 		xg_core core(model, roms_of(model));
+		const attotime start = attotime::from_msec(model == xg_model::mu5 ? 4000 : 1500);
+		core.machine().run_until(start); // at start-up it reads the empty register
 		std::vector<attotime> sends, reads;
 		std::vector<u8> sent, received;
-		core.cpu().space(AS_PROGRAM).set_read_tap(0xffffb5, 0xffffb5, [&](offs_t, u8 data) {
+		core.cpu().space(AS_PROGRAM).set_read_tap(receive, receive, [&](offs_t, u8 data) {
 			reads.push_back(core.machine().time());
 			received.push_back(data);
 		});
 
 		// 3000 bytes without a pause: notes going on and off on all 16 channels
-		const attotime start = attotime::from_msec(1500);
 		for (int i = 0; i < 3000; i++) {
 			core.machine().run_until(start + attotime::from_usec(320) * i);
 			const u8 byte = i % 3 == 0 ? 0x90 | ((i / 6) & 15) : i % 3 == 1 ? 48 + (i / 6) % 24 : ((i / 3) & 1 ? 0 : 100);
@@ -819,7 +889,7 @@ TEST_F(Synth, FirmwareHasEachPacedByteAThirdOfAMillisecondLater)
 		ASSERT_EQ(received, sent);
 		for (std::size_t i = 0; i < sent.size(); i++) {
 			const attotime delay = reads[i] - sends[i];
-			ASSERT_TRUE(delay >= attotime::from_usec(320) && delay <= attotime::from_usec(360)) << "byte " << i << ": " << delay.as_double() * 1e6 << " us";
+			ASSERT_TRUE(delay >= attotime::from_usec(320) && delay <= attotime::from_usec(model == xg_model::mu5 ? 400 : 360)) << "byte " << i << ": " << delay.as_double() * 1e6 << " us";
 		}
 	}
 }

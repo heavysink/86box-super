@@ -40,7 +40,7 @@ With either value of `SCC1`, build `io_conflict_tests` and `mpu401_config_tests`
 to check port registration order, remapping and standalone MPU preference
 migration. Run `ctest --test-dir build -R '^(io_conflict|mpu401_config)$' --output-on-failure`.
 
-# Yamaha DB50XG and DB60XG
+# Yamaha daughterboards and MU modules
 
 Build with `BUILD_TESTING=ON` and `YAMAHA=ON`, then run
 `ctest --test-dir build -R '^Yamaha\.' --output-on-failure`.
@@ -63,8 +63,12 @@ output against fingerprints of MAME 0.289's recordings, the note patterns
 that used to hang, a held piano and the drums, and the device on the real
 core.
 `Yamaha.H8TablesMatchTheirGenerator` needs Python 3 and is left out without it.
-The Yamaha entry of the settings is tested with the Roland dialog it shares:
-`sc55_panel_tests --gtest_filter='RolandConfig.Yamaha*:RolandRoms.FindsBoards*'`.
+Add `mu5/` and `mu10/` under `YAMAHA_ROM_DIR` with the two files for each
+listed in [the hardware notes](../doc/hardware/yamaha-xg.md). These tests
+check guest notes, stuck-note recovery, the MU5 LCD and VALUE switch, the
+MU10 POWER light and the MU5 output across different audio block sizes.
+The Yamaha panels and shared settings dialog can be tested without ROMs using
+`sc55_panel_tests --gtest_filter='YamahaPanel.*:RolandConfig.Yamaha*:RolandRoms.FindsBoards*'`.
 The tests that run the device on the ROMs are one for each model, so
 `ctest -j` runs the models side by side.
 See [Yamaha DB50XG and DB60XG](../doc/hardware/yamaha-xg.md) for the ROMs

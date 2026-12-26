@@ -216,7 +216,8 @@ Models::MidiOutBrand(int id)
         return RolandBrand;
 #endif
 #ifdef USE_YAMAHA
-    if (device == &db50xg_device || device == &db60xg_device || device == &mu50_device || device == &mu90_device
+    if (device == &db50xg_device || device == &db60xg_device || device == &mu5_device || device == &mu10_device
+        || device == &mu50_device || device == &mu90_device
         || device == &mu100_device || device == &mu100r_device)
         return YamahaBrand;
 #endif

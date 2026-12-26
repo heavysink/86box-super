@@ -30,3 +30,13 @@ void xg_board_device::device_reset()
 	// IRQ0 is active-low and wired to ground
 	m_cpu->set_input_line(0, ASSERT_LINE);
 }
+
+// MU10 wiring after MAME's ymmu10.cpp (R. Belmont, Olivier Galibert).
+void xg_board_device::set_mu10()
+{
+	m_mu10 = true;
+	m_cpu->read_adc<0>().set_constant(0x200); // battery
+	m_cpu->read_adc<7>().set_constant(0); // MIDI
+	m_cpu->read_portb().set_constant(8); // A/D unplugged
+	m_cpu->write_portb().set([this](u8 data) { m_led = !BIT(data, 0); });
+}

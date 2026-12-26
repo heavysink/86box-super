@@ -17,9 +17,6 @@ class mu90_board_device : public device_t {
 public:
 	mu90_board_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock = 0);
 
-	// MIDI IN A, one serial bit at a time (1 = idle)
-	void midi_rx(int state) { m_cpu->sci_rx_w<1>(state); }
-
 	h83002_device &cpu() { return *m_cpu; }
 	swp30_device &swp30() { return *m_swp30; }
 

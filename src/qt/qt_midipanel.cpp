@@ -22,6 +22,25 @@ struct Switch {
     int led = -1; // Matrix lamp bit, -1 for none, -2 for LCD power.
 };
 
+// The bit numbers match the P7/P8 switch rows on the MU90 and MU100.
+const Switch muSwitches[] = {
+    { "PLAY",      7, Qt::Key_P,           {},  0, 0 },
+    { "EDIT",      6, Qt::Key_E,           {},  0, 1 },
+    { "UTIL",      2, Qt::Key_U,           {},  0, 2 },
+    { "EFFECT",    1, Qt::Key_F,           {},  0, 3 },
+    { "MODE",      8, Qt::Key_M,           {},  0, 4 },
+    { "EQ",        9, Qt::Key_Q,           {},  0, 5 },
+    { "MUTE/SOLO", 5, Qt::Key_S,           {},  0 },
+    { "ENTER",     0, Qt::Key_Return,      {},  0 },
+    { "EXIT",     10, Qt::Key_Backspace,   {},  0 },
+    { "PART",      4, Qt::Key_BracketLeft, {}, -1 },
+    { "PART",      3, Qt::Key_BracketRight,{},  1 },
+    { "SELECT",   12, Qt::Key_Left,        {}, -1 },
+    { "SELECT",   11, Qt::Key_Right,       {},  1 },
+    { "VALUE",    14, Qt::Key_Minus,       {}, -1 },
+    { "VALUE",    13, Qt::Key_Equal,       {},  1 },
+};
+
 const Switch sc55Switches[] = {
     { "POWER",       0, Qt::Key_Q, {  38,  89, 58, 38 },  0, -2 },
     { "ALL",         6, Qt::Key_W, { 753,  56, 50, 50 },  0, 0 },
@@ -137,7 +156,8 @@ class MidiPanel::PanelButton final : public QAbstractButton {
 public:
     PanelButton(const Switch &sw, MidiPanel *parent)
         : QAbstractButton(parent), sw(sw), mt32(parent->type == MIDI_LCD_MT32_PANEL),
-          pro(MIDI_LCD_SC88_PANEL(parent->type) || parent->type == MIDI_LCD_SC88VL)
+          pro(MIDI_LCD_SC88_PANEL(parent->type) || parent->type == MIDI_LCD_SC88VL),
+          yamaha(MIDI_LCD_YAMAHA(parent->type))
     {
         setCaption(sw.label);
         setCursor(Qt::PointingHandCursor);
@@ -168,7 +188,7 @@ public:
     Switch sw;
 
 private:
-    const bool mt32, pro;
+    const bool mt32, pro, yamaha;
 
     void paintEvent(QPaintEvent *) override
     {
@@ -182,6 +202,19 @@ private:
                 p.setBrush(isDown() ? QColor(0, 0, 0, 90) : QColor(255, 255, 255, 20));
                 p.drawEllipse(face);
             }
+            return;
+        }
+        if (yamaha) {
+            const bool ivory = sw.led < 0;
+            QRadialGradient cap(face.center() - QPointF(3, 5), face.width() * .7);
+            cap.setColorAt(0, lit ? QColor("#fff983") : ivory ? QColor("#f4e6c3") : QColor("#888785"));
+            cap.setColorAt(0.76, lit ? QColor("#e4cd28") : ivory ? QColor("#ceb98e") : QColor("#535251"));
+            cap.setColorAt(1, QColor("#302f30"));
+            p.setPen(QPen(hasFocus() || underMouse() ? QColor("#ffbc66") : QColor("#141417"), 2));
+            p.setBrush(QColor("#111116"));
+            p.drawEllipse(face.translated(0, 2));
+            p.setBrush(cap);
+            p.drawEllipse(face.translated(0, isDown() ? 3 : 0));
             return;
         }
         const bool round = sw.rect.width() == sw.rect.height();
@@ -234,7 +267,7 @@ PanelDial::paintEvent(QPaintEvent *)
     p.setPen(QPen(hasFocus() ? QColor("#ffbf70") : QColor("#10131a"), 3));
     p.setBrush(knob);
     p.drawEllipse(QPoint(0, 0), 36, 36);
-    p.rotate(wrapping() ? 180 + value() * 3.6 : -150 + value() * 3);
+    p.rotate(wrapping() ? 180 + value() * 360.0 / (maximum() + 1) : -150 + value() * 3);
     if (wheel) {
         QRadialGradient recess(0, -21, 14);
         recess.setColorAt(0, QColor("#1d202b"));
@@ -252,6 +285,10 @@ QString
 MidiPanel::modelName() const
 {
     switch (type) {
+        case MIDI_LCD_MU50: return QStringLiteral("MU50");
+        case MIDI_LCD_MU90: return QStringLiteral("MU90");
+        case MIDI_LCD_MU100: return QStringLiteral("MU100");
+        case MIDI_LCD_MU100R: return QStringLiteral("MU100R");
         case MIDI_LCD_SC88VL: return QStringLiteral("SC-88VL");
         case MIDI_LCD_SK88PRO: return QStringLiteral("SK-88Pro");
         case MIDI_LCD_SC155: return QStringLiteral("SC-155");
@@ -281,6 +318,8 @@ MidiPanel::modelName() const
 QSize
 MidiPanel::sizeHint() const
 {
+    if (MIDI_LCD_YAMAHA(type))
+        return QSize(1240, type == MIDI_LCD_MU100R ? 156 : 246);
     if (type == MIDI_LCD_MV30)
         return QSize(1240, 900);
     if (type == MIDI_LCD_PROE || type == MIDI_LCD_SK88PRO)
@@ -312,7 +351,7 @@ MidiPanel::MidiPanel(QWidget *parent, const QImage &lcd, int type)
     connect(dial, &QDial::valueChanged, this, &MidiPanel::sendControls);
     auto addButton = [this](const Switch &sw) {
         auto *button = new PanelButton(sw, this);
-        if (this->type == MIDI_LCD_MT32_PANEL || MIDI_LCD_ENCODER(this->type))
+        if (this->type == MIDI_LCD_MT32_PANEL || MIDI_LCD_ENCODER(this->type) || MIDI_LCD_YAMAHA(this->type))
             button->installEventFilter(this);
         // The push switches occupy the knob centers, leaving the rims for dragging.
         if ((this->type == MIDI_LCD_SC8820 && sw.bit == 1) ||
@@ -328,6 +367,47 @@ MidiPanel::MidiPanel(QWidget *parent, const QImage &lcd, int type)
         connect(button, &QAbstractButton::pressed, this, &MidiPanel::sendControls);
         connect(button, &QAbstractButton::released, this, &MidiPanel::sendControls);
     };
+    if (MIDI_LCD_YAMAHA(type)) {
+        dial->installEventFilter(this);
+        const bool rack = type == MIDI_LCD_MU100R;
+        for (int i = 0; i < 15; ++i) {
+            Switch sw = muSwitches[i];
+            if (type == MIDI_LCD_MU50 && sw.led == 5)
+                continue;
+            const int row = i < 6 ? i / 2 : i < 9 ? i - 6 : (i - 9) / 2;
+            const int col = i < 6 ? i % 2 : i < 9 ? 2 : 3 + (i - 9) % 2;
+            const int x = (rack ? 777 : 927) + col * (rack ? 46 : 57) + (col >= 2 ? 18 : 0);
+            const int y = (rack ? 37 : 69) + row * (rack ? 46 : 57);
+            const int radius = rack ? 14 : col < 2 ? 16 : 20;
+            sw.rect = QRect(x - radius, y - radius, radius * 2, radius * 2);
+            addButton(sw);
+        }
+        if (rack) {
+            auto *wheel = new PanelDial(this);
+            wheel->wheel = true;
+            wheel->installEventFilter(this);
+            // A full turn must fit in the switch queue, two edges per detent.
+            constexpr int detents = 24;
+            wheel->setRange(0, detents - 1);
+            wheel->setWrapping(true);
+            wheel->setAccessibleName(tr("Value"));
+            wheel->setToolTip(wheel->accessibleName());
+            connect(wheel, &QDial::valueChanged, this, [this, last = 0](int value) mutable {
+                int delta = value - last;
+                last = value;
+                if (qAbs(delta) > detents / 2)
+                    delta += delta > 0 ? -detents : detents;
+                // shortcut: VALUE presses run at 5 steps/s, up to 32 queued, until the encoder is emulated.
+                auto *button = buttons[delta > 0 ? 14 : 13];
+                if (button->isDown())
+                    return;
+                for (int i = 0; i < qAbs(delta); ++i)
+                    button->click();
+            });
+            valueWheel = wheel;
+        }
+        return;
+    }
     if (MIDI_LCD_SIMPLE(type))
         return;
     if (encoder) {
@@ -660,6 +740,10 @@ MidiPanel::resizeEvent(QResizeEvent *)
         case MIDI_LCD_SK88PRO: knob = {20, 60, 87, 87}; break;
         default: break;
     }
+    if (MIDI_LCD_YAMAHA(type))
+        knob = type == MIDI_LCD_MU100R ? QRect(116, 54, 68, 68) : QRect(145, 153, 72, 72);
+    if (valueWheel)
+        valueWheel->setGeometry(scale.mapRect(QRect(1035, 28, 105, 105)));
     if (volume)
         volume->setGeometry(scale.mapRect(gain));
     dial->setGeometry(scale.mapRect(knob));
@@ -874,7 +958,9 @@ MidiPanel::paintEvent(QPaintEvent *)
     p.setRenderHint(QPainter::SmoothPixmapTransform);
     p.scale(width() / 1240.0, height() / double(sizeHint().height()));
 
-    if (type == MIDI_LCD_MT32_PANEL)
+    if (MIDI_LCD_YAMAHA(type))
+        paintMu(p);
+    else if (type == MIDI_LCD_MT32_PANEL)
         paintMt32(p);
     else if (MIDI_LCD_SIMPLE(type))
         paintSimple(p);
@@ -886,6 +972,98 @@ MidiPanel::paintEvent(QPaintEvent *)
         paintSc88(p);
     else
         paintSc55(p);
+}
+
+void
+MidiPanel::paintMu(QPainter &p) const
+{
+    const bool rack = type == MIDI_LCD_MU100R;
+    const QColor ink("#211f20"), pale("#f2eee4");
+    const int h = sizeHint().height();
+    QLinearGradient body(0, 0, 0, h);
+    body.setColorAt(0, QColor("#45454b"));
+    body.setColorAt(.05, QColor("#292932"));
+    body.setColorAt(.9, QColor("#1a1a20"));
+    body.setColorAt(1, QColor("#08090b"));
+    p.fillRect(0, 0, 1240, h, body);
+    auto text = [&](QRect rect, const QString &s, int size, QColor color) {
+        label(p, rect, s, size, false, color);
+    };
+    const QRect screen = rack ? QRect(381, 23, 322, 98) : QRect(297, 42, 525, 158);
+    if (rack) {
+        for (int x : {21, 1219})
+            for (int y : {24, 132})
+                jack(p, x, y, 10);
+        text({38, 9, 102, 28}, "YAMAHA", 21, pale);
+        text({145, 5, 115, 32}, modelName(), 27, QColor("#e68883"));
+        text({261, 10, 110, 24}, "TONE GENERATOR", 11, pale);
+        jack(p, 78, 87, 22);
+        text({42, 120, 72, 19}, "PHONES", 11, pale);
+        text({112, 120, 76, 19}, "VOLUME", 11, pale);
+        jack(p, 222, 87, 21);
+        jack(p, 273, 87, 21);
+        jack(p, 334, 87, 23);
+        text({190, 120, 176, 19}, "A/D INPUT  1   •   2     LEVEL", 11, pale);
+        text({1041, 6, 94, 20}, "VALUE", 12, pale);
+        p.fillRect(1156, 44, 39, 67, QColor("#08080a"));
+        p.fillRect(1160, 49, 31, 48, QColor("#34343a"));
+        text({1146, 118, 60, 19}, "POWER", 10, pale);
+    } else {
+        QLinearGradient trim(0, 12, 0, h);
+        trim.setColorAt(0, QColor("#ede1c3"));
+        trim.setColorAt(.55, QColor("#cbbc9d"));
+        trim.setColorAt(1, QColor("#a89677"));
+        p.setPen(QPen(QColor("#100f11"), 3));
+        p.setBrush(trim);
+        p.drawRoundedRect(QRect(251, 8, 771, 229), 10, 10);
+        text({17, 6, 154, 42}, "YAMAHA", 35, pale);
+        jack(p, 67, 96, 31);
+        jack(p, 67, 190, 23);
+        jack(p, 181, 96, 26);
+        text({88, 50, 76, 40}, "A/D\nINPUT", 15, pale);
+        text({22, 139, 90, 22}, "PHONES", 15, pale);
+        text({126, 139, 113, 22}, "POWER/VOL", 15, pale);
+        text({119, 220, 127, 16}, "PUSH ON/OFF", 10, pale);
+        if (type == MIDI_LCD_MU50) {
+            text({480, 9, 150, 32}, modelName(), 29, ink);
+            text({630, 16, 192, 19}, "TONE GENERATOR", 15, ink);
+        } else {
+            text({295, 9, 158, 32}, modelName(), 29, ink);
+            p.fillRect(461, 17, 361, 18, QColor("#982e37"));
+            text({464, 16, 196, 19}, "TONE GENERATOR", 15, pale);
+            for (int i = 0; i < 25; ++i)
+                p.fillRect(665 + i * 6, 23, 3, 5, QColor("#e2ba9f"));
+        }
+    }
+    const QColor print = rack ? pale : ink;
+    const char *legends[] = {"PART", "MIDI", "BANK/PGM#", "VOL", "EXP", "PAN", "REV", "CHO", "VAR", "KEY"};
+    const int centers[] = {50, 148, 244, 340, 400, 465, 536, 594, 652, 735};
+    for (int i = 0; i < 10; ++i) {
+        // A legend may be as wide as the gap to its nearer neighbour; label() squeezes the rest.
+        const int gap = qMin(i ? centers[i] - centers[i - 1] : 96, i < 9 ? centers[i + 1] - centers[i] : 96);
+        const int width = gap * screen.width() / 800 - 2;
+        text({screen.x() + centers[i] * screen.width() / 800 - width / 2, screen.bottom() + 3, width, rack ? 18 : 26},
+             legends[i], rack ? 9 : 14, print);
+    }
+    const int right = screen.right() + 4;
+    text({right, screen.y(), rack ? 48 : 65, 27}, "GENERAL\nMIDI", rack ? 9 : 12, print);
+    label(p, {right, screen.y() + 24, rack ? 48 : 65, 31}, "XG", rack ? 22 : 29, true, print);
+    const char *modes[] = {"XG", "TG300B", "C/M", "PERFORM"};
+    for (int i = 0; i < 4; ++i)
+        text({right, screen.y() + (151 + 24 * i) * screen.height() / 240 - 8, rack ? 48 : 65, 16},
+             modes[i], rack ? 9 : 12, print);
+    p.fillRect(screen.adjusted(-4, -4, 4, 4), QColor("#242327"));
+    p.drawImage(screen, display);
+    for (auto *button : buttons) {
+        const auto &sw = button->sw;
+        if (sw.arrow > 0)
+            continue;
+        const int width = sw.arrow ? (rack ? 84 : 104) : (rack ? 48 : 60);
+        const int x = sw.rect.center().x() + (sw.arrow ? (rack ? 23 : 29) : 0);
+        const QString name = sw.arrow ? QStringLiteral("−  %1  +").arg(sw.label) : QString::fromLatin1(sw.label);
+        text({x - width / 2, sw.rect.y() - (rack ? 16 : 19), width, rack ? 16 : 19},
+             name, rack ? 10 : 14, sw.led >= 0 ? print : pale);
+    }
 }
 
 void

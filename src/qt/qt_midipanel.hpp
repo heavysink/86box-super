@@ -33,6 +33,7 @@ protected:
 private:
     void sendControls();
     QRect sliderRect(int i) const;
+    void paintMu(QPainter &p) const;
     void paintMt32(QPainter &p) const;
     void paintSimple(QPainter &p) const;
     void paintModules(QPainter &p) const;
@@ -43,6 +44,7 @@ private:
     const QImage &display;
     QDial *dial;
     QDial *volume = nullptr;
+    QDial *valueWheel = nullptr;
     QList<QSlider *> sliders;
     int leds = 0;
     class PanelButton;

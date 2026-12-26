@@ -305,6 +305,14 @@ xg_synth::xg_synth(xg_model model, const std::vector<std::vector<std::uint8_t>> 
 }
 xg_synth::~xg_synth() = default;
 
+bool xg_synth::panel(uint16_t, uint8_t *ddram, uint8_t *cgram, int &leds)
+{
+	std::fill_n(ddram, 80, ' ');
+	std::fill_n(cgram, 64, 0);
+	leds = 0;
+	return true;
+}
+
 std::size_t
 xg_synth::midi_space() const
 {
@@ -1574,6 +1582,55 @@ class DeviceRomOnThread : public DeviceRomOn { };
 std::string ModelName(const testing::TestParamInfo<const device_t *> &info) { return info.param->internal_name; }
 INSTANTIATE_TEST_SUITE_P(Models, DeviceRomOn, testing::Values(&db50xg_device, &db60xg_device, &mu50_device, &mu90_device, &mu100_device, &mu100r_device), ModelName);
 INSTANTIATE_TEST_SUITE_P(Models, DeviceRomOnThread, testing::Values(&mu90_device, &mu100_device, &mu100r_device), ModelName);
+
+TEST_P(DeviceRomOn, OnlyModulesHaveInteractivePanels)
+{
+    const auto *device = GetParam();
+    ASSERT_TRUE(StartWithRoms(*device)) << last_error;
+    Advance(300000);
+    midi_lcd_t lcd;
+    midi_lcd_get(&lcd);
+    if (device == &db50xg_device || device == &db60xg_device) {
+        EXPECT_EQ(lcd.type, MIDI_LCD_NONE);
+        return;
+    }
+    ASSERT_TRUE(MIDI_LCD_YAMAHA(lcd.type));
+    ASSERT_TRUE(lcd.on);
+    EXPECT_EQ(lcd.led, 1);
+    EXPECT_EQ(std::string((char *) lcd.ddram + 9, 5), "Grand");
+    EXPECT_EQ(lcd.ddram[18], '1');
+    auto press = [&](int bit, int gain = 100) {
+        midi_lcd_set_controls(lcd.type, 1 << bit, gain);
+        midi_lcd_set_controls(lcd.type, 0, gain);
+        Advance(350000);
+        midi_lcd_get(&lcd);
+    };
+    press(3); // PART +
+    EXPECT_EQ(lcd.ddram[18], '2');
+    press(11); // SELECT right
+    EXPECT_EQ(std::string((char *) lcd.ddram + 10, 6), "Volume");
+    press(12); // SELECT left
+    EXPECT_EQ(std::string((char *) lcd.ddram + 9, 5), "Grand");
+    press(6, 0); // EDIT, volume down
+    EXPECT_EQ(lcd.led, 2);
+    EXPECT_EQ(std::string((char *) lcd.ddram + 1, 6), "FILTER");
+    EXPECT_EQ(NotePeak(), 0);
+    press(2); // UTIL, restore gain for subsequent tests
+    EXPECT_EQ(lcd.led, 4);
+    press(1); // EFFECT
+    EXPECT_EQ(lcd.led, 8);
+    press(8); // MODE
+    EXPECT_EQ(lcd.led, 16);
+    if (device != &mu50_device) {
+        press(9); // EQ
+        EXPECT_EQ(lcd.led, 32);
+    }
+    press(7); // PLAY
+    EXPECT_EQ(lcd.led, 1);
+    Stop();
+    midi_lcd_get(&lcd);
+    EXPECT_EQ(lcd.type, MIDI_LCD_NONE);
+}
 
 // These models are rendered on a thread of their own, where they also start up (4.5 or 5.5 s of
 // their own time). The device is open at once and silent until then. The MU100R runs from the

@@ -115,6 +115,123 @@ MidiLcdWindow::saveSettings()
     }
 }
 
+// The MU controller uses two rows of 40 bytes. The glass routes the last
+// two text columns to the part and MIDI numbers, and custom glyphs to the icon.
+static void
+renderMu(QImage &image, const midi_lcd_t &lcd)
+{
+    QPainter p(&image);
+    const bool blue = lcd.type == MIDI_LCD_MU100;
+    const QColor ink(blue ? "#072942" : "#182f16");
+    QLinearGradient glass(0, 0, 0, 240);
+    glass.setColorAt(0, blue ? "#2789c7" : "#80a84a");
+    glass.setColorAt(0.45, blue ? "#83dafa" : "#bfdf69");
+    glass.setColorAt(1, blue ? "#4ab5ef" : "#99c653");
+    p.fillRect(image.rect(), lcd.on ? QBrush(glass) : QBrush(QColor("#465044")));
+    if (!lcd.on)
+        return;
+    const auto *ram = lcd.ddram;
+    auto pointer = [&](int x, int y, int width) {
+        const QPoint triangle[] = { { x, y - 20 }, { x + width, y }, { x, y + 20 } };
+        p.setPen(Qt::NoPen);
+        p.setBrush(ink);
+        p.drawPolygon(triangle, 3);
+    };
+    auto glyph = [&](int x, int y, int pitch, int code) {
+        const auto *rows = code < 16 ? lcd.cgram + (code & 7) * 8 : hd44780_font_a00[code];
+        for (int row = 0; row < 8; row++)
+            for (int bit = 0; bit < 5; bit++)
+                if (rows[row] & (16 >> bit))
+                    p.fillRect(x + bit * pitch, y + row * pitch, pitch - 1, pitch - 1, ink);
+    };
+    // Each meter character packs two heights in base nine. A space is two zeros.
+    auto level = [](int ch, int side) {
+        const int pair = ch >= 0x80 && ch <= 0xcf ? ch - 0x7f : 0;
+        return side ? pair % 9 : pair / 9;
+    };
+    bool meters[2] = {};
+    for (int row = 0; row < 2; ++row) {
+        for (int col = 0; col < 17; ++col) {
+            int code = ram[row * 40 + col];
+            int x = 13 + col * 46, y = 10 + row * 63;
+            if (row && col && code >= 0x80)
+                meters[(col - 1) / 8] = true;
+            if (code >= 0x80 && code <= 0xcf) {
+                for (int side = 0; side < 2; ++side)
+                    for (int n = 0; n < level(code, side); ++n)
+                        p.fillRect(x + side * 22, y + 54 - n * 8, 17, 6, ink);
+            } else if (code >= 0xd0) {
+                // Left pan grows down from the center. 0xd7 is two center marks.
+                const int pair = code - 0xcf;
+                for (int side = 0; side < 2; ++side) {
+                    const int height = side ? pair % 7 : pair / 7;
+                    for (int n = 0; n < height; ++n)
+                        p.fillRect(x + side * 22, y + n * 8, 17, 6, ink);
+                }
+            } else if (code >= 0x10 && code < 0x20) {
+                if (code == 0x11)
+                    pointer(x + 31, y + 27, -26);
+                else
+                    pointer(x + 4, y + 27, 26);
+            } else
+                glyph(x, y, 7, code);
+        }
+        for (int col = 0; col < 2; ++col)
+            glyph(12 + row * 98 + col * 42, 172, 7, ram[(row ? 58 : 17) + col]);
+        for (int col = 0; col < 3; ++col)
+            glyph(210 + col * 25, 155 + row * 40, 5, ram[row * 40 + 20 + col]);
+    }
+    p.setPen(ink);
+    QFont font("Sans Serif");
+    font.setPixelSize(16);
+    font.setBold(true);
+    p.setFont(font);
+    // PLAY can put either bank beside the voice name, or show both together.
+    for (int i = 0; i < 32; ++i)
+        if ((lcd.led & 1) && meters[i / 16])
+            p.drawText(QRect(56 + i * 23, 133, 22, 21), Qt::AlignCenter, QString::number(i + 1));
+    if (ram[57] == 'O')
+        glyph(87, 172, 4, 'O');
+    if (ram[57] == 0x19 || ram[57] == 0x1a)
+        p.drawText(QRect(88, 156, 22, 20), Qt::AlignCenter, ram[57] == 0x19 ? "A" : "B");
+    for (int i = 0; i < 8; ++i) {
+        for (int side = 0; side < 2; ++side)
+            if (i < level(ram[19], side))
+                p.fillRect(324 + side * 60, 225 - i * 9, 33, 7, ink);
+        for (int send = 0; send < 3; ++send)
+            if (lcd.cgram[56 + i] & (8 >> send))
+                p.fillRect(520 + send * 58, 162 + i * 9, 33, 7, ink);
+    }
+    // CGRAM character 3 drives the mode pointers and the segmented key shift.
+    const auto *seg = lcd.cgram + 24;
+    for (int i = 0; i < 4; ++i)
+        if (seg[4 + i % 2] & (4 << (i / 2)))
+            pointer(782, 151 + 24 * i, 12);
+    if (seg[0] & 4)
+        p.fillRect(682, 197, 24, 5, ink);
+    if (seg[0] & 8)
+        p.fillRect(692, 187, 5, 25, ink);
+    if (seg[1] & 12)
+        glyph(710, 175, 7, seg[1] & 8 ? '2' : '1');
+    if (seg[6] & 4) p.fillRect(750, 174, 26, 5, ink);
+    if (seg[6] & 8) p.fillRect(772, 179, 5, 20, ink);
+    if (seg[3] & 8) p.fillRect(772, 203, 5, 20, ink);
+    if (seg[2] & 8) p.fillRect(750, 223, 26, 5, ink);
+    if (seg[2] & 4) p.fillRect(749, 203, 5, 20, ink);
+    if (seg[7] & 4) p.fillRect(749, 179, 5, 20, ink);
+    if (seg[3] & 4) p.fillRect(750, 199, 26, 5, ink);
+    p.setPen(QPen(ink, 4));
+    p.drawArc(QRect(435, 172, 60, 60), -30 * 16, 240 * 16);
+    for (int i = 0; i < 8; ++i)
+        if (lcd.cgram[56 + i] & 1) {
+            p.save();
+            p.translate(465, 202);
+            p.rotate(120 - i * 30);
+            p.drawLine(0, 0, 0, -27);
+            p.restore();
+        }
+}
+
 void
 MidiLcdWindow::poll()
 {
@@ -137,7 +254,7 @@ MidiLcdWindow::poll()
         int next = type;
         if (lcdOnly && MIDI_LCD_HAS_PANEL(type) && hasDisplay(type))
             next = type == MIDI_LCD_MC80EX ? MIDI_LCD_MC80EX_LCD :
-                   !dotGrid(type).isEmpty() ? -type : // Preserve the grid size in compact view.
+                   (MIDI_LCD_YAMAHA(type) || !dotGrid(type).isEmpty()) ? -type : // Preserve the grid size in compact view.
                    MIDI_LCD_SC_PANEL(type) ? MIDI_LCD_SC55 :
                    type == MIDI_LCD_JV880_PANEL ? MIDI_LCD_JV880 : MIDI_LCD_MT32;
         setShape(next);
@@ -161,7 +278,9 @@ MidiLcdWindow::poll()
     uint32_t *bits   = reinterpret_cast<uint32_t *>(image.bits());
     const int stride = image.bytesPerLine() / 4;
     const auto grid = dotGrid(qAbs(shape));
-    if (!grid.isEmpty()) {
+    if (MIDI_LCD_YAMAHA(qAbs(shape))) {
+        renderMu(image, lcd);
+    } else if (!grid.isEmpty()) {
         const bool green = qAbs(shape) == MIDI_LCD_JV1080 || qAbs(shape) == MIDI_LCD_PROE;
         image.fill(lcd.on ? (green ? 0xff83d68a : 0xffffb854) : 0xff543b26);
         const int top = image.height() - grid.height() * 4;
@@ -221,7 +340,8 @@ MidiLcdWindow::setShape(int newShape)
     const bool mt32 = newShape == MIDI_LCD_MT32 || newShape == MIDI_LCD_MT32_PANEL;
     const bool jv880 = newShape == MIDI_LCD_JV880 || newShape == MIDI_LCD_JV880_PANEL;
     const QSize grid = dotGrid(qAbs(newShape));
-    QSize size = !grid.isEmpty() ? grid * 4 + QSize(0, qAbs(newShape) == MIDI_LCD_SC880 ? 40 : 0) :
+    QSize size = MIDI_LCD_YAMAHA(qAbs(newShape)) ? QSize(800, 240) :
+                 !grid.isEmpty() ? grid * 4 + QSize(0, qAbs(newShape) == MIDI_LCD_SC880 ? 40 : 0) :
                  jv880 ? QSize(877, 121) :
                  mt32 ? QSize(MIDI_LCD_MT32_WIDTH, MIDI_LCD_MT32_HEIGHT)
                       : QSize(MIDI_LCD_SC55_WIDTH, MIDI_LCD_SC55_HEIGHT);
@@ -251,7 +371,7 @@ MidiLcdWindow::setShape(int newShape)
 #endif
     if (full) {
         panel = rack = new MidiPanel(this, image, shape);
-        title = QStringLiteral("Roland ") + rack->modelName();
+        title = (MIDI_LCD_YAMAHA(shape) ? QStringLiteral("Yamaha ") : QStringLiteral("Roland ")) + rack->modelName();
     }
     setWindowTitle(title);
     if (panel) {
@@ -283,7 +403,7 @@ MidiLcdWindow::placePanel()
     lastFrame = frame;
     const auto size = panel->sizeHint();
     const bool tallRack = shape == MIDI_LCD_JV1080 || shape == MIDI_LCD_JV2080 || shape == MIDI_LCD_XV3080;
-    const int minWidth = shape == MIDI_LCD_JV880_PANEL || shape == MIDI_LCD_SC880 ? 930 : 620;
+    const int minWidth = shape == MIDI_LCD_JV880_PANEL || shape == MIDI_LCD_SC880 || shape == MIDI_LCD_MU100R ? 930 : 620;
     int w = qMax(tallRack ? 930 : minWidth, owner->width());
     auto *handle = owner->windowHandle();
     const QRect screen = handle && handle->screen() ? handle->screen()->availableGeometry() : QRect();

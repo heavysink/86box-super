@@ -17,7 +17,7 @@ target_link_libraries(yamaha_core_tests PRIVATE yamaha_xg GTest::gtest_main)
 # sent (no ROMs needed), and on the real core.
 find_package(Threads REQUIRED)
 foreach(target yamaha_device_tests yamaha_device_rom_tests)
-    add_executable(${target} device_test.cpp ../../../src/sound/midi.c)
+    add_executable(${target} device_test.cpp ../../../src/sound/midi.c ../../../src/sound/midi_lcd.c)
     target_include_directories(${target} PRIVATE
         ${PROJECT_SOURCE_DIR}/src/include ${PROJECT_SOURCE_DIR}/src/cpu ${PROJECT_BINARY_DIR}/src/include)
     target_compile_definitions(${target} PRIVATE USE_YAMAHA)

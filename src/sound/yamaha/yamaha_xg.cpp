@@ -296,3 +296,31 @@ const char *xg_synth::error() const
 {
 	return m_impl->error.c_str();
 }
+
+bool xg_synth::panel(std::uint16_t buttons, std::uint8_t ddram[80], std::uint8_t cgram[64], int &leds)
+{
+	auto &core = m_impl->core;
+	mu50_lcd_device *lcd;
+	if (auto *board = core.mu50()) {
+		// Each MU50 row has five switches on bits 2..6. There is no EQ key.
+		const auto key = [buttons](int bit, int column) { return BIT(buttons, bit) << column; };
+		board->set_buttons(0, key(7, 2) | key(6, 3) | key(5, 4) | key(4, 5) | key(3, 6));
+		board->set_buttons(1, key(2, 2) | key(1, 3) | key(0, 4) | key(12, 5) | key(11, 6));
+		board->set_buttons(2, key(8, 2) | key(10, 4) | key(14, 5) | key(13, 6));
+		leds = board->leds();
+		lcd = &board->lcd();
+	} else if (auto *board = core.mu90()) {
+		board->set_buttons(buttons);
+		leds = board->leds();
+		lcd = &board->lcd();
+	} else if (auto *board = core.mu100()) {
+		board->set_buttons(buttons);
+		leds = board->leds();
+		lcd = &board->lcd();
+	} else
+		return false;
+	std::copy_n(lcd->display_ram(), 40, ddram);
+	std::copy_n(lcd->display_ram() + 0x40, 40, ddram + 40);
+	std::copy_n(lcd->character_ram(), 64, cgram);
+	return lcd->display_on();
+}

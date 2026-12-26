@@ -45,6 +45,11 @@ void mu100_board_device::device_add_mconfig(machine_config &config)
 	m_cpu->read_port1().set([this] { return p1_r(); });
 	m_cpu->write_port1().set([this](u8 data) { m_p1 = data; });
 	m_cpu->write_port2().set([this](u8 data) { p2_w(data); });
+	m_cpu->write_portf().set([this](u8 data) {
+		if (!(m_pf & 1) && (data & 1))
+			m_panel.latch = m_p1;
+		m_pf = data;
+	});
 	m_cpu->read_port6().set_constant(0); // no plug-in board
 	m_cpu->read_porta().set_constant(0);
 
@@ -68,7 +73,7 @@ u8 mu100_board_device::p1_r()
 			return 0x00; // for a write
 		return (m_p2 & 0x01) ? m_lcd->data_r() : m_lcd->control_r();
 	}
-	return 0xff; // no buttons pressed
+	return (m_pf & 0x02) ? 0xff : m_panel.read();
 }
 
 void mu100_board_device::p2_w(u8 data)

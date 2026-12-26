@@ -26,7 +26,7 @@ uint32_t midi_mt32_boot_buttons;
 static atomic_flag lcd_lock = ATOMIC_FLAG_INIT;
 static midi_lcd_t  lcd_state;
 static uint64_t    held, changed[2];
-static int         sc55_volume = 100, encoder_volume = 100;
+static int         panel_gain = 100, encoder_volume = 100;
 static uint16_t    sliders[SC155_SLIDERS];
 
 /* A switch changes the meaning of the next turn. Only combine turns
@@ -65,8 +65,8 @@ set_type(int type, int bootable)
             sliders[i] = type == MIDI_LCD_MV30 ? 1023 : 0;
     lcd_state.type = type;
     lcd_state.mt32_bootable = bootable;
-    /* SC-55 volume is host gain. The MT-32 selector follows the freshly booted synth. */
-    lcd_state.knob = MIDI_LCD_GAIN_KNOB(type) ? sc55_volume : MIDI_LCD_ENCODER(type) ? 0 : 100;
+    /* Host gain survives device resets. The MT-32 selector follows the freshly booted synth. */
+    lcd_state.knob = MIDI_LCD_GAIN_KNOB(type) ? panel_gain : MIDI_LCD_ENCODER(type) ? 0 : 100;
     lcd_state.cursor = -1;
     memset(lcd_state.segments, 0, sizeof(lcd_state.segments));
     memset(lcd_state.dots, 0, sizeof(lcd_state.dots));
@@ -222,10 +222,10 @@ midi_lcd_set_controls(int type, uint64_t buttons, int knob)
     if (lcd_state.type == type && MIDI_LCD_HAS_PANEL(type)) {
         int max = MIDI_LCD_ENCODER(type) ? 99 : 100;
         knob = knob < 0 ? 0 : knob > max ? max : knob;
-        int sc = MIDI_LCD_GAIN_KNOB(type);
-        if (sc)
-            sc55_volume = knob;
-        if (buttons != held || (!sc && knob != lcd_state.knob))
+        int gain_knob = MIDI_LCD_GAIN_KNOB(type);
+        if (gain_knob)
+            panel_gain = knob;
+        if (buttons != held || (!gain_knob && knob != lcd_state.knob))
             queue_controls(type, buttons, knob);
         held = buttons;
         lcd_state.knob = knob;
@@ -279,7 +279,7 @@ read_sound_canvas(int *volume, uint16_t *values)
         firmware.wait--;
     if (firmware.fader_wait)
         firmware.fader_wait--;
-    *volume = sc55_volume;
+    *volume = panel_gain;
     return firmware.buttons;
 }
 
@@ -287,7 +287,19 @@ uint64_t
 midi_lcd_read_controls(int *knob, uint16_t *values)
 {
     lcd_acquire();
-    uint64_t buttons = MIDI_LCD_GAIN_KNOB(lcd_state.type) ? read_sound_canvas(knob, values) : next_controls(knob);
+    uint64_t buttons;
+    if (MIDI_LCD_YAMAHA(lcd_state.type)) {
+        /* Let the MU firmware debounce each matrix state for 100 ms. */
+        if (!firmware.wait && panel_count) {
+            firmware.buttons = next_controls(knob);
+            firmware.wait = 10;
+        }
+        if (firmware.wait)
+            firmware.wait--;
+        buttons = firmware.buttons;
+        *knob = lcd_state.knob;
+    } else
+        buttons = MIDI_LCD_GAIN_KNOB(lcd_state.type) ? read_sound_canvas(knob, values) : next_controls(knob);
     lcd_release();
     return buttons;
 }

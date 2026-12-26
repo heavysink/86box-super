@@ -1,6 +1,6 @@
 // license:BSD-3-Clause
 // Yamaha MU50 tone generator: an H8/3003 CPU, an SWP00 sound chip, 64K of
-// battery-backed RAM, 15 front panel buttons and an HD44780 that drives the
+// battery-backed RAM, 14 front panel buttons and an HD44780 that drives the
 // panel's LCD. Wiring after MAME 0.289's ymmu50.cpp and mulcd.cpp (R. Belmont,
 // Olivier Galibert).
 #ifndef XG_MU50_H
@@ -19,6 +19,23 @@
 class mu50_lcd_device : public hd44780_base_device {
 public:
 	mu50_lcd_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock = 270000);
+};
+
+// The MU90 and MU100 share a two-row switch matrix and lamp latch.
+struct mu_panel_matrix {
+	u16 buttons = 0;
+	u8 latch = 0xff;
+
+	u8 leds() const { return (latch & 0x1f) | ((latch & 0x80) >> 2); }
+	u8 read() const
+	{
+		u8 data = 0xff;
+		if (!(latch & 0x20))
+			data &= ~buttons;
+		if (!(latch & 0x40))
+			data &= ~(buttons >> 8);
+		return data;
+	}
 };
 
 class mu50_board_device : public device_t {

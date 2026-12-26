@@ -69,6 +69,8 @@ void mu90_board_device::pa_w(u8 data)
 		else
 			m_lcd->control_w(m_pb);
 	}
+	if (!(m_pa & 0x08) && (data & 0x08))
+		m_panel.latch = m_pb;
 	m_pa = data;
 }
 
@@ -76,5 +78,5 @@ u8 mu90_board_device::pb_r()
 {
 	if ((m_pa & 0x20) && (m_pa & 0x40))
 		return (m_pa & 0x02) ? m_lcd->data_r() : m_lcd->control_r();
-	return 0xff; // no buttons pressed
+	return (m_pa & 0x10) ? 0xff : m_panel.read();
 }

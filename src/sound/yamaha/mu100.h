@@ -29,12 +29,18 @@ public:
 	h8s2655_device &cpu() { return *m_cpu; }
 	swp30_device &swp30() { return *m_swp30; }
 
+	mu50_lcd_device &lcd() { return *m_lcd; }
+	void set_buttons(u16 pressed) { m_panel.buttons = pressed; }
+	u8 leds() const { return m_panel.leds(); }
+
 protected:
 	void device_add_mconfig(machine_config &config) override;
 	void device_start() override {}
 	void device_reset() override;
 
 private:
+	mu_panel_matrix m_panel;
+	u8 m_pf = 0xff;
 	void map(address_map &map);
 	void wave_map(address_map &map);
 

@@ -56,6 +56,9 @@ public:
 	xg_synth(xg_model model, const std::vector<std::vector<std::uint8_t>> &roms, int version = 0);
 	~xg_synth();
 
+	// Called by the render owner. The switch mask uses the MU90/MU100 matrix.
+	bool panel(std::uint16_t buttons, std::uint8_t ddram[80], std::uint8_t cgram[64], int &leds);
+
 	// Send one MIDI byte to the board, starting now. Bytes travel at MIDI speed,
 	// one every 320 us, in the order given, so the board has a byte 0.35 ms
 	// after this call at the earliest. Returns false and drops the byte if

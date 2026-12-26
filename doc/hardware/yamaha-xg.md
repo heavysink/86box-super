@@ -23,6 +23,27 @@ switches between the two boards.
 
 The build option is `YAMAHA`, on by default.
 
+## Front panels
+
+With an MU50, MU90, MU100 or MU100R selected, open **Tools → Sound →
+Show MIDI synthesizer panel**. Right-click the panel for **LCD only**.
+The buttons drive the firmware. Its display memory and lamps update the
+window, including part selection, meter activity and editing menus.
+Hover over a button to see its shortcut.
+
+- Use **[** and **]** for PART, the left and right arrows for SELECT,
+  and **−** and **+** for VALUE. The MU100R wheel sends up to five VALUE
+  steps per second. Up to 32 steps can wait in the queue, so the value
+  may keep changing after you stop turning. Faster turns can lose steps.
+- **P**, **E**, **U**, **F** and **M** select PLAY, EDIT, UTIL, EFFECT
+  and MODE. **Q** selects EQ on models that have it. Use **S** for
+  MUTE/SOLO, Return for ENTER and Backspace for EXIT.
+
+The volume knob adjusts output gain in 86Box. It keeps its setting across
+device restarts and shares it with Sound Canvas gain knobs. The power switch and A/D
+inputs are decorative. The LCD uses an approximate character font and
+segment layout. Neither daughterboard has a panel.
+
 ## MU50
 
 The MU50 is the tone generator the DB50XG was made from: the same sound chip
@@ -50,8 +71,6 @@ finished.** What is there:
 
 What is missing:
 
-- **The front panel.** Its display and buttons are emulated inside (the
-  firmware needs the LCD controller to answer) but 86Box does not show them.
 - **The battery.** The 64K of memory the battery keeps is empty at every
   start, so the unit starts from its factory settings each time.
 - **The two A/D inputs** and the host connector for a serial cable. The host
@@ -127,9 +146,7 @@ there:
   the device in that time waits for the start-up to finish, up to about a
   second.
 
-The LCD controller answers firmware reads and writes. The buttons stay
-released. There is no on-screen panel, saved battery memory, A/D input or
-host connector.
+The MU90 lacks saved battery memory, A/D input and the host connector.
 
 - **Too many notes.** The firmware cannot play notes that come without a gap
   at cable speed. After four to five seconds of them it shows *MIDI Buffer
@@ -228,7 +245,7 @@ is the MU100's: a voltage on one input tells the firmware which unit it is in.
 - **Start-up.** The unit plays a note sent 4.4 s after power-on, on all four
   versions. 86Box gives it 5.5 s, on the thread, which take about 1.4 s.
 
-What is missing: the plug-in boards (both slots are empty), the front panel,
+What is missing: the plug-in boards (both slots are empty),
 the battery memory, the A/D inputs and the host connector.
 
 **Against MAME.** The MU100 has the MU90's newer SWP30 with the same
@@ -429,6 +446,9 @@ Nobody has compared these with a real board.
 synthesizer core, and its `README.86Box` lists what comes from MAME and every
 local change.
 
+- 86Box holds each button state, including releases, for at least 100 ms
+  of emulated time so the firmware can debounce the switches. Output gain
+  applies directly to the rendered samples and bypasses the button queue.
 - **MAME's files run unchanged**, apart from the marked fixes, on a small
   stand-in for MAME's own core (`compat/`). Where timing depends on it, the
   stand-in does what MAME does, which is why the output can match MAME's
@@ -468,6 +488,8 @@ these tests).
 
 | Tests | ROMs | What they check |
 | --- | --- | --- |
+| `YamahaPanel.*` in `sc55_panel_tests` | no | Model controls, gain after reopening, mode lamps, SELECT shortcuts, wheel wraparound and LCD meters |
+| `DeviceRomOn.OnlyModulesHaveInteractivePanels` | yes | The daughterboards have no panel. On each MU, PART and SELECT change the display, mode keys light the expected lamps and zero gain silences a note |
 | `Swp00.*` | no | Each fix with it off, where the fault shows, and on: a release at every position within a sample, a quieter target after the decay, the next note's target left alone, an attack that never reads as dead. Two chips side by side keep their own setting |
 | `MidiSerial.*`, `Core.*` | no | The MIDI transmitter's bit times, and the stand-in core's timers and memory map |
 | `Device.*` | no | The 86Box device on a stand-in for the synthesizer: rendering up to each byte's time, host commands between messages, real-time bytes, a full queue, All Sound Off after a lost channel message (whole, once, and not after lost SysEx data), the hold pedal let go after it on every channel but those where the guest's last word was a press (a lost release, a lost controller reset and a lost SysEx all leave it up; running status; 86Box's own commands; a lost press not made up for), a guest that goes on at cable speed, with messages or clock bytes alone, not keeping the silence out and losing nothing once it is in, GM, GS and XG resets with and without trailing data, other SysEx messages with room for none, some and all of their bytes, GS System Mode Set, Voice Map and XG bulk resets on a full queue, leaving GS mode without triggering recovery, a port reset in the middle of a message, missing or wrong ROMs, a failed start that is not the ROMs' fault, a failed core, a restart, a restart 0, 5 and 9 ms into a sound block (also for a model with a render thread), the sound card's volume, the list of ROM files given to the settings |
@@ -632,8 +654,8 @@ unavailable in the window; the tests hold the scan open for that.
   echoes, separate modulation phases for Auto Pan and a 24-bit clipping
   threshold for Distortion, Overdrive and Amp Simulator. The exact drive
   levels still need comparison with a real board.
-- The MU50 has no panel and no battery yet; see its section above.
-- The MU90 has no panel and no battery either, cannot be compared with a
+- The MU50 has no battery yet; see its section above.
+- The MU90 has no battery either, cannot be compared with a
   MAME release as it is, and nobody has listened to it; see its section.
   On a PC too slow for it, sound is left out.
 - The MU100 and MU100R are in the same state as the MU90, and have no

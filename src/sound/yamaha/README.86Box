@@ -23,6 +23,7 @@ ends between two samples can move one of the CPU's writes to the chip by a
 sample. MAME has a timer there that the player lacks; which one was not found.
 
 Local changes to MAME's files. Every changed place is marked "86Box".
+- video/hd44780.h: read-only display RAM, character RAM and display enable accessors for the MU panels.
 - sound/swp00.cpp, swp00.h: two fixes for notes that never fade or never end, one for the effects,
   compressed samples and vibrato.
   Each chip has its own switch for them (set_hang_fixes), off unless a board

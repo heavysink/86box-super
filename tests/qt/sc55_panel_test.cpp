@@ -159,6 +159,147 @@ TEST(Sc55Panel, LampOnlyChangeRedrawsOnce)
     EXPECT_EQ(state.serial, serial + 1);
 }
 
+TEST(YamahaPanel, ModelControlsAndDisplay)
+{
+    for (int type : { MIDI_LCD_MU50, MIDI_LCD_MU90, MIDI_LCD_MU100, MIDI_LCD_MU100R }) {
+        SCOPED_TRACE(type);
+        midi_lcd_set_type(type);
+        midi_lcd_set_controls(type, 0, 30);
+        midi_lcd_set_type(MIDI_LCD_NONE);
+        midi_lcd_set_type(type);
+        MidiLcdWindow window;
+        window.show();
+        EXPECT_TRUE(window.windowTitle().startsWith("Yamaha MU"));
+        const auto buttons = window.findChildren<QAbstractButton *>();
+        ASSERT_EQ(buttons.size(), type == MIDI_LCD_MU50 ? 14 : 15);
+        EXPECT_EQ(window.findChildren<QDial *>().size(), type == MIDI_LCD_MU100R ? 2 : 1);
+        for (auto *button : buttons)
+            EXPECT_TRUE(button->parentWidget()->rect().contains(button->geometry()));
+        const QStringList arrows = { "PART −", "PART +", "SELECT −", "SELECT +", "VALUE −", "VALUE +" };
+        for (int i = 0; i < arrows.size(); ++i)
+            EXPECT_EQ(buttons[buttons.size() - arrows.size() + i]->accessibleName(), arrows[i]);
+        buttons.first()->click();
+        int knob;
+        EXPECT_EQ(midi_lcd_read_controls(&knob, nullptr), 1u << 7);
+        EXPECT_EQ(knob, 30);
+        window.findChild<QDial *>()->setValue(100);
+        for (int i = 0; i < 19; ++i)
+            midi_lcd_read_controls(&knob, nullptr);
+        EXPECT_EQ(midi_lcd_read_controls(&knob, nullptr), 0u);
+        if (type == MIDI_LCD_MU100R) {
+            for (auto *dial : window.findChildren<QDial *>())
+                if (dial->wrapping())
+                    dial->setValue(dial->maximum());
+            EXPECT_EQ(midi_lcd_read_controls(&knob, nullptr), 1u << 14);
+        }
+        EXPECT_FALSE(window.grab().isNull());
+    }
+    midi_lcd_set_type(MIDI_LCD_NONE);
+}
+
+TEST(YamahaPanel, ModeLampsFollowFirmwareBits)
+{
+    QImage lcd;
+    MidiPanel panel(nullptr, lcd, MIDI_LCD_MU100R);
+    panel.resize(panel.sizeHint());
+    panel.show();
+    const auto buttons = panel.findChildren<QAbstractButton *>();
+    const QStringList modes = { "PLAY", "EDIT", "UTIL", "EFFECT", "MODE", "EQ" };
+    ASSERT_GE(buttons.size(), modes.size());
+    midi_lcd_t state{};
+    for (int i = 0; i < modes.size(); ++i) {
+        EXPECT_EQ(buttons[i]->accessibleName(), modes[i]);
+        state.led = 0;
+        panel.setState(state);
+        const auto off = buttons[i]->grab().toImage();
+        state.led = 1 << i;
+        panel.setState(state);
+        EXPECT_NE(buttons[i]->grab().toImage(), off);
+    }
+}
+
+TEST(YamahaPanel, DialsLeaveSelectKeysToFirmware)
+{
+    QImage lcd;
+    MidiPanel panel(nullptr, lcd, MIDI_LCD_MU100R);
+    for (auto *dial : panel.findChildren<QDial *>()) {
+        midi_lcd_set_type(panel.type);
+        const int before = dial->value();
+        QKeyEvent down(QEvent::KeyPress, Qt::Key_Left, Qt::NoModifier);
+        QKeyEvent up(QEvent::KeyRelease, Qt::Key_Left, Qt::NoModifier);
+        QApplication::sendEvent(dial, &down);
+        QApplication::sendEvent(dial, &up);
+        int gain;
+        EXPECT_EQ(dial->value(), before);
+        EXPECT_EQ(midi_lcd_read_controls(&gain, nullptr), 1u << 12);
+        EXPECT_EQ(gain, 100);
+    }
+    midi_lcd_set_type(MIDI_LCD_NONE);
+}
+
+TEST(YamahaPanel, WheelKeepsStepsAcrossWrap)
+{
+    midi_lcd_set_type(MIDI_LCD_MU100R);
+    QImage lcd;
+    MidiPanel panel(nullptr, lcd, MIDI_LCD_MU100R);
+    for (auto *dial : panel.findChildren<QDial *>()) {
+        if (!dial->wrapping())
+            continue;
+        dial->setValue(10);
+        dial->setValue(0);
+        dial->setValue(dial->maximum());
+        int gain;
+        for (int step = 0; step < 21; ++step) {
+            for (int i = 0; i < 20; ++i) {
+                const unsigned pressed = 1u << (step < 10 ? 13 : 14);
+                ASSERT_EQ(midi_lcd_read_controls(&gain, nullptr), i < 10 ? pressed : 0u);
+            }
+        }
+    }
+    midi_lcd_set_type(MIDI_LCD_NONE);
+}
+
+TEST(YamahaPanel, CompactMetersFollowFirmware)
+{
+    auto section = ini_find_or_create_section(nullptr, "MIDI LCD");
+    const int saved = ini_section_get_int(section, "lcd_only", 0);
+    ini_section_set_int(section, "lcd_only", 1);
+    midi_lcd_set_type(MIDI_LCD_MU100);
+    midi_lcd_t state;
+    midi_lcd_get(&state);
+    auto grab = [&](int lamps) {
+        midi_lcd_set_chars(1, state.ddram, state.cgram, lamps, -1);
+        MidiLcdWindow view;
+        view.resize(800, 240);
+        view.show();
+        return view.grab().toImage().scaled(view.size());
+    };
+    const auto menu = grab(2);
+    std::fill_n(state.ddram + 40, 9, 0x89);
+    const auto left = grab(1);
+    std::fill_n(state.ddram + 49, 8, 0x89);
+    const auto both = grab(1);
+    std::fill_n(state.ddram + 40, 9, ' ');
+    const auto right = grab(1);
+    const QRect first(56, 134, 368, 20), second(424, 134, 368, 20);
+    EXPECT_NE(menu.copy(first), left.copy(first));
+    EXPECT_EQ(menu.copy(second), left.copy(second));
+    EXPECT_EQ(left.copy(first), both.copy(first));
+    EXPECT_NE(left.copy(second), both.copy(second));
+    EXPECT_EQ(menu.copy(first), right.copy(first));
+    EXPECT_EQ(both.copy(second), right.copy(second));
+
+    // Pan at center, then hard left on part 1. Part 2 stays centered.
+    state.ddram[41] = 0xd7;
+    const auto center = grab(1);
+    state.ddram[41] = 0xfa;
+    const auto panned = grab(1);
+    EXPECT_NE(center.copy(59, 88, 17, 40), panned.copy(59, 88, 17, 40));
+    EXPECT_EQ(center.copy(81, 73, 17, 60), panned.copy(81, 73, 17, 60));
+    ini_section_set_int(section, "lcd_only", saved);
+    midi_lcd_set_type(MIDI_LCD_NONE);
+}
+
 TEST(RolandPanel, ModuleSwitchesAndFaders)
 {
     const struct { int type, keys, faders, highBit; } cases[] = {

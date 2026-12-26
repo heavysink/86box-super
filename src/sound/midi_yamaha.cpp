@@ -27,6 +27,7 @@ extern "C" {
 #include <86box/device.h>
 #include <86box/mem.h>
 #include <86box/midi.h>
+#include <86box/midi_lcd.h>
 #include <86box/plat.h>
 #include <86box/rom.h>
 #include <86box/timer.h>
@@ -79,6 +80,23 @@ struct yamaha_t {
     {
     }
     ~yamaha_t();
+
+    int panel = MIDI_LCD_NONE;
+
+    // Called once per block by the thread that owns the synth.
+    void update_panel(int16_t *samples)
+    {
+        if (!panel)
+            return;
+        int gain, leds = 0;
+        uint8_t ddram[80], cgram[64];
+        const auto buttons = midi_lcd_read_controls(&gain, nullptr);
+        const bool on = core->panel(buttons, ddram, cgram, leds);
+        midi_lcd_set_chars(on, ddram, cgram, leds, -1);
+        if (gain != 100)
+            for (int i = 0; i < block_frames * 2; i++)
+                samples[i] = (int16_t) (samples[i] * gain / 100);
+    }
 
     const device_t         *device;
     std::optional<xg_synth> core; /* with a render thread: made and used by that thread only */
@@ -410,6 +428,7 @@ yamaha_worker(yamaha_t *dev, yamaha_roms roms, int version)
             }
             if (*core.error())
                 throw std::runtime_error(core.error());
+            dev->update_panel(buffer);
             const unsigned in = dev->played_in.load(std::memory_order_relaxed);
             if (in - dev->played_out.load(std::memory_order_acquire) < std::size(dev->played)) {
                 memcpy(dev->played[in % std::size(dev->played)], buffer, sizeof(buffer));
@@ -467,6 +486,7 @@ yamaha_poll(void)
     }
     synth->poll_time = timer_get_now_u64();
     yamaha_render_until(block_frames);
+    synth->update_panel(synth->buffer);
     yamaha_filter(synth->buffer);
     givealbuffer_midi(synth->buffer, block_frames * 2);
     synth->frames = 0;
@@ -655,8 +675,16 @@ yamaha_init(const device_t *device)
         midi->write      = yamaha_write;
         midi->reset      = yamaha_reset;
         midi->poll       = yamaha_poll;
+        switch (static_cast<xg_model>(device->local)) {
+            case xg_model::mu50:   dev->panel = MIDI_LCD_MU50; break;
+            case xg_model::mu90:   dev->panel = MIDI_LCD_MU90; break;
+            case xg_model::mu100:  dev->panel = MIDI_LCD_MU100; break;
+            case xg_model::mu100r: dev->panel = MIDI_LCD_MU100R; break;
+            default: break;
+        }
         if (yamaha_uses_swp30(device))
             dev->worker = std::thread(yamaha_worker, dev.get(), std::move(roms), version);
+        midi_lcd_set_type(dev->panel);
         synth = dev.release();
         midi_out_init(midi.release());
         return synth;
@@ -685,6 +713,7 @@ static void
 yamaha_close(void *priv)
 {
     delete static_cast<yamaha_t *>(priv);
+    midi_lcd_set_type(MIDI_LCD_NONE);
     synth = nullptr;
 }
 

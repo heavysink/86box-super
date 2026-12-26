@@ -1607,6 +1607,9 @@ msgstr ""
 msgid "Welcome to 86Box!"
 msgstr "86Boxへようこそ！"
 
+msgid "<html><head/><body><h1>Welcome to 86Box!</h1><p>To get started, <a href=\"#newmachine\">create a new machine</a>.</p></body></html>"
+msgstr ""
+
 msgid "Internal device"
 msgstr "内蔵デバイス"
 
@@ -4469,6 +4472,15 @@ msgstr "草案"
 
 msgid "(Near) Letter"
 msgstr "(ほぼ) 手紙"
+
+msgid "Draft font"
+msgstr ""
+
+msgid "Dot Matrix"
+msgstr ""
+
+msgid "Dot Matrix Mono"
+msgstr ""
 
 msgid "Auto LF"
 msgstr "自動改行"

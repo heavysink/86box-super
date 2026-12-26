@@ -86,9 +86,8 @@ static uint16_t conflict_base, conflict_size;
 static _Atomic(void (*)(uint16_t)) conflict_notify;
 static void io_check_conflict(void);
 
-/* The value of machine for which inb_slow() last found a board that takes
-   no I/O delay on a served port, or -2. machines[].init never changes for
-   an index, so an equal machine needs no second look. */
+/* The last machine eligible for fast byte reads, or -2. The board's
+   init function and bus flags are fixed for a given machine index. */
 static int io_fast_machine = -2;
 
 #ifdef ENABLE_IO_LOG
@@ -517,7 +516,8 @@ inb_slow(uint16_t port)
     delay = (machines[m].init == machine_xt_ibm5550_init) ||
             (machines[m].init == machine_xt_ibm5550m_init) ||
             (machines[m].init == machine_xt_ibm5535_init);
-    io_fast_machine = delay ? -2 : m;
+    /* PC-98 reads need cpu_pc98_io_wait() even on ports with one handler. */
+    io_fast_machine = (delay || IS_ARCH(m, MACHINE_PC98)) ? -2 : m;
     if (!cpu_pc98_vx_bus_active() && (!found || delay))
         cycles -= io_delay;
 

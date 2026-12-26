@@ -1616,6 +1616,9 @@ msgstr "MD DATA %1 (%2): %3"
 msgid "Welcome to 86Box!"
 msgstr "Välkommen till 86Box!"
 
+msgid "<html><head/><body><h1>Welcome to 86Box!</h1><p>To get started, <a href=\"#newmachine\">create a new machine</a>.</p></body></html>"
+msgstr ""
+
 msgid "Internal device"
 msgstr "Intern enhet"
 
@@ -4509,6 +4512,15 @@ msgstr "Utkast"
 
 msgid "(Near) Letter"
 msgstr "(Nära) Letter"
+
+msgid "Draft font"
+msgstr ""
+
+msgid "Dot Matrix"
+msgstr ""
+
+msgid "Dot Matrix Mono"
+msgstr ""
 
 msgid "Auto LF"
 msgstr "Automatisk radmatning"

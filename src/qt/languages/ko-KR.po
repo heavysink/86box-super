@@ -1626,6 +1626,9 @@ msgstr ""
 msgid "Welcome to 86Box!"
 msgstr "86Box에 어서오세요!"
 
+msgid "<html><head/><body><h1>Welcome to 86Box!</h1><p>To get started, <a href=\"#newmachine\">create a new machine</a>.</p></body></html>"
+msgstr ""
+
 msgid "Internal device"
 msgstr "내부 장치"
 
@@ -4551,6 +4554,15 @@ msgstr "초안"
 
 msgid "(Near) Letter"
 msgstr "(준) Letter"
+
+msgid "Draft font"
+msgstr ""
+
+msgid "Dot Matrix"
+msgstr ""
+
+msgid "Dot Matrix Mono"
+msgstr ""
 
 msgid "Auto LF"
 msgstr "자동 줄바꿈"

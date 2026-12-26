@@ -1612,6 +1612,9 @@ msgstr ""
 msgid "Welcome to 86Box!"
 msgstr "Dobrodošli u 86Box!"
 
+msgid "<html><head/><body><h1>Welcome to 86Box!</h1><p>To get started, <a href=\"#newmachine\">create a new machine</a>.</p></body></html>"
+msgstr ""
+
 msgid "Internal device"
 msgstr "Uunutarnji uređaj"
 
@@ -4489,6 +4492,15 @@ msgstr "Nacrt"
 
 msgid "(Near) Letter"
 msgstr "(Skoro) Pismo"
+
+msgid "Draft font"
+msgstr ""
+
+msgid "Dot Matrix"
+msgstr ""
+
+msgid "Dot Matrix Mono"
+msgstr ""
 
 msgid "Auto LF"
 msgstr "Automatski unos redaka"

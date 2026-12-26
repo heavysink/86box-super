@@ -800,17 +800,19 @@ TEST_F(SCC1, ConductorAcceptsConsecutiveSysExBeforeTempo)
 TEST_F(SCC1, WarnsOnEitherOccupiedPortWithoutChangingJumpers)
 {
     configured_base = 0x332;
-    for (int port : {0x331, 0x332, 0x333, 0x334}) {
-        busy_port = port;
-        warning_count = 0;
-        auto *mpu = scc1_mpu401_device.init(&scc1_mpu401_device);
-        ASSERT_NE(mpu, nullptr);
-        EXPECT_EQ(installed_base, configured_base);
-        EXPECT_EQ(warning_count, port == 0x332 || port == 0x333);
-        if (warning_count) {
-            EXPECT_NE(last_error.find("332h-333h"), std::string::npos);
+    for (const auto *device : {&mpu401_device, &scc1_mpu401_device}) {
+        for (int port : {0x331, 0x332, 0x333, 0x334}) {
+            busy_port = port;
+            warning_count = 0;
+            auto *mpu = device->init(device);
+            ASSERT_NE(mpu, nullptr);
+            EXPECT_EQ(installed_base, configured_base);
+            EXPECT_EQ(warning_count, port == 0x332 || port == 0x333);
+            if (warning_count) {
+                EXPECT_NE(last_error.find("332h-333h"), std::string::npos);
+            }
+            device->close(mpu);
         }
-        scc1_mpu401_device.close(mpu);
     }
 }
 

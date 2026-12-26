@@ -1812,13 +1812,13 @@ mpu401_irq_attach(mpu_t *mpu, void (*ext_irq_update)(void *priv, int set), int (
 }
 
 static void
-scc1_port_conflict(uint16_t base)
+mpu401_port_conflict(uint16_t base)
 {
     char message[256];
-    snprintf(message, sizeof(message), "Another device uses the Roland SCC-1 ports %03Xh-%03Xh. "
-             "MIDI may play incorrectly. Change the SCC-1 address in Sound settings or "
-             "move the other device to a different address.", base, base + 1);
-    ui_msgbox_header(MBX_WARNING, "Roland SCC-1", message);
+    snprintf(message, sizeof(message), "Another device uses the MPU-401 ports %03Xh-%03Xh. "
+             "MIDI may play incorrectly. In Sound settings, change the address of the standalone MPU-401 "
+             "or SCC-1, or turn it off if the sound card has an MPU-401 of its own.", base, base + 1);
+    ui_msgbox_header(MBX_WARNING, "MPU-401", message);
 }
 
 static void *
@@ -1854,8 +1854,8 @@ mpu401_standalone_init(const device_t *info)
     }
 
     mpu401_init(mpu, base, irq, M_INTELLIGENT, device_get_config_int("receive_input"));
-    if (mpu->is_scc1)
-        io_watch_conflict(base, 2, scc1_port_conflict);
+    if (base)
+        io_watch_conflict(base, 2, mpu401_port_conflict);
 
     return mpu;
 }

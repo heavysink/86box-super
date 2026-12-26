@@ -460,7 +460,12 @@
   has it (CODEGEN_BACKEND_HAS_SWAP16)*/
 #define UOP_SWAP_PTR_IDX16 (UOP_TYPE_PARAMS_REGS | UOP_TYPE_PARAMS_POINTER | 0xda)
 
-#define UOP_MAX     0xdb
+/*UOP_FADD_RC_S - dest_reg = (double)(float)(src_reg_a + src_reg_b), the sum
+  rounded to 53 bits as the x87 RC (new_fp_control) says: FADD of memory with
+  RC other than nearest and 24-bit precision (x87_add_rc.h)*/
+#define UOP_FADD_RC_S (UOP_TYPE_PARAMS_REGS | 0xdb)
+
+#define UOP_MAX     0xdc
 
 #define UOP_INVALID 0xff
 
@@ -503,11 +508,20 @@ typedef struct uop_t {
     ir_host_reg_t dest_reg_a_real;
     ir_host_reg_t src_reg_a_real, src_reg_b_real, src_reg_c_real;
     int           is_a16;
+    /*On a limit test: the parts of it that may move to the slow path of its
+      access. On an access: the parts it makes there (LATE_LIMIT_*,
+      codegen_late_limits_pass)*/
+    int           late_limits;
     int           jump_dest_uop;
     int           jump_list_next;
     void         *jump_dest;
     uint32_t      pc;
 } uop_t;
+
+/*The low limit of a wide0 segment*/
+#define LATE_LIMIT_LOW 1
+/*A push or pop whose end passes 4 GB on a stack with base 0*/
+#define LATE_LIMIT_TOP 2
 
 #define UOP_NR_MAX 4096
 
@@ -594,7 +608,8 @@ uop_alloc(ir_data_t *ir, uint32_t uop_type)
     if (uop_type & UOP_TYPE_JUMP)
         ir->jump_uops[ir->nr_jump_uops++] = ir->wr_pos - 1;
 
-    uop->is_a16     = 0;
+    uop->is_a16      = 0;
+    uop->late_limits = 0;
     if (uop_type_can_fault(uop_type)) {
         uop->imm_data2 = codegen_exit_cycles(EXIT_FAULT_HELD);
         codegen_record_exit(ir->wr_pos - 1, EXIT_FAULT_HELD);
@@ -629,7 +644,8 @@ uop_alloc_unroll(ir_data_t *ir, uint32_t uop_type)
     if (uop_type & UOP_TYPE_JUMP)
         ir->jump_uops[ir->nr_jump_uops++] = ir->wr_pos - 1;
 
-    uop->is_a16     = 0;
+    uop->is_a16      = 0;
+    uop->late_limits = 0;
 
     uop->dest_reg_a = invalid_ir_reg;
     uop->src_reg_a  = invalid_ir_reg;
@@ -1105,6 +1121,7 @@ extern void codegen_fpu_record_pointers(ir_data_t *ir);
 #define uop_CMP_JZ_DEST(ir, src_reg_a, src_reg_b)                uop_gen_reg_src2(UOP_CMP_JZ_DEST, ir, src_reg_a, src_reg_b)
 
 #define uop_FADD(ir, dst_reg, src_reg_a, src_reg_b)              uop_gen_reg_dst_src2(UOP_FADD, ir, dst_reg, src_reg_a, src_reg_b)
+#define uop_FADD_RC_S(ir, dst_reg, src_reg_a, src_reg_b)         uop_gen_reg_dst_src2(UOP_FADD_RC_S, ir, dst_reg, src_reg_a, src_reg_b)
 #define uop_FCOM(ir, dst_reg, src_reg_a, src_reg_b)              uop_gen_reg_dst_src2(UOP_FCOM, ir, dst_reg, src_reg_a, src_reg_b)
 #define uop_FCOM_SIGNED_ZERO(ir, dst_reg, src_reg_a, src_reg_b)  uop_gen_reg_dst_src2(UOP_FCOM_SIGNED_ZERO, ir, dst_reg, src_reg_a, src_reg_b)
 #define uop_FCOM_CHKCOP(ir, dst_reg, src_reg_a, src_reg_b, signed_zero) uop_gen_reg_dst_src2_imm(UOP_FCOM_CHKCOP, ir, dst_reg, src_reg_a, src_reg_b, signed_zero)

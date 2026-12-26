@@ -710,6 +710,11 @@ TEST(RolandConfig, YamahaModuleOffersEachFirmwareFoundAndSavesTheChoice)
 TEST(RolandConfig, YamahaModelsWithSeveralFirmwareVersionsSaveTheirChoice)
 {
     const std::pair<const char *, xg_model> models[] = { { "db50xg", xg_model::db50xg }, { "db60xg", xg_model::db60xg }, { "mu5", xg_model::mu5 }, { "mu10", xg_model::mu10 },
+                                                         { "fb01", xg_model::fb01 },
+                                                         { "tg100", xg_model::tg100 },
+                                                         { "mu90b", xg_model::mu90b },
+                                                         { "mu100b", xg_model::mu100b },
+                                                         { "mu15", xg_model::mu15 },
                                                          { "mu50", xg_model::mu50 },
                                                          { "mu90", xg_model::mu90 }, { "mu100", xg_model::mu100 }, { "mu100r", xg_model::mu100r } };
     for (const auto &[name, model] : models) {

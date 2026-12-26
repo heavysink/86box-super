@@ -1,5 +1,5 @@
 // license:BSD-3-Clause
-// Public interface of the Yamaha DB50XG / DB60XG / MU5 / MU10 / MU50 / MU90 / MU100 / MU100R core.
+// Public interface of the Yamaha MIDI synthesizer core.
 //
 // It uses standard types only, so a host can include it next to its own
 // headers. (The core's own headers define names such as device_t, which
@@ -17,7 +17,7 @@
 #include <stdexcept>
 #include <vector>
 
-enum class xg_model { db50xg, db60xg, mu50, mu90, mu100, mu100r, mu5, mu10 };
+enum class xg_model { db50xg, db60xg, mu50, mu90, mu100, mu100r, mu5, mu10, tg100, fb01, mu90b, mu100b, mu15 };
 
 struct xg_rom_file {
 	const char *name;   // as in MAME's ROM set
@@ -29,10 +29,7 @@ struct xg_rom_file {
 int xg_versions(xg_model model);
 // A version's name, such as "v1.05". Version 0 is the newest. "" for a model with one version.
 const char *xg_version_name(xg_model model, int version);
-// The files of one version: the program ROM, then the wave ROMs (one for MU5/MU10, two for DB50XG/DB60XG/MU50/MU90, six for the
-// MU100 and MU100R) and, for the MU90, MU100 and MU100R, the sound chip's sine
-// table last (MAME's sin-table.bin). Only the program ROM differs between a
-// model's versions. The MU100R takes the MU100's files.
+// Program ROM first, then any separate wave ROMs and SWP30 sine table.
 std::span<const xg_rom_file> xg_rom_files(xg_model model, int version = 0);
 
 struct xg_rom_error : std::runtime_error {
@@ -49,14 +46,11 @@ public:
 	static constexpr int SAMPLE_RATE = 44100;
 	static constexpr std::size_t MIDI_QUEUE = 1024; // bytes: a third of a second at MIDI speed
 
-	// Checks the files as xg_check_roms() does, powers the board on and lets its
-	// firmware start up: 1.5 s of its time, 4 s for the MU5, 8 s for the MU50, 4.5 s for the MU90,
-	// 5.5 s for the MU100 and MU100R. Those three are much slower than the others: each takes
-	// about a third of one processor core of a 2021 desktop PC, and about 1 s to start.
+	// Validates ROMs and runs the model-specific firmware startup interval.
 	xg_synth(xg_model model, const std::vector<std::vector<std::uint8_t>> &roms, int version = 0);
 	~xg_synth();
 
-	// Called by the render owner. MU5 uses six rows of six bits. Other panels use the MU90/MU100 matrix.
+	// Called by the render owner with the selected model’s switch matrix.
 	bool panel(std::uint64_t buttons, std::uint8_t ddram[80], std::uint8_t cgram[64], int &leds);
 
 	// Send one MIDI byte to the board, starting now. Bytes travel at MIDI speed,

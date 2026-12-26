@@ -24,3 +24,15 @@ foreach(table "o h8" "h h8h" "s20 h8s2000" "s26 h8s2600")
         message(FATAL_ERROR "generated/cpu/h8/${name}.hxx is not what h8make.py makes from h8.lst. See src/sound/yamaha/README.86Box.")
     endif()
 endforeach()
+
+set(cpu ${CORE}/mame/cpu/h8500)
+execute_process(COMMAND ${PYTHON} ${cpu}/h8500make.py ${cpu}/h8500.lst s ${OUT_DIR}/h8500.hxx
+                RESULT_VARIABLE rc)
+if(NOT rc EQUAL 0)
+    message(FATAL_ERROR "h8500make.py failed")
+endif()
+execute_process(COMMAND ${CMAKE_COMMAND} -E compare_files ${OUT_DIR}/h8500.hxx ${CORE}/generated/cpu/h8500/h8500.hxx
+                RESULT_VARIABLE rc)
+if(NOT rc EQUAL 0)
+    message(FATAL_ERROR "Regenerate h8500.hxx as described in src/sound/yamaha/README.86Box")
+endif()

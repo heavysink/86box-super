@@ -161,13 +161,13 @@ TEST(Sc55Panel, LampOnlyChangeRedrawsOnce)
 
 TEST(YamahaPanel, PortableModules)
 {
-    for (int type : { MIDI_LCD_MU5, MIDI_LCD_MU10 }) {
+    for (int type : { MIDI_LCD_MU5, MIDI_LCD_MU15, MIDI_LCD_MU10 }) {
         midi_lcd_set_type(type);
         MidiLcdWindow window;
         window.show();
-        EXPECT_TRUE(window.windowTitle().contains(type == MIDI_LCD_MU5 ? "MU5" : "MU10"));
+        EXPECT_TRUE(window.windowTitle().contains(type == MIDI_LCD_MU5 ? "MU5" : type == MIDI_LCD_MU15 ? "MU15" : "MU10"));
         const auto buttons = window.findChildren<QAbstractButton *>();
-        ASSERT_EQ(buttons.size(), type == MIDI_LCD_MU5 ? 34 : 0);
+        ASSERT_EQ(buttons.size(), type == MIDI_LCD_MU10 ? 0 : type == MIDI_LCD_MU5 ? 34 : 33);
         for (auto *button : buttons)
             EXPECT_TRUE(button->parentWidget()->rect().contains(button->geometry()));
         if (type == MIDI_LCD_MU5) {
@@ -187,13 +187,47 @@ TEST(YamahaPanel, PortableModules)
                 }
             window.show();
         }
+        else if (type == MIDI_LCD_MU15) {
+            buttons.last()->click();
+            int knob;
+            EXPECT_EQ(midi_lcd_read_controls(&knob, nullptr), UINT64_C(1) << 35);
+        }
         auto *dial = window.findChild<QDial *>();
         ASSERT_NE(dial, nullptr);
         dial->setValue(37);
         int gain;
         midi_lcd_read_controls(&gain, nullptr);
         EXPECT_EQ(gain, 37);
+        midi_lcd_set_type(type);
+        midi_lcd_read_controls(&gain, nullptr);
+        EXPECT_EQ(gain, 37);
         dial->setValue(100);
+        EXPECT_FALSE(window.grab().isNull());
+    }
+    midi_lcd_set_type(MIDI_LCD_NONE);
+}
+
+TEST(YamahaPanel, ToneGenerators)
+{
+    struct Model { int type; const char *name; int count; };
+    for (const auto &model : { Model{ MIDI_LCD_FB01, "FB-01", 8 }, Model{ MIDI_LCD_TG100, "TG100", 6 },
+                               Model{ MIDI_LCD_MU90B, "MU90B", 0 }, Model{ MIDI_LCD_MU100B, "MU100B", 0 } }) {
+        SCOPED_TRACE(model.name);
+        midi_lcd_set_type(model.type);
+        MidiLcdWindow window;
+        window.show();
+        EXPECT_TRUE(window.windowTitle().contains(model.name));
+        const auto buttons = window.findChildren<QAbstractButton *>();
+        ASSERT_EQ(buttons.size(), model.count);
+        ASSERT_NE(window.findChild<QDial *>(), nullptr);
+        for (int i = 0; i < model.count; ++i) {
+            auto *button = buttons[i];
+            EXPECT_TRUE(button->parentWidget()->rect().contains(button->geometry()));
+            button->click();
+            int gain;
+            for (int tick = 0; tick < 20; ++tick)
+                EXPECT_EQ(midi_lcd_read_controls(&gain, nullptr), tick < 10 ? 1u << i : 0u);
+        }
         EXPECT_FALSE(window.grab().isNull());
     }
     midi_lcd_set_type(MIDI_LCD_NONE);

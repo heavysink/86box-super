@@ -20,8 +20,8 @@ class mu100_board_device : public device_t {
 public:
 	mu100_board_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock = 0);
 
-	// Before the machine starts: true for the MU100R.
-	void set_rack(bool rack) { m_rack = rack; }
+	// Model identification voltage on AN7.
+	void set_type(u16 type) { m_type = type; }
 
 	h8s2655_device &cpu() { return *m_cpu; }
 	swp30_device &swp30() { return *m_swp30; }
@@ -48,7 +48,7 @@ private:
 	required_device<swp30_device> m_swp30;
 	required_device<mu50_lcd_device> m_lcd;
 
-	bool m_rack = false;
+	u16 m_type = 0;
 	u8 m_p1 = 0xff, m_p2 = 0xff;
 };
 

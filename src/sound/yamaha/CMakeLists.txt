@@ -21,6 +21,15 @@ add_library(yamaha_xg STATIC
     mame/sound/gew.cpp
     mame/sound/multipcm.cpp
     mu5.cpp
+    mu15.cpp
+    mame/cpu/h8/swx00.cpp
+    mame/sound/swx00.cpp
+    tg100.cpp
+    fb01.cpp
+    mame/cpu/h8500/h8500.cpp
+    mame/cpu/h8500/h8520.cpp
+    mame/cpu/h8500/h8500_frt.cpp
+    mame/cpu/h8500/h8500_intc.cpp
     mame/sound/swp00.cpp
     mame/sound/swp30.cpp
     mame/video/hd44780.cpp
@@ -39,4 +48,4 @@ target_compile_features(yamaha_xg PRIVATE cxx_std_20)
 target_compile_options(yamaha_xg PRIVATE -Wno-sign-compare)
 # In swp30.cpp some variables are only used by the recompiler's code, which is compiled out here.
 set_source_files_properties(mame/sound/swp30.cpp PROPERTIES COMPILE_OPTIONS "-Wno-unused-variable;-Wno-unused-but-set-variable")
-target_link_libraries(yamaha_xg PRIVATE rom_sha256)
+target_link_libraries(yamaha_xg PRIVATE rom_sha256 ymfm)

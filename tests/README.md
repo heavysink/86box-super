@@ -67,6 +67,11 @@ Add `mu5/` and `mu10/` under `YAMAHA_ROM_DIR` with the two files for each
 listed in [the hardware notes](../doc/hardware/yamaha-xg.md). These tests
 check guest notes, stuck-note recovery, the MU5 LCD and VALUE switch, the
 MU10 POWER light and the MU5 output across different audio block sizes.
+For FB-01, TG100, MU15, MU90B and MU100B add `fb01/`, `tg100/`, `mu15/`,
+`mu90b/` and `mu100b/` as listed in the same notes. Both B folders need
+`sin-table.bin`. The device tests exercise MIDI playback, recovery from
+lost bytes and panel updates. The core tests compare FB-01 and TG100
+output across different block sizes. The table test also regenerates H8/500.
 The Yamaha panels and shared settings dialog can be tested without ROMs using
 `sc55_panel_tests --gtest_filter='YamahaPanel.*:RolandConfig.Yamaha*:RolandRoms.FindsBoards*'`.
 The tests that run the device on the ROMs are one for each model, so

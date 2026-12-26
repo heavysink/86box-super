@@ -21,6 +21,11 @@ const char *folder_of(xg_model model)
 {
 	switch (model) {
 	case xg_model::db60xg: return "db60xg";
+	case xg_model::fb01: return "fb01";
+	case xg_model::tg100: return "tg100";
+	case xg_model::mu90b: return "mu90b";
+	case xg_model::mu100b: return "mu100b";
+	case xg_model::mu15:   return "mu15";
 	case xg_model::mu5:    return "mu5";
 	case xg_model::mu10:   return "mu10";
 	case xg_model::mu50:   return "mu50";
@@ -287,21 +292,25 @@ int peak(const std::vector<s16> &pcm)
 	return peak(pcm, 0, 1e9);
 }
 
-TEST_F(Synth, Mu5ResamplingIsIndependentOfBlockSize)
+TEST_F(Synth, ResamplingIsIndependentOfBlockSize)
 {
-	if (!has_roms(xg_model::mu5))
+	const auto models = there({ xg_model::mu5, xg_model::tg100, xg_model::fb01 });
+	if (models.empty())
 		GTEST_SKIP();
-	const auto roms = roms_of(xg_model::mu5);
-	xg_synth whole(xg_model::mu5, roms), split(xg_model::mu5, roms);
-	send(whole, { 0x90, 60, 100 });
-	send(split, { 0x90, 60, 100 });
-	const auto expected = render(whole, RATE);
-	ASSERT_GT(peak(expected), 200);
-	std::vector<s16> actual(2 * RATE);
-	for (int i = 0; i < RATE; i += 113)
-		split.render(actual.data() + i * 2, std::min(113, RATE - i));
-	EXPECT_STREQ(split.error(), "");
-	EXPECT_EQ(expected, actual);
+	for (auto model : models) {
+		SCOPED_TRACE(folder_of(model));
+		const auto roms = roms_of(model);
+		xg_synth whole(model, roms), split(model, roms);
+		send(whole, { 0x90, 60, 100 });
+		send(split, { 0x90, 60, 100 });
+		const auto expected = render(whole, RATE);
+		ASSERT_GT(peak(expected), 200);
+		std::vector<s16> actual(2 * RATE);
+		for (int i = 0; i < RATE; i += 113)
+			split.render(actual.data() + i * 2, std::min(113, RATE - i));
+		EXPECT_STREQ(split.error(), "");
+		EXPECT_EQ(expected, actual);
+	}
 }
 
 // A pure C6 at 44.1 kHz has a relative second difference of 0.022. Held samples make it larger.
@@ -330,7 +339,7 @@ TEST_F(Synth, Mu5ResamplingKeepsAToneSmooth)
 
 TEST_F(Synth, PlaysAndReleasesALiveNote)
 {
-	const auto models = there({ xg_model::db50xg, xg_model::db60xg, xg_model::mu5, xg_model::mu10, xg_model::mu50, xg_model::mu90, xg_model::mu100, xg_model::mu100r });
+	const auto models = there({ xg_model::db50xg, xg_model::db60xg, xg_model::fb01, xg_model::tg100, xg_model::mu90b, xg_model::mu100b, xg_model::mu15, xg_model::mu5, xg_model::mu10, xg_model::mu50, xg_model::mu90, xg_model::mu100, xg_model::mu100r });
 	if (models.empty())
 		GTEST_SKIP() << "YAMAHA_ROM_DIR has no complete set of any model";
 	for (xg_model model : models) {
@@ -350,7 +359,7 @@ TEST_F(Synth, PlaysAndReleasesALiveNote)
 // the second. MAME plays the first two on both, so its MU90 is silent on the right.
 TEST_F(Synth, TheSwp30ModelsPlayALeftNoteOnTheLeftAndARightNoteOnTheRight)
 {
-	const auto models = there({ xg_model::mu90, xg_model::mu100 });
+	const auto models = there({ xg_model::mu90, xg_model::mu100, xg_model::mu90b, xg_model::mu100b });
 	if (models.empty())
 		GTEST_SKIP() << "YAMAHA_ROM_DIR has no MU90 or MU100";
 	for (xg_model model : models) {

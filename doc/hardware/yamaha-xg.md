@@ -1,4 +1,4 @@
-# Yamaha DB50XG, DB60XG, MU5, MU10, MU50, MU90, MU100 and MU100R
+# Yamaha MIDI sound modules and wavetable daughterboards
 
 The DB50XG and DB60XG are wavetable daughterboards for the Wave Blaster header
 of a sound card. 86Box runs each board's own firmware on an emulated H8/3002
@@ -44,6 +44,39 @@ device restarts and shares it with Sound Canvas gain knobs. The power switch and
 inputs are decorative. The LCD uses an approximate character font and
 segment layout. The LCD omits the MIC, LINE and BANK/PGM# legends.
 Neither daughterboard has a panel.
+
+## FB-01, TG100, MU15, MU90B and MU100B
+
+Choose **Yamaha → Configure → Synthesizer / sound module**. Scan the
+directory containing the extracted ROMs. The default folders are under
+`roms/sound/yamaha/`. The emulator checks file sizes and SHA-256 hashes.
+Supply your own ROMs, including the shared SWP30 sine table for both B models.
+
+| Folder | Required files |
+| --- | --- |
+| `fb01/` | `Yamaha_FB01.bin` |
+| `tg100/` | `xk731c0.ic4`, `xk992a0.ic6` |
+| `mu15/` | `xv684c0.bin` (combined program and waves) |
+| `mu90b/` | `xt040c0.ic9`, `xs518a0.ic22`, `xs743a0.ic23`, `sin-table.bin` |
+| `mu100b/` | `xu50710.ic11`, `sx518b0.ic34`, `sx743b0.ic35`, `xt445a0-828.ic36`, `xt461a0-829.ic37`, `xt462a0.ic39`, `xt463a0.ic38`, `sin-table.bin` |
+
+Open **Tools → Sound → Show MIDI synthesizer panel**. Try the following
+controls to check the firmware response. The drawings and fonts are approximate.
+
+- **FB-01** runs a Z80 and YM2164 FM synthesizer. Start on MIDI channel 1.
+  This module predates General MIDI. SYSTEM opens the configuration menu.
+  Use the eight switches to select instruments, voices and settings.
+- **TG100** runs an H8/520 and MultiPCM. EDIT switches from the voice name
+  to part parameters. PLAY returns to the main screen. The YM3413 effects,
+  indicator lamps and EEPROM writes are missing.
+- **MU15** runs the SWX00 from a shared program and sample ROM. VALUE +
+  changes GrandPno to BritePno. The panel exposes 33 switches. Audio is dry
+  stereo, so editing effects settings has no audible effect.
+- **MU90B and MU100B** run their own firmware with the SWP30. The panels
+  have a volume control and a MIDI activity light. Neither has an LCD.
+
+These modules start from defaults each time. The volume control sets host
+gain independently of the firmware. No module settings are saved to disk.
 
 ## MU5 and MU10
 
@@ -343,9 +376,9 @@ boards' files have the same sizes, so only the checksum can refuse a DB60XG
 program under the DB50XG's name. After putting the files right, use
 **Tools → Sound → MIDI output device → Restart device**.
 
-Use the program ROM as dumped. The loader reads the MU5 program directly
-and swaps the bytes of each 16-bit word for all other models. ROM images
-are not distributed with the code.
+Use the program ROM as dumped. The loader reads FB-01, MU5 and TG100 programs
+directly and swaps the bytes of each 16-bit word for the other models.
+ROM images are not distributed with the code.
 
 ## Behaviour
 
@@ -699,7 +732,7 @@ unavailable in the window; the tests hold the scan open for that.
   On a PC too slow for it, sound is left out.
 - The MU100 and MU100R are in the same state as the MU90, and have no
   plug-in boards.
-- On the three models with an SWP30, the sound can differ by a few units in
+- On models with an SWP30, the sound can differ by a few units in
   32,768 for a few seconds depending on the exact moments at which the
   emulation is stopped and started again, as it does between MAME and
   86Box. It cannot be heard.
@@ -714,3 +747,6 @@ MAME's files and the stand-in core are under the BSD-3-Clause licence in
 `src/sound/yamaha/LICENSE`; each of MAME's files names its authors. That
 licence allows their use in 86Box as long as the notices stay. The ROMs
 belong to Yamaha and are not part of 86Box.
+
+The FB-01 uses Andre Weissflog’s Z80 core under the zlib licence in
+`src/sound/yamaha/z80.h` and the existing ymfm library.

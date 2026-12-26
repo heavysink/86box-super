@@ -597,8 +597,8 @@ address_space::address_space(device_t &device, const address_space_config &confi
 		m_word_shift = -config.m_addr_shift; // addressed by word: ranges, no pages
 		return;
 	}
-	if (config.m_data_width != 16 || config.m_endianness != ENDIANNESS_BIG || config.m_addr_shift != 0)
-		throw emu_fatalerror("%s: only 16-bit big-endian and word-addressed little-endian address spaces are supported", device.tag());
+	if ((config.m_data_width != 16 && config.m_data_width != 8) || config.m_endianness != ENDIANNESS_BIG || config.m_addr_shift != 0)
+		throw emu_fatalerror("%s: only 8/16-bit big-endian and word-addressed little-endian address spaces are supported", device.tag());
 	m_pages.resize((u64(m_addrmask) + 1) >> PAGE_BITS);
 	m_handlers.resize(2); // 0 = unmapped, 1 = memory
 }

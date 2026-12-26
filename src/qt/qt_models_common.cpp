@@ -218,7 +218,8 @@ Models::MidiOutBrand(int id)
 #ifdef USE_YAMAHA
     if (device == &db50xg_device || device == &db60xg_device || device == &mu5_device || device == &mu10_device
         || device == &mu50_device || device == &mu90_device
-        || device == &mu100_device || device == &mu100r_device)
+        || device == &mu100_device || device == &mu100r_device
+        || device == &fb01_device || device == &tg100_device || device == &mu90b_device || device == &mu100b_device || device == &mu15_device)
         return YamahaBrand;
 #endif
     return NoBrand;

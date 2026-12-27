@@ -2,6 +2,7 @@
 #include "qt_midipanel.hpp"
 
 #include <QAbstractButton>
+#include <QContextMenuEvent>
 #include <QDial>
 #include <QKeyEvent>
 #include <QMouseEvent>
@@ -205,11 +206,34 @@ public:
     }
 
     bool lit = false;
+    bool held = false; // Not Qt's checked state: a screen reader would see check boxes, and its click would latch them.
 
     Switch sw;
 
 private:
     const bool mt32, pro, yamaha;
+
+    void mousePressEvent(QMouseEvent *event) override
+    {
+        if (event->button() != Qt::RightButton) {
+            QAbstractButton::mousePressEvent(event);
+            return;
+        }
+        if (!isDown()) // Losing focus would release a pressed switch.
+            clearFocus(); // Keep Space available for the panel shortcut.
+        if (isCheckable())
+            toggle();
+        else {
+            held = !held;
+            update();
+            emit toggled(held);
+        }
+    }
+
+    void contextMenuEvent(QContextMenuEvent *event) override
+    {
+        event->setAccepted(event->reason() != QContextMenuEvent::Keyboard); // The menu key still opens the menu.
+    }
 
     void mouseReleaseEvent(QMouseEvent *event) override
     {
@@ -223,6 +247,17 @@ private:
     void paintEvent(QPaintEvent *) override
     {
         QPainter p(this);
+        paintFace(p);
+        if (held || isChecked()) {
+            p.resetTransform();
+            p.setBrush(Qt::NoBrush);
+            p.setPen(QPen(QColor("#00e5ff"), 2));
+            p.drawRoundedRect(rect().adjusted(1, 1, -1, -1), 3, 3);
+        }
+    }
+
+    void paintFace(QPainter &p)
+    {
         p.setRenderHint(QPainter::Antialiasing);
         p.scale(width() / double(sw.rect.width()), height() / double(sw.rect.height()));
         QRectF face = QRectF(0, 0, sw.rect.width(), sw.rect.height()).adjusted(2, 2, -2, -3);
@@ -500,11 +535,11 @@ MidiPanel::MidiPanel(QWidget *parent, const QImage &lcd, int type)
         if ((this->type == MIDI_LCD_SC8850 && sw.bit == 19) || (this->type == MIDI_LCD_SC880 && sw.bit == 7))
             button->setParent(mainControl);
         buttons.append(button);
+        connect(button, &QAbstractButton::toggled, this, &MidiPanel::sendControls);
         if (sw.bit < 0) {
             button->setCheckable(true);
             button->setToolTip(this->type == MIDI_LCD_MU5 ? tr("Hold both OCT keys for the printed functions. Click again to play notes.")
                                                           : tr("Hold PLAY/EDIT for the printed functions. Click again to set the value."));
-            connect(button, &QAbstractButton::toggled, this, &MidiPanel::sendControls);
             return;
         }
         connect(button, &QAbstractButton::pressed, this, &MidiPanel::sendControls);
@@ -1047,7 +1082,7 @@ MidiPanel::sendControls()
         if (button->isCheckable()) {
             if (button->isChecked())
                 mask |= type == MIDI_LCD_MU5 ? (1u << 19) | (1u << 20) : 1u << 5;
-        } else if (button->isDown())
+        } else if (button->isDown() || button->held)
             mask |= UINT64_C(1) << button->sw.bit;
     }
     midi_lcd_set_controls(type, mask, mainControl->value());
@@ -1085,6 +1120,10 @@ MidiPanel::handleKey(QKeyEvent *event)
     const bool bracket = (mods & Qt::AltModifier) && !(mods & Qt::MetaModifier) && (text == "[" || text == "]");
     if (down && !bracket && (mods & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier)))
         return false;
+    if (down && event->key() == Qt::Key_Escape && clearHolds()) {
+        sendControls();
+        return true;
+    }
     if (MIDI_LCD_ENCODER(type) && (event->key() == Qt::Key_Up || event->key() == Qt::Key_Down)) {
         if (down)
             mainControl->setValue((mainControl->value() + (event->key() == Qt::Key_Up ? 1 : 99)) % 100);
@@ -1126,14 +1165,30 @@ MidiPanel::handleKey(QKeyEvent *event)
     return false;
 }
 
+bool
+MidiPanel::clearHolds()
+{
+    bool changed = false;
+    for (auto *button : buttons) {
+        if (button->held || button->isChecked()) {
+            // Send one switch state so the firmware never sees a partial release.
+            const QSignalBlocker block(button);
+            button->held = false;
+            button->setChecked(false);
+            button->update();
+            changed = true;
+        }
+    }
+    return changed;
+}
+
 void
 MidiPanel::releaseButtons()
 {
     pressedKeys.clear();
-    for (auto *button : buttons) {
+    clearHolds();
+    for (auto *button : buttons)
         button->setDown(false);
-        button->setChecked(false);
-    }
     // A held slider runs on until its release.
     QMouseEvent release(QEvent::MouseButtonRelease, QPointF(), QPointF(), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
     for (QObject *slider : findChildren<QSlider *>())

@@ -34,7 +34,7 @@ to enable the `net.86box.88emu.mt32/2` extension. The firmware scans the
 switches and dial and drives the LCD and MIDI Message lamp. Older `/1` plugins
 support ordinary panel controls. Stock plugins still play MIDI without a panel.
 
-With the updated plugin, right-click the panel and choose **Restart in test
+With the updated plugin, right-click the background and choose **Restart in test
 mode** (Part 3 + Volume) or **Restart to show firmware version** (Part 4 +
 Rhythm + Master Volume). These commands restart the synth and discard its
 temporary edits. The plugin holds the switches through the power-on scan
@@ -54,6 +54,7 @@ panel focused, the following keys also work.
 | M | Return to master volume |
 | ↑, ↓ | Turn the dial |
 
-Right-click for **Follow main window**, **LCD only** and **Always on top**.
+Right-click a switch to [hold it](roland-modules.md#holding-several-buttons).
+Right-click the background for **Follow main window**, **LCD only** and **Always on top**.
 Closing the panel leaves playback running. Reopen it under **Tools → Sound →
 Show MIDI synthesizer panel**.

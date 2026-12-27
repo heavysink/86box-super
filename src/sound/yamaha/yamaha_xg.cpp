@@ -441,8 +441,10 @@ const char *xg_synth::error() const
 	return m_impl->error.c_str();
 }
 
-bool xg_synth::panel(std::uint64_t buttons, std::uint8_t ddram[80], std::uint8_t cgram[64], int &leds)
+bool xg_synth::panel(std::uint64_t buttons, std::uint8_t ddram[80], std::uint8_t cgram[64], int &leds, int *cursor)
 {
+	if (cursor)
+		*cursor = -1;
 	auto &core = m_impl->core;
 	mu50_lcd_device *lcd = nullptr;
 	if (auto *board = core.board(); m_impl->screenless || (board && board->mu10())) {
@@ -484,5 +486,7 @@ bool xg_synth::panel(std::uint64_t buttons, std::uint8_t ddram[80], std::uint8_t
 	std::copy_n(lcd->display_ram(), 40, ddram);
 	std::copy_n(lcd->display_ram() + 0x40, 40, ddram + 40);
 	std::copy_n(lcd->character_ram(), 64, cgram);
+	if (cursor)
+		*cursor = lcd->cursor();
 	return lcd->display_on();
 }

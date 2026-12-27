@@ -3,6 +3,7 @@
 
 #include <QWidget>
 #include <QDial>
+#include <QHash>
 
 struct midi_lcd_t;
 class PanelDial final : public QDial {
@@ -34,6 +35,9 @@ private:
     void sendControls();
     QRect sliderRect(int i) const;
     void paintMu(QPainter &p) const;
+    void paintMu5(QPainter &p) const;
+    void paintMu10(QPainter &p) const;
+    void paintMu15(QPainter &p) const;
     void paintMt32(QPainter &p) const;
     void paintSimple(QPainter &p) const;
     void paintModules(QPainter &p) const;
@@ -42,7 +46,7 @@ private:
     void paintSc55(QPainter &p) const;
 
     const QImage &display;
-    QDial *dial;
+    QAbstractSlider *mainControl = nullptr;
     QDial *volume = nullptr;
     QDial *valueWheel = nullptr;
     int wheelValue = 0;
@@ -50,4 +54,5 @@ private:
     int leds = 0;
     class PanelButton;
     QList<PanelButton *> buttons;
+    QHash<quint32, int> pressedKeys; // Scan code to key
 };

@@ -41,6 +41,7 @@ public:
 	const u8 *display_ram() const { return m_ddram; }
 	const u8 *character_ram() const { return m_cgram; }
 	bool display_on() const { return m_display_on; }
+	int cursor() const { return m_cursor_on && m_active_ram == DDRAM ? m_ac : -1; } // DDRAM address, -1 if hidden
 
 	// device interface
 	void write(offs_t offset, u8 data);

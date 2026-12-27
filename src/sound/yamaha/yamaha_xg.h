@@ -51,7 +51,7 @@ public:
 	~xg_synth();
 
 	// Called by the render owner with the selected model’s switch matrix.
-	bool panel(std::uint64_t buttons, std::uint8_t ddram[80], std::uint8_t cgram[64], int &leds);
+	bool panel(std::uint64_t buttons, std::uint8_t ddram[80], std::uint8_t cgram[64], int &leds, int *cursor = nullptr);
 
 	// Send one MIDI byte to the board, starting now. Bytes travel at MIDI speed,
 	// one every 320 us, in the order given, so the board has a byte 0.35 ms

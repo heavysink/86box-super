@@ -93,7 +93,7 @@ typedef struct midi_lcd_t {
     uint32_t serial;    /* changes whenever the contents change */
     char     text[21];  /* MT-32: 20 characters plus terminator */
     int      led;       /* MT-32: MIDI MESSAGE. SC-55mkII: ALL and MUTE. */
-    int      cursor;    /* JV-880: controller address, -1 if hidden */
+    int      cursor;    /* JV-880, TG100: controller address, -1 if hidden */
     int      on;        /* LCD enabled */
     int      mt32_bootable; /* Firmware accepts power-on chords */
     int      knob;      /* physical position, 0-100 */

@@ -67,16 +67,24 @@ controls to check the firmware response. The drawings and fonts are approximate.
 - **FB-01** runs a Z80 and YM2164 FM synthesizer. Start on MIDI channel 1.
   This module predates General MIDI. SYSTEM opens the configuration menu.
   Use the eight switches to select instruments, voices and settings.
+  The dial next to the display controls output gain in 86Box.
 - **TG100** runs an H8/520 and MultiPCM. EDIT switches from the voice name
-  to part parameters. PLAY returns to the main screen. The YM3413 effects,
+  to part parameters. PLAY returns to the main screen. Hold **T** and **E**
+  together (PART and EDIT) for the system pages. The YM3413 effects,
   indicator lamps and EEPROM writes are missing.
 - **MU15** runs the SWX00 from a shared program and sample ROM. VALUE +
-  changes GrandPno to BritePno. The panel exposes 33 switches. The 25 keys
-  marked with functions play notes by default. Hold **P** while clicking a function, or click **EDIT HOLD**
-  once before selecting the function and again before changing its value. Audio is
-  dry stereo, so editing effects settings has no audible effect.
+  changes GrandPno to BritePno. The 25 black and white keys play notes by
+  default. Hold **P** while clicking a key to use its printed function, or
+  click **EDIT HOLD** before selecting the function and again before changing
+  its value. Hold **X** (XG BANK) while clicking VALUE to change the bank.
+  86Box places **EDIT HOLD** and the output volume dial below the display.
+  Audio is dry stereo, so editing effects has no audible effect.
 - **MU90B and MU100B** run their own firmware with the SWP30. The panels
-  have a volume control and a MIDI activity light. Neither has an LCD.
+  show power and MIDI A/B lamps. MIDI A flashes for the single emulated
+  input. MIDI B stays dark. Neither module has an LCD.
+
+On the TG100, MU90B and MU100B the analog input controls, sockets and
+power switches are shown for reference. The output volume dial works.
 
 These modules start from defaults each time. The volume control sets host
 gain independently of the firmware. No module settings are saved to disk.
@@ -93,6 +101,8 @@ these folders under `roms/sound/yamaha/`. Each pair is checked by SHA-256.
 | `mu10/` | `xs289a0.ic07` | `xr709a0.ic11` |
 
 Open **Tools → Sound → Show MIDI synthesizer panel** for either module.
+Both show the right side next to the top panel. Drag **VOLUME** below
+**LINE OUT/PHONES** up to raise the overall output level or down to lower it.
 
 - **MU5** runs its General MIDI firmware on an H8/3002 with a YMW-258-F
   (MultiPCM). The panel shows the eight-character name, part, signed value,
@@ -101,18 +111,20 @@ Open **Tools → Sound → Show MIDI synthesizer panel** for either module.
   The 25 keys marked with digits and functions play notes by default.
   Hold both Up and Down or click **OCT HOLD** before using a printed
   function such as VOL or entering digits and pressing Return. Click
-  **OCT HOLD** again to play notes. Leaving the panel releases both keys.
+  **OCT HOLD** again to play notes. **VOL** adjusts the selected part.
+  Leaving the panel releases both octave keys.
   The layout is approximate. The display uses the existing character controller in
   place of the LC7985.
 - **MU10** uses the H8/3002 and SWP00 with a single wave ROM. Like the
-  hardware, it has no LCD. The POWER light stays on and briefly goes
-  dark when a note arrives.
+  hardware, it has no LCD. The red POWER light briefly goes dark when
+  a note arrives. The two **A/D INPUT VOLUME** controls on top are
+  shown for reference only.
 - Start with the volume low when switching to the MU5. In tests it played
   about 10 dB louder than the other modules. Loud passages can clip inside
-  the emulated chip before the volume knob takes effect. The output level
+  the emulated chip before output gain is applied. The output level
   has not been calibrated against a physical MU5.
-- Both panels control output volume. Analog inputs, MIDI output from the
-  modules and persistent battery RAM are unsupported.
+- Analog inputs, MIDI output from the modules and persistent battery RAM
+  are unsupported.
 
 ## MU50
 

@@ -87,11 +87,11 @@ struct yamaha_t {
     {
         if (!panel)
             return;
-        int gain, leds = 0;
+        int gain, leds = 0, cursor = -1;
         uint8_t ddram[80], cgram[64];
         const auto buttons = midi_lcd_read_controls(&gain, nullptr);
-        const bool on = core->panel(buttons, ddram, cgram, leds);
-        midi_lcd_set_chars(on, ddram, cgram, leds, -1);
+        const bool on = core->panel(buttons, ddram, cgram, leds, &cursor);
+        midi_lcd_set_chars(on, ddram, cgram, leds, cursor);
         if (gain != 100)
             for (int i = 0; i < block_frames * 2; i++)
                 samples[i] = (int16_t) (samples[i] * gain / 100);

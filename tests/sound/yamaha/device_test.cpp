@@ -305,7 +305,7 @@ xg_synth::xg_synth(xg_model model, const std::vector<std::vector<std::uint8_t>> 
 }
 xg_synth::~xg_synth() = default;
 
-bool xg_synth::panel(uint64_t, uint8_t *ddram, uint8_t *cgram, int &leds)
+bool xg_synth::panel(uint64_t, uint8_t *ddram, uint8_t *cgram, int &leds, int *)
 {
 	std::fill_n(ddram, 80, ' ');
 	std::fill_n(cgram, 64, 0);
@@ -1614,6 +1614,7 @@ TEST_P(DeviceRomOn, OnlyModulesHaveInteractivePanels)
         midi_lcd_get(&lcd);
         const auto line = std::string((char *) lcd.ddram, 8) + std::string((char *) lcd.ddram + 40, 8);
         EXPECT_EQ(line, fm ? "#1 Combine    ON" : " 1>Volume:   100");
+        EXPECT_EQ(lcd.cursor, fm ? -1 : 0x47); // the FB-01 never shows a cursor
         EXPECT_GT(NotePeak(), 0);
         return;
     }

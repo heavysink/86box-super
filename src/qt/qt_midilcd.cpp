@@ -138,16 +138,25 @@ static const uint8_t muSigns[16][8] = {
 // The MU controller uses two rows of 40 bytes. The glass routes the last
 // two text columns to the part and MIDI numbers, and custom glyphs to the icon.
 static void
-renderMu(QImage &image, const midi_lcd_t &lcd)
+renderMu(QImage &image, const midi_lcd_t &lcd, bool full)
 {
     QPainter p(&image);
     const bool blue = lcd.type == MIDI_LCD_MU100;
-    const QColor ink(blue ? "#072942" : "#182f16");
+    const bool fb01 = full && lcd.type == MIDI_LCD_FB01;
+    const QColor ink(fb01 ? "#ff9575" : blue ? "#072942" : "#182f16");
     QLinearGradient glass(0, 0, 0, 240);
     glass.setColorAt(0, blue ? "#2789c7" : "#80a84a");
     glass.setColorAt(0.45, blue ? "#83dafa" : "#bfdf69");
     glass.setColorAt(1, blue ? "#4ab5ef" : "#99c653");
-    p.fillRect(image.rect(), lcd.on ? QBrush(glass) : QBrush(QColor("#465044")));
+    if (full && (lcd.type == MIDI_LCD_MU5 || lcd.type == MIDI_LCD_MU15)) {
+        glass.setColorAt(0, QColor("#978870"));
+        glass.setColorAt(.45, QColor("#c6b697"));
+        glass.setColorAt(1, QColor("#b8ab90"));
+    }
+    if (fb01)
+        p.fillRect(image.rect(), QColor("#171015"));
+    else
+        p.fillRect(image.rect(), lcd.on ? QBrush(glass) : QBrush(QColor("#465044")));
     if (!lcd.on)
         return;
     const auto *ram = lcd.ddram;
@@ -160,13 +169,16 @@ renderMu(QImage &image, const midi_lcd_t &lcd)
     };
     if (MIDI_LCD_YAMAHA_16(lcd.type)) {
         // The two 8-character lines are mounted side by side.
-        for (int i = 0; i < 16; ++i)
+        for (int i = 0; i < 16; ++i) {
             glyph(20 + 48 * i, 18, 8, ram[i < 8 ? i : 40 + i - 8]);
+            if (lcd.cursor == (i < 8 ? i : 64 + i - 8))
+                p.fillRect(20 + 48 * i, 74, 39, 7, ink);
+        }
         return;
     }
     if (lcd.type == MIDI_LCD_MU5 || lcd.type == MIDI_LCD_MU15) {
         for (int i = 0; i < 8; ++i)
-            glyph(29 + 58 * i, 24, 9, ram[i]);
+            glyph((full ? 322 : 29) + 58 * i, 24, 9, ram[i]);
         const auto *cg = lcd.cgram;
         // The MU5 routes custom glyph rows to seven-segment digits and 16 part meters.
         auto digit = [&](int x, int a, int b) {
@@ -178,6 +190,8 @@ renderMu(QImage &image, const midi_lcd_t &lcd)
             if (b & 8)  p.fillRect(x + 6, 100, 26, 6, ink);
             if (b & 16) p.fillRect(x + 32, 74, 6, 26, ink);
         };
+        if (full)
+            p.translate(-480, -12);
         digit(503, cg[6], cg[14]);
         digit(548, cg[5], cg[13]);
         for (int i = 0; i < 3; ++i)
@@ -191,8 +205,12 @@ renderMu(QImage &image, const midi_lcd_t &lcd)
         font.setPixelSize(20);
         font.setBold(true);
         p.setFont(font);
-        p.drawText(QRect(493, 4, 103, 28), Qt::AlignCenter, "PART");
-        p.drawText(QRect(628, 4, 146, 28), Qt::AlignCenter, "VALUE");
+        if (full)
+            p.translate(480, 12);
+        else {
+            p.drawText(QRect(493, 4, 103, 28), Qt::AlignCenter, "PART");
+            p.drawText(QRect(628, 4, 146, 28), Qt::AlignCenter, "VALUE");
+        }
         // The keyboard's octave, up to four up or down. The unit shows small arrows.
         const int up = !!(cg[11] & 4) + !!(cg[10] & 4) + !!(cg[9] & 4) + !!(cg[8] & 4);
         const int down = !!(cg[12] & 8) + !!(cg[12] & 4) + !!(cg[13] & 4) + !!(cg[14] & 4);
@@ -206,7 +224,8 @@ renderMu(QImage &image, const midi_lcd_t &lcd)
                 if (cg[address] & mask)
                     p.fillRect(x, 116 + 6 * row, 39, 4, ink);
             }
-            p.drawText(QRect(x, 211, 39, 28), Qt::AlignCenter, QString::number(part + 1));
+            if (!full)
+                p.drawText(QRect(x, 211, 39, 28), Qt::AlignCenter, QString::number(part + 1));
         }
         return;
     }
@@ -351,7 +370,7 @@ MidiLcdWindow::poll()
     const int stride = image.bytesPerLine() / 4;
     const auto grid = dotGrid(qAbs(shape));
     if (MIDI_LCD_YAMAHA(qAbs(shape))) {
-        renderMu(image, lcd);
+        renderMu(image, lcd, MIDI_LCD_HAS_PANEL(shape));
     } else if (!grid.isEmpty()) {
         const bool green = qAbs(shape) == MIDI_LCD_JV1080 || qAbs(shape) == MIDI_LCD_PROE;
         image.fill(lcd.on ? (green ? 0xff83d68a : 0xffffb854) : 0xff543b26);
@@ -453,7 +472,8 @@ MidiLcdWindow::setShape(int newShape)
     }
     setMinimumSize(size / 4);
     if (!first) {
-        const int w = full ? qMax(620, width()) : width();
+        const int minWidth = qMax(620, size.width() / 2);
+        const int w = full ? qMax(minWidth, width()) : width();
         resize(w, w * size.height() / size.width());
     }
     if (panel) {
@@ -468,28 +488,49 @@ void
 MidiLcdWindow::placePanel()
 {
     auto *owner = parentWidget();
-    if (!owner || !attached || owner->isMinimized() || owner->isFullScreen())
+    const bool flexible = shape == MIDI_LCD_MU5 || shape == MIDI_LCD_MU15 ||
+                          MIDI_LCD_YAMAHA_NO_LCD(shape) || MIDI_LCD_YAMAHA_16(shape);
+    if (!owner || !attached) {
+        // Detached windows keep their position, but their initial size must fit the screen.
+        auto *handle = windowHandle();
+        if (flexible && handle && handle->screen()) {
+            const auto available = handle->screen()->availableGeometry().size();
+            const auto frame = frameGeometry().size();
+            if (frame.width() > available.width() || frame.height() > available.height())
+                resize(size().scaled(available - (frame - size()), Qt::KeepAspectRatio));
+        }
+        return;
+    }
+    if (owner->isMinimized() || owner->isFullScreen())
         return;
     const QRect frame = owner->frameGeometry();
-    if (frame == lastFrame)
+    // X11 tells the size of the title bar only after the first show. A later change means that
+    // the panel was dragged to a monitor with another scale. Leave it there.
+    const QSize trim = frameGeometry().size() - this->size();
+    if (frame == lastFrame && (trim.isNull() || !lastTrim.isNull()))
         return;
     lastFrame = frame;
+    lastTrim = trim;
     const auto size = panel->sizeHint();
     const bool tallRack = shape == MIDI_LCD_JV1080 || shape == MIDI_LCD_JV2080 || shape == MIDI_LCD_XV3080;
-    const int minWidth = shape == MIDI_LCD_JV880_PANEL || shape == MIDI_LCD_SC880 || shape == MIDI_LCD_MU100R ? 930 : 620;
+    const int minWidth = shape == MIDI_LCD_JV880_PANEL || shape == MIDI_LCD_SC880 || shape == MIDI_LCD_MU100R ? 930 : qMax(620, size.width() / 2);
     int w = qMax(tallRack ? 930 : minWidth, owner->width());
     auto *handle = owner->windowHandle();
     const QRect screen = handle && handle->screen() ? handle->screen()->availableGeometry() : QRect();
-    const QSize trim = frameGeometry().size() - this->size();
     if (screen.isValid())
         w = qMin(w, size.scaled(screen.width() - trim.width(), screen.height() * 9 / 10 - trim.height(),
                                 Qt::KeepAspectRatio).width());
     const bool canPlace = screen.isValid() && !QApplication::platformName().contains("wayland");
-    if (canPlace && tallRack) {
+    const int fitMinimum = flexible ? minimumWidth() : minWidth;
+    const int right = screen.right() - frame.right();
+    const int left = frame.left() - screen.left();
+    const int sideWidth = qMax(left, right) - trim.width();
+    if (canPlace && (tallRack || flexible)) {
         const int gap = qMax(frame.top() - screen.top(), screen.bottom() - frame.bottom()) - trim.height();
         // The height in resize() rounds down, so stop one pixel before the next height.
         const int fitWidth = ((gap + 1) * size.width() - 1) / size.height();
-        if (fitWidth >= minWidth)
+        // Shrink into the gap only if the panel would not be larger beside the VM.
+        if (fitWidth >= fitMinimum && gap >= minimumHeight() && (tallRack || fitWidth >= qMin(w, sideWidth)))
             w = qMin(w, fitWidth);
     }
     resize(w, w * size.height() / size.width());
@@ -501,14 +542,17 @@ MidiLcdWindow::placePanel()
     if (y + frameGeometry().height() > screen.bottom() + 1) {
         y = frame.top() - frameGeometry().height();
         if (y < screen.top()) {
-            const int right = screen.right() - frame.right();
-            const int left = frame.left() - screen.left();
-            const int sideWidth = qMax(left, right) - trim.width();
-            if (sideWidth >= minWidth) {
+            if (sideWidth >= fitMinimum) {
                 w = qMin(w, sideWidth);
                 resize(w, w * size.height() / size.width());
                 x = right >= frameGeometry().width() ? frame.right() + 1 : frame.left() - frameGeometry().width();
                 y = frame.top();
+            } else if (flexible) {
+                // No edge fits. The corner farthest from the VM minimizes overlap.
+                resize(minimumSize());
+                x = left > right ? screen.left() : screen.right() - frameGeometry().width() + 1;
+                y = frame.top() - screen.top() > screen.bottom() - frame.bottom()
+                        ? screen.top() : screen.bottom() - frameGeometry().height() + 1;
             }
         }
     }
@@ -547,7 +591,9 @@ bool
 MidiLcdWindow::event(QEvent *event)
 {
     if (rack && MIDI_LCD_HAS_PANEL(shape)) {
-        if (event->type() == QEvent::WindowDeactivate || event->type() == QEvent::Hide)
+        // The menu takes the release of whatever is held.
+        if (event->type() == QEvent::WindowDeactivate || event->type() == QEvent::Hide ||
+            event->type() == QEvent::ContextMenu)
             rack->releaseButtons();
         if ((event->type() == QEvent::KeyPress || event->type() == QEvent::KeyRelease) &&
             panel->isEnabled() && rack->handleKey(static_cast<QKeyEvent *>(event)))
@@ -575,6 +621,8 @@ MidiLcdWindow::showEvent(QShowEvent *event)
 {
     lastFrame = {};
     poll();
+    if (!attached && MIDI_LCD_HAS_PANEL(shape))
+        placePanel();
     timer.start();
     if (!event->spontaneous())
         emit visibilityChanged(true);

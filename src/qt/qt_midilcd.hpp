@@ -45,6 +45,7 @@ private:
     bool lcdOnly = false;
     bool suspended = false;
     QRect lastFrame;
+    QSize lastTrim;
     QTimer   timer;
     QImage   image;
     QImage   glass;

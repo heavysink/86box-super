@@ -5,11 +5,15 @@
 #include <86box/midi_lcd.h>
 #include <QAbstractButton>
 #include <QApplication>
+#include <QContextMenuEvent>
 #include <QDial>
+#include <QEventLoop>
 #include <QSlider>
 #include <QScreen>
 #include <QKeyEvent>
 #include <QMap>
+#include <QTimer>
+#include <algorithm>
 #include <gtest/gtest.h>
 
 static int savedVisible;
@@ -159,10 +163,59 @@ TEST(Sc55Panel, LampOnlyChangeRedrawsOnce)
     EXPECT_EQ(state.serial, serial + 1);
 }
 
+// Click every button in physical reading order. Its label must sit on the firmware contact that does this job.
+static void
+expectButtons(int type, const QList<QPair<QString, int>> &expected)
+{
+    QImage lcd;
+    MidiPanel panel(nullptr, lcd, type);
+    panel.resize(panel.sizeHint());
+    panel.show();
+    auto buttons = panel.findChildren<QAbstractButton *>();
+    ASSERT_EQ(buttons.size(), expected.size());
+    std::sort(buttons.begin(), buttons.end(), [](auto *a, auto *b) {
+        return a->y() == b->y() ? a->x() < b->x() : a->y() < b->y();
+    });
+    for (int i = 0; i < expected.size(); ++i) {
+        SCOPED_TRACE(expected[i].first.toStdString());
+        EXPECT_EQ(buttons[i]->accessibleName(), expected[i].first);
+        if (expected[i].second < 0)
+            continue;
+        buttons[i]->click();
+        int knob;
+        for (int tick = 0; tick < 20; ++tick)
+            EXPECT_EQ(midi_lcd_read_controls(&knob, nullptr), tick < 10 ? UINT64_C(1) << expected[i].second : 0);
+    }
+}
+
+TEST(YamahaPanel, ButtonsCloseTheContactsTheyName)
+{
+    midi_lcd_set_type(MIDI_LCD_FB01);
+    expectButtons(MIDI_LCD_FB01, { { "SYSTEM\nSET UP", 0 }, { "INST\nSELECT", 1 }, { "DATA ENTRY\n-1/NO", 6 }, { "DATA ENTRY\n+1/YES", 7 },
+                                   { "INST\nASSIGN", 2 }, { "INST\nFUNCTION", 3 }, { "VOICE\nFUNCTION", 4 }, { "VOICE\nSELECT", 5 } });
+    midi_lcd_set_type(MIDI_LCD_TG100);
+    expectButtons(MIDI_LCD_TG100, { { "PLAY", 5 }, { "PART", 4 }, { "EDIT", 3 }, { "CURSOR", 2 }, { "- / NO", 1 }, { "+ / YES", 0 } });
+    midi_lcd_set_type(MIDI_LCD_MU5);
+    expectButtons(MIDI_LCD_MU5, { { "PART -", 0 }, { "PART +", 1 }, { "VALUE -", 2 }, { "VALUE +", 3 }, { "MUTE", 4 }, { "EXIT", 5 }, { "OCT HOLD", -1 },
+                                  { "1", 18 }, { "2", 17 }, { "3", 16 }, { "4", 15 }, { "5", 14 }, { "6", 13 }, { "7", 12 }, { "8", 8 }, { "9", 7 }, { "0", 6 },
+                                  { "OCT -", 20 }, { "OCT +", 19 }, { "MSTR TUNE", 21 }, { "TRANSPOSE", 22 }, { "MUTE LOCK", 23 }, { "VELOCITY", 24 },
+                                  { "LOCAL CTRL", 25 }, { "DUMP OUT", 26 }, { "INIT ALL", 27 }, { "VOL", 28 }, { "PAN", 29 }, { "MIDI CH", 30 },
+                                  { "NOTE SHIFT", 31 }, { "PART TUNE", 32 }, { "BEND RANGE", 33 }, { "+/-", 34 }, { "ENTER", 35 } });
+    midi_lcd_set_type(MIDI_LCD_MU15);
+    expectButtons(MIDI_LCD_MU15, { { "EDIT HOLD", -1 }, { "PART -", 2 }, { "PART +", 1 }, { "VALUE -", 0 }, { "VALUE +", 3 }, { "XG BANK", 4 }, { "PLAY/EDIT", 5 },
+                                   { "OCT -", 18 }, { "OCT +", 19 }, { "MSTR TUNE", 20 }, { "VELOCITY", 17 }, { "LOCAL CTRL", 16 }, { "DUMP OUT", 15 },
+                                   { "INIT ALL", 12 }, { "VOL", 13 }, { "PAN", 14 }, { "NOTE SHIFT", 6 }, { "SOLO", 7 }, { "MUTE", 8 },
+                                   { "DRY LVL", 21 }, { "INS/SYS", 22 }, { "VAR TYPE", 23 }, { "VAR SEND", 26 }, { "CHO TYPE", 25 }, { "CHO SEND", 24 },
+                                   { "REV TYPE", 27 }, { "REV SEND", 28 }, { "VIB RATE", 29 }, { "VIB DEPTH", 32 }, { "VIB DELAY", 31 }, { "ATTACK", 30 },
+                                   { "RELEASE", 33 }, { "CUTOFF", 34 }, { "RESONANCE", 35 } });
+    midi_lcd_set_type(MIDI_LCD_NONE);
+}
+
 TEST(YamahaPanel, PortableModules)
 {
     for (int type : { MIDI_LCD_MU5, MIDI_LCD_MU15, MIDI_LCD_MU10 }) {
         midi_lcd_set_type(type);
+        midi_lcd_set_controls(type, 0, 42);
         MidiLcdWindow window;
         window.show();
         EXPECT_TRUE(window.windowTitle().contains(type == MIDI_LCD_MU5 ? "MU5" : type == MIDI_LCD_MU15 ? "MU15" : "MU10"));
@@ -170,8 +223,31 @@ TEST(YamahaPanel, PortableModules)
         ASSERT_EQ(buttons.size(), type == MIDI_LCD_MU10 ? 0 : 34);
         for (auto *button : buttons)
             EXPECT_TRUE(button->parentWidget()->rect().contains(button->geometry()));
+        auto *volume = window.findChild<QAbstractSlider *>();
+        ASSERT_NE(volume, nullptr);
+        if (type == MIDI_LCD_MU15) {
+            EXPECT_NE(window.findChild<QDial *>(), nullptr);
+        } else {
+            EXPECT_EQ(window.findChild<QDial *>(), nullptr);
+            const auto sliders = window.findChildren<QSlider *>();
+            ASSERT_EQ(sliders.size(), 1);
+            EXPECT_EQ(volume, sliders.first());
+            EXPECT_EQ(sliders.first()->orientation(), Qt::Vertical);
+            EXPECT_TRUE(volume->parentWidget()->rect().contains(volume->geometry()));
+            EXPECT_GT(volume->x(), volume->parentWidget()->width() * 4 / 5);
+            EXPECT_EQ(volume->value(), 42);
+        }
+        for (auto *button : buttons) {
+            EXPECT_FALSE(button->geometry().intersects(volume->geometry()));
+            for (auto *other : buttons)
+                if (button != other) {
+                    EXPECT_FALSE(button->geometry().intersects(other->geometry()));
+                }
+        }
         if (type == MIDI_LCD_MU5) {
             auto *hold = buttons.last();
+            for (auto *button : buttons)
+                EXPECT_LT(button->geometry().right(), volume->x());
             ASSERT_TRUE(hold->isCheckable());
             auto *enter = buttons[buttons.size() - 2];
             EXPECT_TRUE(enter->toolTip().contains("OCT HOLD"));
@@ -179,38 +255,167 @@ TEST(YamahaPanel, PortableModules)
             enter->click();
             window.hide();
             EXPECT_FALSE(hold->isChecked());
-            constexpr uint64_t octaves = (1u << 19) | (1u << 20);
-            int knob;
-            for (uint64_t state : { octaves, octaves | (UINT64_C(1) << 35), octaves, uint64_t(0) })
-                for (int i = 0; i < 10; ++i) {
-                    EXPECT_EQ(midi_lcd_read_controls(&knob, nullptr), state);
-                }
             window.show();
+            for (int key : { Qt::Key_Up, Qt::Key_Down }) {
+                QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier);
+                QKeyEvent release(QEvent::KeyRelease, key, Qt::NoModifier);
+                QApplication::sendEvent(volume, &press);
+                QApplication::sendEvent(volume, &release);
+                EXPECT_EQ(volume->value(), 42);
+            }
+            constexpr uint64_t up = 1u << 19, down = 1u << 20, octaves = up | down;
+            const uint64_t states[] = { octaves, octaves | (UINT64_C(1) << 35), octaves, 0, up, 0, down, 0 };
+            for (uint64_t state : states)
+                for (int i = 0; i < 10; ++i) {
+                    int gain;
+                    EXPECT_EQ(midi_lcd_read_controls(&gain, nullptr), state);
+                    EXPECT_EQ(gain, 42);
+                }
         }
         else if (type == MIDI_LCD_MU15) {
-            buttons[32]->click();
             int knob;
-            EXPECT_EQ(midi_lcd_read_controls(&knob, nullptr), UINT64_C(1) << 35);
-            for (int i = 0; i < 19; ++i)
-                midi_lcd_read_controls(&knob, nullptr);
             for (uint64_t held : { UINT64_C(1) << 5, UINT64_C(0) }) { // EDIT HOLD
                 buttons.last()->click();
                 for (int i = 0; i < 10; ++i)
                     EXPECT_EQ(midi_lcd_read_controls(&knob, nullptr), held);
             }
         }
-        auto *dial = window.findChild<QDial *>();
-        ASSERT_NE(dial, nullptr);
-        dial->setValue(37);
+        volume->setValue(37);
         int gain;
         midi_lcd_read_controls(&gain, nullptr);
         EXPECT_EQ(gain, 37);
         midi_lcd_set_type(type);
         midi_lcd_read_controls(&gain, nullptr);
         EXPECT_EQ(gain, 37);
-        dial->setValue(100);
+        volume->setValue(100);
         EXPECT_FALSE(window.grab().isNull());
     }
+    midi_lcd_set_type(MIDI_LCD_NONE);
+}
+
+// Qt lets go of a pressed button when a click elsewhere takes its focus. One held by its key must stay down.
+TEST(YamahaPanel, KeyHoldsAClickedButton)
+{
+    midi_lcd_set_type(MIDI_LCD_MU15);
+    MidiLcdWindow window;
+    window.show();
+    window.activateWindow();
+    QApplication::processEvents();
+    const auto buttons = window.findChildren<QAbstractButton *>();
+    ASSERT_EQ(buttons.size(), 34);
+    auto *edit = buttons[5], *vol = buttons[13];
+    ASSERT_EQ(edit->accessibleName(), "PLAY/EDIT");
+    EXPECT_TRUE(edit->focusPolicy() & Qt::ClickFocus); // Otherwise the arrow keys stay with a VOLUME knob used before.
+    edit->setFocus();
+    ASSERT_TRUE(edit->hasFocus());
+    QKeyEvent press(QEvent::KeyPress, Qt::Key_P, Qt::NoModifier);
+    QKeyEvent release(QEvent::KeyRelease, Qt::Key_P, Qt::NoModifier);
+    QApplication::sendEvent(edit, &press);
+    vol->setFocus();
+    EXPECT_TRUE(edit->isDown());
+    QApplication::sendEvent(vol, &release);
+    EXPECT_FALSE(edit->isDown());
+    midi_lcd_set_type(MIDI_LCD_NONE);
+}
+
+// An attached panel follows the VM window, so a held button can move away from under the mouse.
+TEST(YamahaPanel, LettingGoCountsOutsideTheButton)
+{
+    midi_lcd_set_type(MIDI_LCD_TG100);
+    QImage lcd;
+    MidiPanel panel(nullptr, lcd, MIDI_LCD_TG100);
+    auto *button = panel.findChild<QAbstractButton *>();
+    ASSERT_NE(button, nullptr);
+    int releases = 0;
+    QObject::connect(button, &QAbstractButton::released, [&] { ++releases; });
+    QMouseEvent press(QEvent::MouseButtonPress, QPointF(5, 5), QPointF(5, 5), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QMouseEvent release(QEvent::MouseButtonRelease, QPointF(-90, 5), QPointF(5, 5), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+    QApplication::sendEvent(button, &press);
+    QApplication::sendEvent(button, &release);
+    int knob;
+    for (int tick = 0; tick < 20; ++tick)
+        EXPECT_EQ(midi_lcd_read_controls(&knob, nullptr), tick < 10 ? 1u : 0u);
+    EXPECT_EQ(releases, 1);
+    QMouseEvent inside(QEvent::MouseButtonRelease, QPointF(5, 5), QPointF(5, 5), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+    QApplication::sendEvent(button, &press);
+    QApplication::sendEvent(button, &inside);
+    EXPECT_EQ(releases, 2);
+    midi_lcd_set_type(MIDI_LCD_NONE);
+}
+
+// The menu takes the release of a button or slider that was held when it opened.
+TEST(YamahaPanel, MenuLetsGoOfWhatIsHeld)
+{
+    midi_lcd_set_type(MIDI_LCD_MU5);
+    MidiLcdWindow window;
+    window.setContextMenuPolicy(Qt::NoContextMenu); // An offscreen menu would also take the focus, which hides the fault.
+    window.show();
+    auto *button = window.findChild<QAbstractButton *>();
+    auto *volume = window.findChild<QSlider *>();
+    ASSERT_NE(button, nullptr);
+    ASSERT_NE(volume, nullptr);
+    const auto mouse = [](QWidget *widget, QEvent::Type type, Qt::MouseButtons held) {
+        QMouseEvent event(type, widget->rect().center(), widget->rect().center(), Qt::LeftButton, held, Qt::NoModifier);
+        QApplication::sendEvent(widget, &event);
+        return event.isAccepted();
+    };
+    mouse(button, QEvent::MouseButtonPress, Qt::LeftButton);
+    mouse(volume, QEvent::MouseButtonPress, Qt::LeftButton);
+    EXPECT_LT(volume->value(), 100);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 13, 0)
+    QContextMenuEvent menu{ QPoint(), QPoint() };
+#else
+    QContextMenuEvent menu(QContextMenuEvent::Mouse, QPoint(), QPoint());
+#endif
+    QApplication::sendEvent(&window, &menu);
+    int knob;
+    for (int tick = 0; tick < 20; ++tick)
+        EXPECT_EQ(midi_lcd_read_controls(&knob, nullptr), tick < 10 ? 1u : 0u);
+    EXPECT_FALSE(mouse(volume, QEvent::MouseButtonRelease, Qt::NoButton)); // Nothing is held any more.
+    midi_lcd_set_type(MIDI_LCD_NONE);
+}
+
+// On a German keyboard ] is AltGr and 9. If AltGr goes up first, the held key says 9 from then on.
+TEST(YamahaPanel, HeldKeyMayChangeItsName)
+{
+    midi_lcd_set_type(MIDI_LCD_MU5);
+    QImage lcd;
+    MidiPanel panel(nullptr, lcd, MIDI_LCD_MU5);
+    const auto key = [&](QEvent::Type type, int name, quint32 code, uint64_t contacts, bool repeat = false,
+                         const QString &text = {}, Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
+#ifdef Q_OS_MACOS
+        QKeyEvent event(type, name, modifiers, 1, code, 0, text, repeat);
+#else
+        QKeyEvent event(type, name, modifiers, code, 0, 0, text, repeat);
+#endif
+        panel.handleKey(&event);
+        int knob;
+        for (int tick = 0; tick < 10; ++tick)
+            EXPECT_EQ(midi_lcd_read_controls(&knob, nullptr), contacts);
+    };
+    key(QEvent::KeyPress, Qt::Key_BracketRight, 18, 2);
+    key(QEvent::KeyRelease, Qt::Key_9, 18, 2, true); // X11 repeats a held key as up and down.
+    key(QEvent::KeyPress, Qt::Key_9, 18, 2, true);
+    key(QEvent::KeyRelease, Qt::Key_9, 18, 0);
+    // Windows: AltGr is Ctrl+Alt, and a held key that changed its name repeats as a new press.
+    const auto altGr = Qt::ControlModifier | Qt::AltModifier;
+    key(QEvent::KeyPress, Qt::Key_BracketRight, 10, 2, false, "]", altGr);
+    key(QEvent::KeyPress, Qt::Key_9, 10, 2, false, "9");
+    key(QEvent::KeyRelease, Qt::Key_9, 10, 0, false, "9");
+    // macOS: Option and 6, with the name of the plain key.
+    key(QEvent::KeyPress, Qt::Key_6, 22, 2, false, "]", Qt::AltModifier);
+    key(QEvent::KeyRelease, Qt::Key_6, 22, 0, false, "6");
+    // Other keys with Ctrl+Alt are shortcuts.
+    key(QEvent::KeyPress, Qt::Key_9, 10, 0, false, "9", altGr);
+    key(QEvent::KeyPress, Qt::Key_BracketLeft, 11, 0, false, "[", Qt::ControlModifier);
+    key(QEvent::KeyPress, Qt::Key_BracketLeft, 11, 0, false, "[", Qt::AltModifier | Qt::MetaModifier);
+    key(QEvent::KeyPress, Qt::Key_5, 23, 1, false, "[", Qt::AltModifier);
+    key(QEvent::KeyRelease, Qt::Key_5, 23, 0);
+    // Keys without a code of their own.
+    key(QEvent::KeyPress, Qt::Key_BracketLeft, 1, 1);
+    key(QEvent::KeyPress, Qt::Key_BracketRight, 1, 3);
+    key(QEvent::KeyRelease, Qt::Key_BracketLeft, 1, 2);
+    key(QEvent::KeyRelease, Qt::Key_BracketRight, 1, 0);
     midi_lcd_set_type(MIDI_LCD_NONE);
 }
 
@@ -224,20 +429,179 @@ TEST(YamahaPanel, ToneGenerators)
         MidiLcdWindow window;
         window.show();
         EXPECT_TRUE(window.windowTitle().contains(model.name));
-        const auto buttons = window.findChildren<QAbstractButton *>();
+        auto buttons = window.findChildren<QAbstractButton *>();
         ASSERT_EQ(buttons.size(), model.count);
-        ASSERT_NE(window.findChild<QDial *>(), nullptr);
+        auto *dial = window.findChild<QDial *>();
+        ASSERT_NE(dial, nullptr);
+        EXPECT_TRUE(dial->parentWidget()->rect().contains(dial->geometry()));
+        int gain;
+        dial->setValue(45);
+        midi_lcd_read_controls(&gain, nullptr);
+        EXPECT_EQ(gain, 45);
+        dial->setValue(100);
+
+        std::sort(buttons.begin(), buttons.end(), [](auto *a, auto *b) {
+            return a->y() == b->y() ? a->x() < b->x() : a->y() < b->y();
+        });
         for (int i = 0; i < model.count; ++i) {
             auto *button = buttons[i];
             EXPECT_TRUE(button->parentWidget()->rect().contains(button->geometry()));
-            button->click();
-            int gain;
-            for (int tick = 0; tick < 20; ++tick)
-                EXPECT_EQ(midi_lcd_read_controls(&gain, nullptr), tick < 10 ? 1u << i : 0u);
+            EXPECT_FALSE(button->geometry().intersects(dial->geometry()));
+            if (i < model.count / 2) {
+                auto *below = buttons[i + model.count / 2];
+                EXPECT_EQ(button->x(), below->x());
+                EXPECT_LT(button->geometry().bottom(), below->y());
+            }
+        }
+        if (MIDI_LCD_YAMAHA_NO_LCD(model.type)) {
+            QImage lcd;
+            MidiPanel panel(nullptr, lcd, model.type);
+            panel.resize(panel.sizeHint());
+            panel.show();
+            midi_lcd_t state{};
+            panel.setState(state);
+            const auto idle = panel.grab().toImage().scaled(panel.size());
+            state.led = 1;
+            panel.setState(state);
+            const auto active = panel.grab().toImage().scaled(panel.size());
+            EXPECT_NE(idle.pixel(360, 195), active.pixel(360, 195)); // MIDI A
+            EXPECT_EQ(idle.pixel(422, 195), active.pixel(422, 195)); // MIDI B
         }
         EXPECT_FALSE(window.grab().isNull());
     }
     midi_lcd_set_type(MIDI_LCD_NONE);
+}
+
+TEST(YamahaPanel, PanelsFitDesktop)
+{
+    const QRect screen = QApplication::primaryScreen()->availableGeometry();
+    QWidget owner;
+    owner.move(screen.topLeft());
+    owner.resize(screen.width() - 20, qMin(screen.height() / 2, screen.height() - 220));
+    owner.show();
+    for (int type : { MIDI_LCD_MU5, MIDI_LCD_MU10, MIDI_LCD_MU15, MIDI_LCD_FB01, MIDI_LCD_TG100, MIDI_LCD_MU90B, MIDI_LCD_MU100B }) {
+        SCOPED_TRACE(type);
+        midi_lcd_set_type(type);
+        MidiLcdWindow window(&owner);
+        window.show();
+        EXPECT_TRUE(screen.contains(window.frameGeometry()));
+        EXPECT_FALSE(window.frameGeometry().intersects(owner.frameGeometry()));
+        EXPECT_GT(window.width(), window.minimumWidth());
+        MidiLcdWindow detached;
+        detached.show();
+        EXPECT_LE(detached.frameGeometry().width(), screen.width());
+        EXPECT_LE(detached.frameGeometry().height(), screen.height());
+    }
+    {
+        // The gap below fits a small panel, but the room beside the VM is larger.
+        const int trim = owner.frameGeometry().height() - owner.height();
+        owner.resize(60, screen.height() - 2 * trim - 155);
+        midi_lcd_set_type(MIDI_LCD_MU10);
+        MidiLcdWindow window(&owner);
+        window.show();
+        EXPECT_EQ(window.frameGeometry().left(), owner.frameGeometry().right() + 1);
+    }
+    // No gap fits the MU15. The bottom right corner leaves the most guest pixels visible.
+    owner.resize(screen.width() - 80, screen.height() - 60);
+    midi_lcd_set_type(MIDI_LCD_MU15);
+    MidiLcdWindow window(&owner);
+    window.show();
+    EXPECT_EQ(window.frameGeometry().bottomRight(), screen.bottomRight());
+    midi_lcd_set_type(MIDI_LCD_NONE);
+}
+
+TEST(YamahaPanel, TitleBarMovesPanelOnce)
+{
+    if (QApplication::platformName() != "offscreen")
+        GTEST_SKIP() << "Only there does full screen drop the window frame at once.";
+    const auto wait = [] {
+        QEventLoop loop;
+        QTimer::singleShot(100, &loop, &QEventLoop::quit); // Several 16 ms polls
+        loop.exec();
+    };
+    midi_lcd_set_type(MIDI_LCD_TG100);
+    QWidget owner;
+    owner.resize(300, 100);
+    owner.show();
+    MidiLcdWindow window(&owner);
+    window.show();
+    const auto renewFrame = [&] {
+        window.showFullScreen();
+        wait();
+        window.showNormal();
+        wait();
+    };
+    // Place the panel while it has no frame, as on the first show on X11. Then the frame comes.
+    window.showFullScreen();
+    wait();
+    owner.move(0, 50);
+    wait();
+    renewFrame();
+    EXPECT_EQ(window.pos(), owner.frameGeometry().bottomLeft() + QPoint(0, 1));
+    // A later change means a monitor with another scale: the dragged panel stays.
+    const QPoint dragged = window.pos() + QPoint(20, 30);
+    window.move(dragged);
+    renewFrame();
+    EXPECT_EQ(window.pos(), dragged);
+    midi_lcd_set_type(MIDI_LCD_NONE);
+}
+
+TEST(YamahaPanel, SixteenCharacterDisplays)
+{
+    for (int type : { MIDI_LCD_FB01, MIDI_LCD_TG100 }) {
+        SCOPED_TRACE(type);
+        midi_lcd_set_type(type);
+        midi_lcd_t state{};
+        const QRect lcd = type == MIDI_LCD_FB01 ? QRect(128, 99, 456, 80) : QRect(158, 82, 342, 64);
+        auto grab = [&](int cursor = -1) {
+            midi_lcd_set_chars(1, state.ddram, state.cgram, 0, cursor);
+            MidiLcdWindow view;
+            view.resize(view.minimumSize());
+            view.show();
+            const auto image = view.grab().toImage();
+            return image.copy(QTransform::fromScale(image.width() / 1240., image.height() / 246.).mapRect(lcd));
+        };
+        const auto blank = grab();
+        auto cell = [](const QImage &image, int i) {
+            const int x = qRound((16 + i * 48) * image.width() / 800.);
+            return image.copy(x, 0, qRound(48 * image.width() / 800.), image.height());
+        };
+        // Custom character zero fills every position. Light one dot at a time.
+        for (int row = 0; row < 8; ++row)
+            for (int bit = 1; bit <= 16; bit *= 2) {
+                state.cgram[row] = bit;
+                const auto lit = grab();
+                for (int i = 0; i < 16; ++i)
+                    EXPECT_NE(cell(lit, i), cell(blank, i)) << i << " row " << row << " bit " << bit;
+                state.cgram[row] = 0;
+            }
+        for (int i : { 0, 7, 8, 15 }) {
+            const int address = i < 8 ? i : i + 32;
+            state.ddram[address] = 0xff;
+            EXPECT_NE(cell(grab(), i), cell(blank, i)) << i;
+            state.ddram[address] = 0;
+            const auto underlined = grab(i < 8 ? i : 64 + i - 8);
+            for (int other = 0; other < 16; ++other)
+                if (std::abs(other - i) != 1) { // Neighbours share a pixel at this size.
+                    EXPECT_EQ(cell(underlined, other) != cell(blank, other), other == i) << other << " cursor " << i;
+                }
+        }
+    }
+    midi_lcd_set_type(MIDI_LCD_NONE);
+}
+
+TEST(YamahaPanel, Mu10PowerLampFollowsFirmware)
+{
+    QImage lcd;
+    MidiPanel panel(nullptr, lcd, MIDI_LCD_MU10);
+    panel.resize(panel.sizeHint() / 2);
+    panel.show();
+    midi_lcd_t state{};
+    panel.setState(state);
+    const auto off = panel.grab().toImage();
+    state.led = 1;
+    panel.setState(state);
+    EXPECT_NE(panel.grab().toImage(), off);
 }
 
 TEST(YamahaPanel, ModelControlsAndDisplay)
@@ -429,27 +793,31 @@ TEST(YamahaPanel, EverySignAndSegmentShows)
 
 // The MU5's display is not made of letters: the firmware lights its strokes and bars through the dots of eight custom
 // characters. A random walk through the menus lit 309 of the 320 dots. Each must show, and these at their places.
-TEST(YamahaPanel, Mu5ShowsEverySegmentTheFirmwareUses)
+static void checkPortableSegments(int type)
 {
     auto section = ini_find_or_create_section(nullptr, "MIDI LCD");
     const int saved = ini_section_get_int(section, "lcd_only", 0);
-    ini_section_set_int(section, "lcd_only", 1);
-    midi_lcd_set_type(MIDI_LCD_MU5);
+    midi_lcd_set_type(type);
     midi_lcd_t state;
     midi_lcd_get(&state);
-    auto grab = [&] {
+    auto grab = [&](bool full = false, QSize size = QSize(0, 0)) {
+        ini_section_set_int(section, "lcd_only", !full);
         midi_lcd_set_chars(1, state.ddram, state.cgram, 0, -1);
         MidiLcdWindow view;
-        view.resize(800, 240);
+        view.resize(full ? size : QSize(800, 240));
         view.show();
-        return view.grab().toImage().scaled(view.size());
+        const auto image = view.grab().toImage();
+        // Only the compact checks below use fixed pixel coordinates.
+        return full ? image : image.scaled(view.size());
     };
     const auto empty = grab();
+    const auto emptyPanel = grab(true); // Qt clamps the requested size to the panel minimum.
     for (int row = 0; row < 64; ++row)
         for (int bit = 1; bit < 32; bit *= 2) {
             const bool unused = row == 7 || (row == 3 && bit >= 8) || (row == 4 && bit == 16) || (row == 15 && bit >= 4);
             state.cgram[row] = bit;
             EXPECT_EQ(grab() == empty, unused) << "row " << row << ", bit " << bit;
+            EXPECT_EQ(grab(true) == emptyPanel, unused) << "full panel row " << row << ", bit " << bit;
             state.cgram[row] = 0;
         }
     const struct { int row, bit, x, y; } places[] = {
@@ -470,8 +838,30 @@ TEST(YamahaPanel, Mu5ShowsEverySegmentTheFirmwareUses)
     }
     state.ddram[7] = 0xff; // a full block as the name's last letter
     EXPECT_NE(grab().pixel(455, 60), empty.pixel(455, 60));
+
+    state.cgram[3] = 2;
+    const auto minus = grab(true, {362, 174});
+    state.cgram[3] = 3;
+    state.cgram[4] = 4;
+    EXPECT_NE(grab(true, {362, 174}), minus);
+
+    state.cgram[1] = 31;
+    state.cgram[9] = 24;
+    const auto eight = grab(true, {400, 192});
+    state.cgram[1] = 22; // 3 lacks the two left strokes of 8.
+    EXPECT_NE(grab(true, {400, 192}), eight);
     ini_section_set_int(section, "lcd_only", saved);
     midi_lcd_set_type(MIDI_LCD_NONE);
+}
+
+TEST(YamahaPanel, Mu5ShowsEverySegmentTheFirmwareUses)
+{
+    checkPortableSegments(MIDI_LCD_MU5);
+}
+
+TEST(YamahaPanel, Mu15ShowsEverySegment)
+{
+    checkPortableSegments(MIDI_LCD_MU15);
 }
 
 TEST(YamahaPanel, CompactMetersFollowFirmware)

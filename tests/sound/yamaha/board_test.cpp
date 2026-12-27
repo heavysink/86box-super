@@ -427,16 +427,24 @@ TEST_F(Synth, OneTg100PressIsOneStep)
 		GTEST_SKIP();
 	xg_synth synth(xg_model::tg100, roms_of(xg_model::tg100));
 	std::uint8_t ddram[80], cgram[64];
-	int leds;
+	int leds, cursor;
 	const auto press = [&](std::uint64_t key, int after) {
 		for (std::uint64_t keys : { key, std::uint64_t(0) }) {
 			synth.panel(keys, ddram, cgram, leds);
 			render(synth, RATE / 10 + (keys ? 0 : after));
 		}
-		synth.panel(0, ddram, cgram, leds);
+		synth.panel(0, ddram, cgram, leds, &cursor);
 		return std::string(ddram, ddram + 8) + std::string(ddram + 40, ddram + 48);
 	};
+	press(1 << 5, 5000); // PLAY
+	for (int place : { 3, 6, 0, 2 }) {
+		press(1 << 2, 5000); // CURSOR
+		EXPECT_EQ(cursor, place);
+	}
 	ASSERT_EQ(press(1 << 3, 5000), " 1>Volume:   100"); // EDIT
+	EXPECT_EQ(cursor, 0x47);
+	ASSERT_EQ(press(1 << 0, 5000), " 1>Volume:   101"); // + / YES
+	ASSERT_EQ(press(1 << 1, 5000), " 1>Volume:   100"); // - / NO
 	for (int volume = 99; volume > 75; volume--)
 		ASSERT_EQ(press(1 << 1, 5000 + volume * 37), " 1>Volume:    " + std::to_string(volume));
 }

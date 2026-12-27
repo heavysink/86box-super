@@ -4,6 +4,7 @@
 #include <QAbstractButton>
 #include <QDial>
 #include <QKeyEvent>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QSignalBlocker>
@@ -150,6 +151,18 @@ const Switch mt32Switches[] = {
     { "MASTER VOLUME", MT32_MASTER, Qt::Key_M, { 900, 134, 115, 44 }, 0 },
 };
 
+constexpr int mu15Centers[] = { 906, 780, 677, 1010, 1137, 1242 };
+
+// Both portables have the same right side, drawn at the height of the top panel.
+QTransform
+muSideTransform(QSize panel)
+{
+    const double scale = panel.height() / 588.0;
+    QTransform side;
+    side.translate(panel.width() - 176 * scale, 0);
+    return side.scale(scale, scale);
+}
+
 } // namespace
 
 class MidiPanel::PanelButton final : public QAbstractButton {
@@ -198,6 +211,15 @@ public:
 private:
     const bool mt32, pro, yamaha;
 
+    void mouseReleaseEvent(QMouseEvent *event) override
+    {
+        // Qt silently clears a press if the panel moved out from under the pointer.
+        const bool outside = event->button() == Qt::LeftButton && isDown() && !hitButton(event->pos());
+        QAbstractButton::mouseReleaseEvent(event);
+        if (outside)
+            emit released();
+    }
+
     void paintEvent(QPaintEvent *) override
     {
         QPainter p(this);
@@ -212,11 +234,56 @@ private:
             }
             return;
         }
+        const int model = yamaha ? static_cast<MidiPanel *>(parentWidget())->type : 0;
+        if (model == MIDI_LCD_FB01) {
+            const QColor stripe = sw.bit < 2 ? QColor("#76d5aa") : sw.bit < 6 ? QColor("#75b9f3") : Qt::white;
+            p.fillRect(face, QColor("#292935"));
+            QFont font = p.font();
+            font.setPixelSize(17);
+            font.setBold(true);
+            p.setFont(font);
+            p.setPen(Qt::white);
+            p.drawText(QRect(0, 3, 150, 48), Qt::AlignCenter, QString::fromLatin1(sw.label));
+            p.fillRect(18, 53, 114, 3, stripe);
+            face = QRectF(18, 64, 114, 29);
+        }
+        const bool mu15 = model == MIDI_LCD_MU15;
+        const bool portable = mu15 || model == MIDI_LCD_MU5;
+        if (portable && (sw.bit == 19 || sw.bit == (mu15 ? 18 : 20))) {
+            const bool up = sw.bit == 19;
+            const qreal base = up ? face.left() : face.right();
+            const qreal tip = up ? face.right() : face.left();
+            const QPointF triangle[] = { {base, face.top()}, {tip, face.center().y()}, {base, face.bottom()} };
+            QLinearGradient cap(face.topLeft(), face.bottomLeft());
+            cap.setColorAt(0, QColor("#51515a"));
+            cap.setColorAt(.5, QColor("#2a2a32"));
+            cap.setColorAt(1, QColor("#141418"));
+            p.setBrush(cap);
+            p.setPen(QPen(hasFocus() || underMouse() ? QColor("#ffbc66") : QColor("#08080b"),
+                          3, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            if (isDown())
+                p.translate(0, 2);
+            p.drawPolygon(triangle, 3);
+            QFont font = p.font();
+            font.setPixelSize(13);
+            font.setBold(true);
+            p.setFont(font);
+            p.setPen(Qt::white);
+            p.drawText(face.translated(up ? -15 : 15, 0), Qt::AlignCenter, up ? "OCT\nUP" : "OCT\nDWN");
+            return;
+        }
         if (yamaha && sw.rect.width() == sw.rect.height()) {
-            const bool ivory = sw.led < 0;
+            const bool ivory = sw.led < 0 && model != MIDI_LCD_TG100;
             QRadialGradient cap(face.center() - QPointF(3, 5), face.width() * .7);
             cap.setColorAt(0, lit ? QColor("#fff983") : ivory ? QColor("#f4e6c3") : QColor("#888785"));
             cap.setColorAt(0.76, lit ? QColor("#e4cd28") : ivory ? QColor("#ceb98e") : QColor("#535251"));
+            if (portable) {
+                const QColor colors[] = { "#83aefa", "#83aefa", "#04c7cb", "#04c7cb", "#e477d2", "#ffac43" };
+                const QColor mu15Colors[] = { "#008589", "#528ccc", "#528ccc", "#008589", "#ae7db6", "#ffad49" };
+                const QColor color = mu15 ? mu15Colors[sw.bit] : colors[sw.bit];
+                cap.setColorAt(0, color.lighter(120));
+                cap.setColorAt(.76, color);
+            }
             cap.setColorAt(1, QColor("#302f30"));
             p.setPen(QPen(hasFocus() || underMouse() ? QColor("#ffbc66") : QColor("#141417"), 2));
             p.setBrush(QColor("#111116"));
@@ -236,6 +303,12 @@ private:
         cap.setColorAt(0, isDown() ? QColor("#151921") : QColor(underMouse() ? "#878e98" : "#646c79"));
         cap.setColorAt(0.22, QColor("#3f4753"));
         cap.setColorAt(1, QColor("#222631"));
+        if (portable && sw.bit >= 6) {
+            const QColor key = QColor(sw.bit >= 21 ? "#e5e5e1" : "#545965").darker(isDown() ? 140 : underMouse() ? 88 : 100);
+            cap.setColorAt(0, key.lighter(130));
+            cap.setColorAt(.22, key);
+            cap.setColorAt(1, key.darker(120));
+        }
         if (pro && round && sw.led >= 0) {
             cap.setColorAt(0.22, lit ? QColor("#ff9a68") : QColor("#777783"));
             cap.setColorAt(1, lit ? QColor("#ff5325") : QColor("#474753"));
@@ -245,13 +318,34 @@ private:
         }
         p.setBrush(cap);
         p.drawRoundedRect(face, radius, radius);
+        if (model == MIDI_LCD_FB01)
+            return;
         if (yamaha) {
             p.setPen(isChecked() ? QColor("#ffbf70") : Qt::white);
             QFont font = p.font();
             font.setPixelSize(15);
             font.setBold(true);
             p.setFont(font);
-            p.drawText(face, Qt::AlignCenter, QString::fromLatin1(sw.label));
+            QString caption = QString::fromLatin1(sw.label);
+            if (portable && sw.bit >= (mu15 ? 6 : 21)) {
+                static const char *const legends[] = {
+                    "MSTR\nTUNE", "TRNS\nPOSE", "MUTE\nLOCK", "VELO\nCITY",
+                    "LOCL\nCTRL", "DUMP\nOUT", "INIT\nALL", "VOL", "PAN", "MIDI\nCH", "NOTE\nSHFT",
+                    "PART\nTUNE", "BEND\nRNGE", "+/-", "ENTER"
+                };
+                static const char *const mu15Legends[] = {
+                    "NOTE\nSHFT", "SOLO", "MUTE", nullptr, nullptr, nullptr,
+                    "INIT\nALL", "VOL", "PAN", "DUMP\nOUT", "LOCL\nCTRL", "VELO\nCITY",
+                    nullptr, nullptr, "MSTR\nTUNE", "DRY\nLVL", "INS\nSYS", "TYPE",
+                    "SEND\nLVL", "TYPE", "SEND\nLVL", "TYPE", "SEND\nLVL", "RATE",
+                    "ATCK\nTIME", "DELY", "DPTH", "RELS\nTIME", "CUT\nOFF", "RESO"
+                };
+                caption = QString::fromLatin1(mu15 ? mu15Legends[sw.bit - 6] : legends[sw.bit - 21]);
+                font.setPixelSize(mu15 ? 15 : 13);
+                p.setFont(font);
+                p.setPen(sw.bit >= 21 ? Qt::black : Qt::white);
+            }
+            p.drawText(face, Qt::AlignCenter, caption);
             return;
         }
         if (mt32 || (!sw.arrow && sw.led == -1))
@@ -342,8 +436,12 @@ MidiPanel::modelName() const
 QSize
 MidiPanel::sizeHint() const
 {
-    if (type == MIDI_LCD_MU5 || type == MIDI_LCD_MU15)
-        return QSize(1240, 432);
+    if (type == MIDI_LCD_MU15)
+        return QSize(1448, 810);
+    if (type == MIDI_LCD_MU5)
+        return QSize(1448, 696);
+    if (type == MIDI_LCD_MU10)
+        return QSize(1240, 588);
     if (MIDI_LCD_YAMAHA(type))
         return QSize(1240, type == MIDI_LCD_MU100R ? 156 : 246);
     if (type == MIDI_LCD_MV30)
@@ -366,15 +464,27 @@ MidiPanel::sizeHint() const
 }
 
 MidiPanel::MidiPanel(QWidget *parent, const QImage &lcd, int type)
-    : QWidget(parent), type(type), display(lcd), dial(new PanelDial(this))
+    : QWidget(parent), type(type), display(lcd)
 {
     const bool encoder = MIDI_LCD_ENCODER(type);
-    dial->setRange(0, encoder ? 99 : 100);
-    dial->setWrapping(encoder);
-    dial->setValue(encoder ? 0 : 100);
-    dial->setAccessibleName(encoder ? tr("Value") : type == MIDI_LCD_MT32_PANEL ? tr("Select / Volume") : tr("Volume"));
-    dial->setToolTip(dial->accessibleName());
-    connect(dial, &QDial::valueChanged, this, &MidiPanel::sendControls);
+    if (type == MIDI_LCD_MU5 || type == MIDI_LCD_MU10) {
+        auto *slider = new QSlider(Qt::Vertical, this);
+        slider->setStyleSheet("QSlider::groove:vertical{background:#16161a;width:8px;border-radius:3px;}"
+                              "QSlider::handle:vertical{height:15px;margin:0 -3px;border:1px solid #17171a;"
+                              "background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #67676a,stop:0.4 #373739,"
+                              "stop:0.41 #ffda93,stop:0.59 #ffda93,stop:0.6 #373739,stop:1 #242428);}"
+                              "QSlider::handle:vertical:focus{background:#ffbf70;}");
+        mainControl = slider;
+    } else {
+        auto *dial = new PanelDial(this);
+        dial->setWrapping(encoder);
+        mainControl = dial;
+    }
+    mainControl->setRange(0, encoder ? 99 : 100);
+    mainControl->setValue(encoder ? 0 : 100);
+    mainControl->setAccessibleName(encoder ? tr("Value") : type == MIDI_LCD_MT32_PANEL ? tr("Select / Volume") : tr("Volume"));
+    mainControl->setToolTip(mainControl->accessibleName());
+    connect(mainControl, &QAbstractSlider::valueChanged, this, &MidiPanel::sendControls);
     auto addButton = [this](const Switch &sw) {
         auto *button = new PanelButton(sw, this);
         if (this->type == MIDI_LCD_MT32_PANEL || MIDI_LCD_ENCODER(this->type) || MIDI_LCD_YAMAHA(this->type))
@@ -386,9 +496,9 @@ MidiPanel::MidiPanel(QWidget *parent, const QImage &lcd, int type)
             (this->type == MIDI_LCD_JV880_PANEL && sw.bit == 9) ||
             (this->type == MIDI_LCD_JV1080 && sw.bit == 33) ||
             (this->type == MIDI_LCD_SC880 && sw.bit == 6))
-            button->setParent(volume ? volume : dial);
+            button->setParent(volume ? volume : mainControl);
         if ((this->type == MIDI_LCD_SC8850 && sw.bit == 19) || (this->type == MIDI_LCD_SC880 && sw.bit == 7))
-            button->setParent(dial);
+            button->setParent(mainControl);
         buttons.append(button);
         if (sw.bit < 0) {
             button->setCheckable(true);
@@ -401,21 +511,23 @@ MidiPanel::MidiPanel(QWidget *parent, const QImage &lcd, int type)
         connect(button, &QAbstractButton::released, this, &MidiPanel::sendControls);
     };
     if (MIDI_LCD_YAMAHA(type)) {
-        dial->installEventFilter(this);
+        mainControl->installEventFilter(this);
         if (MIDI_LCD_YAMAHA_NO_LCD(type))
             return;
         if (type == MIDI_LCD_FB01) {
-            const char *names[] = { "SYSTEM", "INST SELECT", "INST ASSIGN", "INST FUNC", "VOICE FUNC", "VOICE SELECT", "-1 / NO", "+1 / YES" };
+            const char *names[] = { "SYSTEM\nSET UP", "INST\nSELECT", "INST\nASSIGN", "INST\nFUNCTION",
+                                    "VOICE\nFUNCTION", "VOICE\nSELECT", "DATA ENTRY\n-1/NO", "DATA ENTRY\n+1/YES" };
             const int keys[] = { Qt::Key_S, Qt::Key_I, Qt::Key_A, Qt::Key_F, Qt::Key_V, Qt::Key_C, Qt::Key_Minus, Qt::Key_Equal };
+            const int pos[] = { 0, 1, 4, 5, 6, 7, 2, 3 };
             for (int i = 0; i < 8; ++i)
-                addButton({ names[i], i, keys[i], { 35 + i * 133, 156, 126, 51 }, 0 });
+                addButton({ names[i], i, keys[i], { 620 + pos[i] % 4 * 150, 19 + pos[i] / 4 * 104, 150, 104 }, 0 });
             return;
         }
         if (type == MIDI_LCD_TG100) {
-            const char *names[] = { "CURSOR", "- / NO", "+ / YES", "EDIT", "PART", "PLAY" };
-            const int keys[] = { Qt::Key_C, Qt::Key_Minus, Qt::Key_Equal, Qt::Key_E, Qt::Key_T, Qt::Key_P };
+            const char *names[] = { "+ / YES", "- / NO", "CURSOR", "EDIT", "PART", "PLAY" };
+            const int keys[] = { Qt::Key_Equal, Qt::Key_Minus, Qt::Key_C, Qt::Key_E, Qt::Key_T, Qt::Key_P };
             for (int i = 0; i < 6; ++i)
-                addButton({ names[i], i, keys[i], { 232 + (i < 3 ? i + 3 : 5 - i) * 140, 156, 126, 51 }, 0 });
+                addButton({ names[i], i, keys[i], { 540 + (5 - i) % 3 * 86, i < 3 ? 153 : 61, 56, 56 }, 0 });
             return;
         }
         if (type == MIDI_LCD_MU15) {
@@ -429,16 +541,25 @@ MidiPanel::MidiPanel(QWidget *parent, const QImage &lcd, int type)
             };
             const int keys[] = { Qt::Key_Minus, Qt::Key_BracketRight, Qt::Key_BracketLeft,
                                  Qt::Key_Equal, Qt::Key_X, Qt::Key_P };
-            for (int bit = 0; bit < 36; ++bit) {
-                if (!names[bit])
-                    continue;
-                const int pos = bit < 9 ? bit : bit - 3;
-                const QRect rect = pos < 6 ? QRect(228 + pos * 101, 177, 96, 49)
-                                   : pos < 18 ? QRect(867 + pos % 3 * 113, 28 + (pos - 6) / 3 * 51, 107, 46)
-                                              : QRect(28 + (pos - 18) % 8 * 148, 269 + (pos - 18) / 8 * 68, 142, 58);
-                addButton({ names[bit], bit, bit < 6 ? keys[bit] : 0, rect, 0 });
+            // Physical order differs from the switch matrix.
+            for (int bit = 0; bit < 6; ++bit)
+                addButton({ names[bit], bit, keys[bit], { mu15Centers[bit] - 36, 444, 72, 72 }, 0 });
+            addButton({ names[18], 18, 0, { 53, 544, 89, 98 }, 0 });
+            addButton({ names[19], 19, 0, { 146, 544, 89, 98 }, 0 });
+            const int blackKeys[] = { 20, 17, 16, 0, 15, 12, 0, 13, 14, 6, 0, 7, 8 };
+            const int whiteKeys[] = { 21, 22, 23, 26, 25, 24, 27, 28, 29, 32, 31, 30, 33, 34, 35 };
+            int x = 268;
+            for (int bit : blackKeys) {
+                if (bit)
+                    addButton({ names[bit], bit, 0, { x, 544, 66, 98 }, 0 });
+                x += 82;
             }
-            addButton({ "EDIT HOLD", -1, 0, { 1064, 337, 142, 58 }, 0 });
+            x = 145;
+            for (int bit : whiteKeys) {
+                addButton({ names[bit], bit, 0, { x, 658, 66, 98 }, 0 });
+                x += 82;
+            }
+            addButton({ "EDIT HOLD", -1, 0, { 376, 438, 154, 56 }, 0 });
             return;
         }
         if (type == MIDI_LCD_MU5) {
@@ -460,21 +581,24 @@ MidiPanel::MidiPanel(QWidget *parent, const QImage &lcd, int type)
                 QRect rect;
                 if (bit < 6) {
                     key = keys[bit];
-                    rect = { 228 + bit * 101, 177, 96, 49 };
-                } else if (bit <= 18 || bit >= 34) {
-                    const int n = bit <= 18 ? names[bit][0] - '0' : -1;
-                    key = n >= 0 ? Qt::Key_0 + n : bit == 35 ? Qt::Key_Return : 0;
-                    const int pos = n > 0 ? n - 1 : n == 0 ? 9 : bit - 24;
-                    rect = { 867 + pos % 3 * 113, 28 + pos / 3 * 51, 107, 46 };
+                    const int centers[] = { 605, 695, 805, 895, 1005, 1095 };
+                    rect = { centers[bit] - 34, 353, 68, 68 };
+                } else if (bit <= 18) {
+                    const int n = names[bit][0] - '0';
+                    key = Qt::Key_0 + n;
+                    // Black keys skip the gaps between E/F and B/C.
+                    const int positions[] = { 13, 1, 2, 3, 5, 6, 8, 9, 10, 12 };
+                    rect = { 151 + positions[n] * 73, 450, 60, 89 };
+                } else if (bit <= 20) {
+                    key = bit == 19 ? Qt::Key_Up : Qt::Key_Down;
+                    rect = { bit == 19 ? 123 : 45, 453, 76, 82 };
                 } else {
-                    if (bit <= 20)
-                        key = bit == 19 ? Qt::Key_Up : Qt::Key_Down;
-                    const int pos = bit - 19;
-                    rect = { 28 + pos % 8 * 148, 269 + pos / 8 * 68, 142, 58 };
+                    key = bit == 35 ? Qt::Key_Return : 0;
+                    rect = { 115 + (bit - 21) * 73, 551, 60, 87 };
                 }
                 addButton({ names[bit], bit, key, rect, 0 });
             }
-            addButton({ "OCT HOLD", -1, 0, {1064, 337, 142, 58}, 0 });
+            addButton({ "OCT HOLD", -1, 0, {375, 361, 139, 49}, 0 });
             return;
         }
         const bool rack = type == MIDI_LCD_MU100R;
@@ -519,7 +643,7 @@ MidiPanel::MidiPanel(QWidget *parent, const QImage &lcd, int type)
     if (MIDI_LCD_SIMPLE(type))
         return;
     if (encoder) {
-        dial->installEventFilter(this);
+        mainControl->installEventFilter(this);
         volume = new PanelDial(this);
         volume->installEventFilter(this);
         volume->setRange(0, 100);
@@ -529,7 +653,7 @@ MidiPanel::MidiPanel(QWidget *parent, const QImage &lcd, int type)
         connect(volume, &QDial::valueChanged, this, midi_lcd_set_encoder_volume);
     }
     if (type == MIDI_LCD_MT32_PANEL) {
-        dial->installEventFilter(this);
+        mainControl->installEventFilter(this);
         for (const auto &sw : mt32Switches)
             addButton(sw);
     } else if (type == MIDI_LCD_SC8850 || MIDI_LCD_MODULE(type)) {
@@ -822,7 +946,8 @@ MidiPanel::sliderRect(int i) const
 void
 MidiPanel::resizeEvent(QResizeEvent *)
 {
-    const auto scale = QTransform::fromScale(width() / 1240.0, height() / double(sizeHint().height()));
+    const QSize panel = sizeHint();
+    const auto scale = QTransform::fromScale(width() / double(panel.width()), height() / double(panel.height()));
     QRect knob(119, 68, 86, 86), gain;
     switch (type) {
         case MIDI_LCD_MV30: knob = {765, 476, 202, 202}; gain = {28, 145, 104, 104}; break;
@@ -846,21 +971,24 @@ MidiPanel::resizeEvent(QResizeEvent *)
         case MIDI_LCD_SC155:
         case MIDI_LCD_SC155MK2: knob = {71, 126, 94, 94}; break;
         case MIDI_LCD_SK88PRO: knob = {20, 60, 87, 87}; break;
+        case MIDI_LCD_MU5:
+        case MIDI_LCD_MU10: knob = muSideTransform(panel).mapRect(QRect(36, 175, 58, 148)); break;
+        case MIDI_LCD_MU50:
+        case MIDI_LCD_MU90:
+        case MIDI_LCD_MU100: knob = {145, 153, 72, 72}; break;
+        case MIDI_LCD_MU100R: knob = {116, 54, 68, 68}; break;
+        case MIDI_LCD_FB01: knob = {39, 127, 72, 72}; break;
+        case MIDI_LCD_TG100: knob = {975, 44, 168, 168}; break;
+        case MIDI_LCD_MU15: knob = {108, 425, 82, 82}; break;
+        case MIDI_LCD_MU90B:
+        case MIDI_LCD_MU100B: knob = {161, 159, 72, 72}; break;
         default: break;
     }
-    if (MIDI_LCD_YAMAHA(type))
-        knob = type == MIDI_LCD_MU100R ? QRect(116, 54, 68, 68) : QRect(145, 153, 72, 72);
-    if (MIDI_LCD_YAMAHA_16(type))
-        knob = { 1105, 61, 100, 100 };
-    if (type == MIDI_LCD_MU5 || type == MIDI_LCD_MU15)
-        knob = { 65, 103, 82, 82 };
-    if (MIDI_LCD_YAMAHA_NO_LCD(type))
-        knob = { 985, 51, 119, 119 };
     if (valueWheel)
         valueWheel->setGeometry(scale.mapRect(QRect(1035, 28, 105, 105)));
     if (volume)
         volume->setGeometry(scale.mapRect(gain));
-    dial->setGeometry(scale.mapRect(knob));
+    mainControl->setGeometry(scale.mapRect(knob));
     for (int i = 0; i < sliders.size(); ++i)
         sliders[i]->setGeometry(scale.mapRect(sliderRect(i)));
     for (auto *button : buttons) {
@@ -874,8 +1002,8 @@ MidiPanel::resizeEvent(QResizeEvent *)
 void
 MidiPanel::setState(const midi_lcd_t &lcd)
 {
-    const QSignalBlocker block(dial);
-    dial->setValue(lcd.knob);
+    const QSignalBlocker block(mainControl);
+    mainControl->setValue(lcd.knob);
     if (!sliders.isEmpty()) {
         uint16_t values[SC155_SLIDERS];
         midi_lcd_get_sliders(values);
@@ -922,7 +1050,7 @@ MidiPanel::sendControls()
         } else if (button->isDown())
             mask |= UINT64_C(1) << button->sw.bit;
     }
-    midi_lcd_set_controls(type, mask, dial->value());
+    midi_lcd_set_controls(type, mask, mainControl->value());
 }
 
 bool
@@ -935,7 +1063,7 @@ MidiPanel::eventFilter(QObject *watched, QEvent *event)
         wheelValue = valueWheel->value();
         return true;
     }
-    /* Focused buttons and the dial otherwise consume the arrow keys. */
+    /* Focused buttons and the main control otherwise consume the arrow keys. */
     if (event->type() == QEvent::KeyPress || event->type() == QEvent::KeyRelease) {
         auto *key = static_cast<QKeyEvent *>(event);
         if (watched == volume && key->key() != Qt::Key_Left && key->key() != Qt::Key_Right)
@@ -951,24 +1079,45 @@ bool
 MidiPanel::handleKey(QKeyEvent *event)
 {
     const bool down = event->type() == QEvent::KeyPress;
-    if (down && (event->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier)))
+    // Many keyboards type [ and ] with AltGr or Option: Ctrl+Alt on Windows, Alt and the plain key name on macOS.
+    const QString text = event->text();
+    const auto mods = event->modifiers();
+    const bool bracket = (mods & Qt::AltModifier) && !(mods & Qt::MetaModifier) && (text == "[" || text == "]");
+    if (down && !bracket && (mods & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier)))
         return false;
     if (MIDI_LCD_ENCODER(type) && (event->key() == Qt::Key_Up || event->key() == Qt::Key_Down)) {
         if (down)
-            dial->setValue((dial->value() + (event->key() == Qt::Key_Up ? 1 : 99)) % 100);
+            mainControl->setValue((mainControl->value() + (event->key() == Qt::Key_Up ? 1 : 99)) % 100);
         return true;
     }
     if (type == MIDI_LCD_MT32_PANEL && (event->key() == Qt::Key_Up || event->key() == Qt::Key_Down)) {
         if (down)
-            dial->setValue(dial->value() + (event->key() == Qt::Key_Up ? 3 : -3));
+            mainControl->setValue(mainControl->value() + (event->key() == Qt::Key_Up ? 3 : -3));
         return true;
     }
     // Releasing Shift before the + key changes its release event to =.
-    const int key = event->key() == Qt::Key_Plus ? Qt::Key_Equal : event->key();
+    int key = event->key() == Qt::Key_Plus ? Qt::Key_Equal : event->key();
+    if (bracket)
+        key = text.at(0).unicode();
+    // Shift or AltGr can change the key name before release. macOS reports 0 or 1 for every scan code.
+#ifdef Q_OS_MACOS
+    const auto scan = event->nativeVirtualKey();
+#else
+    const auto scan = event->nativeScanCode();
+#endif
+    if (down && pressedKeys.value(scan, key) != key)
+        return true; // On Windows, a held key that changed its name repeats as a new press.
+    if (!down && !event->isAutoRepeat() && pressedKeys.contains(scan))
+        key = pressedKeys.take(scan);
     for (auto *button : buttons) {
         if (!button->sw.key || key != button->sw.key)
             continue;
         if (!event->isAutoRepeat()) {
+            if (down) {
+                if (scan > 1)
+                    pressedKeys.insert(scan, key);
+                button->clearFocus(); // Losing focus later would release the held button.
+            }
             button->setDown(down);
             sendControls();
         }
@@ -980,10 +1129,15 @@ MidiPanel::handleKey(QKeyEvent *event)
 void
 MidiPanel::releaseButtons()
 {
+    pressedKeys.clear();
     for (auto *button : buttons) {
         button->setDown(false);
         button->setChecked(false);
     }
+    // A held slider runs on until its release.
+    QMouseEvent release(QEvent::MouseButtonRelease, QPointF(), QPointF(), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+    for (QObject *slider : findChildren<QSlider *>())
+        slider->event(&release);
     sendControls();
 }
 
@@ -1083,7 +1237,8 @@ MidiPanel::paintEvent(QPaintEvent *)
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
     p.setRenderHint(QPainter::SmoothPixmapTransform);
-    p.scale(width() / 1240.0, height() / double(sizeHint().height()));
+    const QSize panel = sizeHint();
+    p.scale(width() / double(panel.width()), height() / double(panel.height()));
 
     if (MIDI_LCD_YAMAHA(type))
         paintMu(p);
@@ -1101,6 +1256,251 @@ MidiPanel::paintEvent(QPaintEvent *)
         paintSc55(p);
 }
 
+static void
+drawYamahaLcd(QPainter &p, QRect target, const QImage &display)
+{
+    const QRect source(0, 0, display.width(), qMin(216, display.height()));
+    const QRect pixels = p.deviceTransform().mapRect(target);
+    // QPainter samples can miss whole LCD strokes below half size. Average the source pixels instead.
+    if (pixels.width() * 2 < target.width()) {
+        const auto lcd = display.copy(source).scaled(pixels.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        p.drawImage(target, lcd);
+    } else
+        p.drawImage(target, display, source);
+}
+
+static const char *const muVoices[] = {
+    "001-008  PIANO", "009-016  TUNED PERC.", "017-024  ORGAN", "025-032  GUITAR",
+    "033-040  BASS", "041-048  STRINGS", "049-056  ENSEMBLE", "057-064  BRASS",
+    "065-072  REED", "073-080  PIPE", "081-088  SYNTH LEAD", "089-096  SYNTH PAD",
+    "097-104  SYNTH EFFECTS", "105-112  ETHNIC", "113-120  PERCUSSIVE", "121-128  SOUND EFFECTS",
+    "129  STANDARD", "130  ROOM", "131  ROCK", "132  ELECTRONIC",
+    "133  ANALOG", "134  JAZZ", "135  BRUSH", "136  CLASSIC"
+};
+
+static void
+paintMuSide(QPainter &p, QSize size, const QBrush &shell, QColor rim, QColor inset, QColor print)
+{
+    p.save();
+    p.setWorldTransform(muSideTransform(size), true);
+    p.setPen(QPen(rim, 2));
+    p.setBrush(shell);
+    p.drawRoundedRect(4, 1, 171, 586, 14, 14);
+    p.fillRect(76, 2, 6, 584, rim);
+    jack(p, 80, 115, 27);
+    p.setPen(QPen(rim, 3));
+    p.setBrush(inset);
+    p.drawRoundedRect(43, 165, 44, 168, 12, 12);
+    p.translate(80, 115);
+    p.rotate(-90);
+    label(p, {-53, -71, 106, 41}, "LINE OUT /\nPHONES", 16, false, print);
+    label(p, {-216, -71, 163, 25}, "MIN   VOLUME   MAX", 16, false, print);
+    p.restore();
+}
+
+void
+MidiPanel::paintMu5(QPainter &p) const
+{
+    const QColor ink("#211f20"), pale("#f2eee4");
+    const QColor trim("#c1b4a6");
+    p.setPen(QPen(Qt::black, 4));
+    p.setBrush(trim);
+    p.drawRoundedRect(54, 32, 490, 300, 10, 10);
+    label(p, {105, 40, 90, 33}, "PART", 17, false, ink);
+    label(p, {195, 40, 95, 33}, "PGM#", 17, false, ink);
+    label(p, {290, 40, 200, 33}, "VOICE NAME", 17, false, ink);
+    p.fillRect(105, 80, 388, 207, ink);
+    drawYamahaLcd(p, { 109, 84, 380, 199 }, display);
+    for (int i = 0; i < 16; ++i)
+        label(p, {112 + i * 23, 289, 23, 32}, QString::number(i + 1), 16, false, ink);
+    label(p, {558, 26, 181, 60}, "YAMAHA", 42, false, pale);
+    label(p, {774, 48, 192, 32}, "TONE GENERATOR", 19, false, pale);
+    label(p, {970, 29, 124, 55}, "MU5", 45, true, pale);
+    label(p, {1100, 35, 80, 45}, "GENERAL\nMIDI", 16, false, pale);
+    p.fillRect(560, 104, 445, 24, trim);
+    p.fillRect(1015, 104, 170, 24, trim);
+    label(p, {560, 104, 125, 24}, "VOICE LIST", 16, false, ink);
+    label(p, {1015, 104, 170, 24}, "DRUM VOICE LIST", 16, false, ink);
+    QFont font("Sans Serif");
+    font.setPixelSize(16);
+    p.setFont(font);
+    p.setPen(pale);
+    for (int i = 0; i < 24; ++i)
+        p.drawText(564 + i / 8 * 228, 149 + i % 8 * 20, muVoices[i]);
+    label(p, {563, 313, 174, 34}, "←   PART   →", 19, false, pale);
+    label(p, {765, 313, 170, 34}, "−   VALUE   +", 19, false, pale);
+    label(p, {963, 313, 84, 34}, "MUTE", 18, false, pale);
+    label(p, {1053, 313, 84, 34}, "EXIT", 18, false, pale);
+    label(p, {45, 420, 154, 30}, "● SELECT ●", 16, false, pale);
+    for (int x : { 473, 984 })
+        label(p, {x, 494, 60, 48}, "C\n▼", 16, false, pale);
+    label(p, {115, 643, 498, 34}, "······················ UTILITY ······················", 18, false, pale);
+    label(p, {626, 643, 498, 34}, "···················· PART EDIT ····················", 18, false, pale);
+}
+
+void
+MidiPanel::paintMu10(QPainter &p) const
+{
+    const int h = sizeHint().height();
+    // Top and side views as in the MU10 owner's manual, page 8.
+    const QColor plastic("#e8e6df"), shadow("#9b9992"), print("#22232b");
+    QLinearGradient shell(0, 0, 0, h);
+    shell.setColorAt(0, Qt::white);
+    shell.setColorAt(.02, plastic);
+    shell.setColorAt(.97, QColor("#d2d0c9"));
+    shell.setColorAt(1, shadow);
+    p.setPen(QPen(shadow, 2));
+    p.setBrush(shell);
+    p.drawRoundedRect(1, 1, 1060, h - 2, 14, 14);
+    paintMuSide(p, sizeHint(), shell, shadow, plastic, print);
+
+    QLinearGradient inset(0, 0, 0, 34);
+    inset.setColorAt(0, shadow);
+    inset.setColorAt(1, Qt::white);
+    p.setPen(Qt::NoPen);
+    p.setBrush(inset);
+    p.drawChord(71, -30, 112, 66, 180 * 16, 180 * 16);
+
+    QLinearGradient groove(0, 0, 0, 14);
+    groove.setColorAt(0, shadow);
+    groove.setColorAt(.25, QColor("#77756f"));
+    groove.setColorAt(1, Qt::white);
+    for (int i = 0; i < 6; ++i) {
+        p.save();
+        p.translate(0, 112 + i * 71);
+        p.setBrush(groove);
+        p.drawRoundedRect(-8, 0, 592, 14, 7, 7);
+        p.translate(645, 7);
+        const int radius = i == 5 ? 23 : 11;
+        QLinearGradient recess(0, -radius, 0, radius);
+        recess.setColorAt(0, QColor("#77756f"));
+        recess.setColorAt(1, Qt::white);
+        p.setBrush(recess);
+        p.drawEllipse(QPoint(0, 0), radius, radius);
+        p.restore();
+    }
+    QLinearGradient plate(607, 33, 759, 80);
+    plate.setColorAt(0, QColor("#ac8971"));
+    plate.setColorAt(.45, QColor("#e7c8a9"));
+    plate.setColorAt(1, QColor("#b89679"));
+    p.setPen(QPen(shadow, 2));
+    p.setBrush(plate);
+    p.drawRoundedRect(607, 33, 156, 47, 6, 6);
+    label(p, {617, 33, 136, 47}, "YAMAHA", 33, false, print);
+    label(p, {900, 32, 134, 45}, "MU10", 40, true, print);
+    label(p, {900, 76, 134, 22}, "TONE GENERATOR", 16, false, print);
+    label(p, {922, 508, 57, 49}, "GENERAL\nMIDI", 17, false, print);
+    label(p, {985, 510, 54, 47}, "XG", 39, true, print);
+
+    QRadialGradient lens(642, 471, 15);
+    lens.setColorAt(0, leds & 1 ? QColor("#ffcc91") : QColor("#9f5559"));
+    lens.setColorAt(.45, leds & 1 ? QColor("#ff3323") : QColor("#58151c"));
+    lens.setColorAt(1, leds & 1 ? QColor("#e00e04") : QColor("#260b0e"));
+    p.setPen(QPen(QColor("#4c2224"), 2));
+    p.setBrush(lens);
+    p.drawEllipse(QPoint(645, 474), 12, 12);
+    label(p, {588, 504, 114, 26}, "POWER", 20, false, print);
+
+    // Analog inputs are not emulated. Only the side volume slider controls output.
+    for (int x : {810, 878}) {
+        QLinearGradient channel(x - 15, 0, x + 15, 0);
+        channel.setColorAt(0, shadow);
+        channel.setColorAt(.17, plastic);
+        channel.setColorAt(1, Qt::white);
+        p.fillRect(x - 15, 1, 30, 297, channel);
+        p.fillRect(x - 15, 480, 30, h - 481, channel);
+        p.setPen(QPen(Qt::white, 3));
+        p.setBrush(black);
+        p.drawRoundedRect(x - 11, 318, 22, 139, 11, 11);
+        p.setPen(QPen(QColor("#48484c"), 3));
+        for (int y = 416; y < 450; y += 6)
+            p.drawLine(x - 7, y, x + 7, y);
+    }
+    p.setPen(Qt::NoPen);
+    p.setBrush(shadow);
+    for (int i = 0; i < 6; ++i)
+        p.drawEllipse(QPoint(844, 345 + 18 * i), 7 - i, 7 - i);
+    p.fillRect(751, 416, 30, 30, print);
+    p.fillRect(908, 416, 30, 30, print);
+    label(p, {751, 416, 30, 30}, "1", 23, false, plastic);
+    label(p, {908, 416, 30, 30}, "2", 23, false, plastic);
+    label(p, {943, 406, 96, 50}, "A/D INPUT\nVOLUME", 18, false, print);
+}
+
+void
+MidiPanel::paintMu15(QPainter &p) const
+{
+    const int h = sizeHint().height();
+    const QColor print("#192636");
+    QLinearGradient shell(0, 0, 0, h);
+    shell.setColorAt(0, Qt::white);
+    shell.setColorAt(.05, QColor("#d9e1ea"));
+    shell.setColorAt(.52, QColor("#c2cbd5"));
+    shell.setColorAt(.61, QColor("#a1aab4"));
+    shell.setColorAt(.62, QColor("#dce1e6"));
+    shell.setColorAt(.97, QColor("#c3c9d0"));
+    shell.setColorAt(1, QColor("#8b939b"));
+    p.fillRect(QRect(QPoint(), sizeHint()), shell);
+    for (int x : { 0, 1390 }) {
+        QLinearGradient edge(x, 0, x + 58, 0);
+        edge.setColorAt(0, QColor("#939da6"));
+        edge.setColorAt(.35, Qt::white);
+        edge.setColorAt(1, QColor("#afb8c1"));
+        p.fillRect(x, 0, 58, h, edge);
+    }
+    QLinearGradient bezel(0, 48, 0, 403);
+    bezel.setColorAt(0, QColor("#81b4e5"));
+    bezel.setColorAt(1, QColor("#507cb0"));
+    p.setBrush(bezel);
+    p.setPen(QPen(print, 3));
+    p.drawRoundedRect(76, 48, 554, 355, 10, 10);
+    label(p, {141, 57, 72, 38}, "PART", 18, false, print);
+    label(p, {213, 57, 110, 38}, "BANK/PGM#", 18, false, print);
+    label(p, {323, 57, 238, 38}, "VOICE NAME", 18, false, print);
+    p.fillRect(139, 109, 428, 242, print);
+    drawYamahaLcd(p, { 143, 113, 420, 234 }, display);
+    for (int i = 0; i < 16; ++i)
+        label(p, {150 + i * 25, 354, 25, 39}, QString::number(i + 1), 18, false, print);
+    label(p, {199, 444, 137, 44}, "VOLUME", 19, false, print);
+    label(p, {652, 39, 218, 66}, "YAMAHA", 46, false, print);
+    label(p, {942, 61, 232, 40}, "TONE GENERATOR", 23, false, print);
+    label(p, {1179, 43, 176, 63}, "MU15", 53, true, print);
+    label(p, {656, 107, 326, 38}, "XG Normal Voice Category", 22, true, print);
+    label(p, {1120, 107, 106, 38}, "XG Bank", 22, true, print);
+    p.fillRect(656, 145, 444, 3, print);
+    p.fillRect(1120, 145, 232, 3, print);
+    QFont font("Sans Serif");
+    font.setPixelSize(16);
+    font.setItalic(true);
+    p.setFont(font);
+    p.setPen(print);
+    for (int i = 0; i < 16; ++i)
+        p.drawText(656 + i / 8 * 226, 177 + i % 8 * 25, i == 1 ? "009-016  CHROM. PERC." : muVoices[i]);
+    p.drawText(QRect(1120, 159, 239, 130), Qt::AlignLeft,
+               "000-101  Normal voice\nSF           SFX\n126         SFX kit\n127         Drum kit");
+    label(p, {1190, 305, 82, 45}, "MIDI", 28, false, print);
+    label(p, {1280, 305, 75, 45}, "XG", 37, true, print);
+    label(p, {650, 374, 158, 39}, "←  PART  →", 21, false, print);
+    label(p, {850, 374, 215, 39}, "NO −  VALUE  + YES", 20, false, print);
+    label(p, {1080, 374, 114, 39}, "XG BANK", 19, false, print);
+    label(p, {1198, 374, 114, 39}, "PLAY/EDIT", 19, false, print);
+    for (int x : mu15Centers) {
+        p.setPen(QPen(QColor("#949fa9"), 3));
+        p.setBrush(QColor("#bac3cc"));
+        p.drawRoundedRect(x - 48, 415, 96, 96, 46, 46);
+    }
+    for (int x : { 561, 1135 })
+        label(p, {x, 603, 54, 54}, "C\n▼", 17, false, print);
+    const char *groups[] = { "VARIATION", "CHORUS", "REVERB", "VIBRATO", "EG", "FILTER" };
+    const int start[] = { 1, 4, 6, 8, 11, 13, 15 };
+    for (int i = 0; i < 6; ++i) {
+        const int x = 145 + start[i] * 82;
+        const int width = (start[i + 1] - start[i]) * 82 - 16;
+        p.fillRect(x, 761, width, 2, print);
+        label(p, {x, 764, width, 33}, groups[i], 19, false, print);
+    }
+}
+
 void
 MidiPanel::paintMu(QPainter &p) const
 {
@@ -1112,42 +1512,116 @@ MidiPanel::paintMu(QPainter &p) const
     body.setColorAt(.05, QColor("#292932"));
     body.setColorAt(.9, QColor("#1a1a20"));
     body.setColorAt(1, QColor("#08090b"));
-    p.fillRect(0, 0, 1240, h, body);
+    p.fillRect(QRect(QPoint(), sizeHint()), body);
+    if (type == MIDI_LCD_MU5) {
+        paintMuSide(p, sizeHint(), body, QColor("#0b0b10"), QColor("#414149"), pale);
+        return paintMu5(p);
+    }
+    if (type == MIDI_LCD_MU10)
+        return paintMu10(p);
+    if (type == MIDI_LCD_MU15)
+        return paintMu15(p);
     auto text = [&](QRect rect, const QString &s, int size, QColor color) {
         label(p, rect, s, size, false, color);
     };
-    if (MIDI_LCD_YAMAHA_16(type)) {
-        const bool fm = type == MIDI_LCD_FB01;
-        const QColor accent(fm ? "#dda985" : "#83bdd0");
-        text({28, 32, 190, 45}, "YAMAHA", 34, pale);
-        text({28, 77, 190, 48}, modelName(), 40, accent);
-        p.fillRect(233, 28, 840, 106, QColor("#0d1012"));
-        p.drawImage(QRect(249, 34, 808, 94), display);
-        text({1090, 173, 130, 28}, "VOLUME", 16, pale);
-        p.fillRect(30, 222, 1180, 2, accent);
-        if (!fm)
-            text({25, 151, 195, 62}, "AWM TONE\nGENERATOR", 18, pale);
+    if (type == MIDI_LCD_FB01) {
+        p.fillRect(17, 18, 1206, 210, QColor("#09090e"));
+        text({44, 36, 156, 44}, "YAMAHA", 32, pale);
+        text({208, 47, 243, 30}, "FM SOUND GENERATOR", 19, pale);
+        text({455, 36, 130, 44}, "FB-01", 35, pale);
+        drawYamahaLcd(p, { 128, 99, 456, 80 }, display);
+        text({21, 196, 108, 22}, "VOLUME", 15, silver);
         return;
     }
-    if (type == MIDI_LCD_MU5 || type == MIDI_LCD_MU15) {
-        text({22, 25, 170, 42}, "YAMAHA", 34, pale);
-        text({22, 65, 170, 31}, modelName(), 27, QColor("#89bbef"));
-        text({22, 190, 170, 24}, "VOLUME", 15, pale);
-        p.fillRect(277, 8, 506, 163, QColor("#0e1012"));
-        p.drawImage(QRect(285, 16, 490, 147), display);
-        p.fillRect(30, 246, 1174, 2, QColor("#769cbc"));
-        text({22, 215, 170, 24}, type == MIDI_LCD_MU15 ? "XG" : "GENERAL MIDI", 15, pale);
+    auto indicator = [&](int x, int y, bool on) {
+        QRadialGradient lens(x - 3, y - 4, 14);
+        lens.setColorAt(0, on ? "#ffbf93" : "#915354");
+        lens.setColorAt(.45, on ? "#ff3323" : "#54181c");
+        lens.setColorAt(1, on ? "#cf140d" : "#270f13");
+        p.setBrush(lens);
+        p.setPen(QPen(black, 4));
+        p.drawEllipse(QPoint(x, y), 11, 11);
+    };
+    // Analog inputs are not emulated. Their level knobs stay at minimum.
+    auto inputKnob = [&](int x, int y) {
+        QRadialGradient cap(x - 7, y - 12, 40);
+        cap.setColorAt(0, "#56565b");
+        cap.setColorAt(1, "#111115");
+        p.setPen(QPen(black, 3));
+        p.setBrush(cap);
+        p.drawEllipse(QPoint(x, y), 29, 29);
+        p.setPen(QPen(silver, 3));
+        p.drawLine(x - 8, y + 14, x - 13, y + 23);
+    };
+    if (type == MIDI_LCD_TG100) {
+        p.fillRect(791, 0, 7, h, black);
+        text({19, 12, 128, 35}, "YAMAHA", 26, pale);
+        label(p, {154, 8, 137, 42}, "TG100", 35, true, pale);
+        text({297, 20, 196, 25}, "TONE GENERATOR", 18, pale);
+        text({29, 65, 90, 25}, "POWER", 17, pale);
+        p.setPen(QPen(black, 5));
+        p.setBrush(QColor("#45454a"));
+        p.drawEllipse(QPoint(74, 129), 32, 32);
+        text({19, 171, 110, 22}, "ON / OFF", 14, pale);
+        p.setPen(QPen(black, 4));
+        p.setBrush(QColor("#393a42"));
+        p.drawRoundedRect(144, 57, 370, 116, 14, 14);
+        p.fillRect(152, 76, 354, 92, black);
+        drawYamahaLcd(p, { 158, 82, 342, 64 }, display);
+        for (int i = 0; i < 16; ++i) {
+            const int x = 164 + i * 21;
+            p.fillRect(x, 151, 15, 11, QColor("#493031"));
+            text({x - 3, 174, 21, 22}, QString::number(i + 1), 15, pale);
+        }
+        text({150, 198, 142, 24}, "MD  CH  BK  PC#", 15, pale);
+        text({304, 198, 200, 24}, "VOICE NAME", 15, pale);
+        for (auto *button : buttons) {
+            const auto rect = button->sw.rect;
+            text({rect.x() - 14, rect.y() - 26, 84, 26}, button->accessibleName(), 16, pale);
+        }
+        text({675, 35, 44, 26}, "–SYS–", 13, silver);
+        text({811, 21, 80, 24}, "PEAK", 16, pale);
+        indicator(851, 59, false);
+        text({811, 78, 80, 22}, "INPUT", 16, pale);
+        inputKnob(851, 133);
+        text({886, 123, 93, 23}, "AUDIO IN", 16, pale);
+        jack(p, 932, 184, 31);
+        text({967, 14, 184, 30}, "MASTER VOLUME", 18, pale);
+        text({1149, 23, 77, 44}, "GENERAL\nMIDI", 16, pale);
+        text({1142, 123, 91, 23}, "PHONES", 16, pale);
+        jack(p, 1187, 184, 31);
         return;
     }
-    if (MIDI_LCD_YAMAHA_NO_LCD(type)) {
-        text({65, 40, 270, 64}, "YAMAHA", 53, pale);
-        text({65, 110, 270, 80}, modelName(), 59, QColor("#d3a77f"));
-        text({351, 84, 308, 50}, "XG  TONE GENERATOR", 27, pale);
-        p.setBrush(leds & 1 ? QColor("#8fff57") : QColor("#27382a"));
-        p.setPen(QPen(QColor("#101210"), 5));
-        p.drawEllipse(QPoint(810, 109), 18, 18);
-        text({734, 145, 152, 34}, type == MIDI_LCD_MU10 ? "POWER" : "MIDI", 20, pale);
-        text({963, 177, 164, 34}, "VOLUME", 20, pale);
+    if (type == MIDI_LCD_MU90B || type == MIDI_LCD_MU100B) {
+        const bool mu100 = type == MIDI_LCD_MU100B;
+        text({22, 8, 157, 42}, "YAMAHA", 33, pale);
+        jack(p, 79, 96, 31);
+        text({111, 56, 59, 42}, "A/D\nINPUT", 15, pale);
+        inputKnob(197, 96);
+        text({32, 137, 94, 22}, "PHONES", 16, pale);
+        jack(p, 79, 195, 21);
+        text({139, 137, 116, 22}, "POWER/VOL", 16, pale);
+        text({138, 226, 118, 17}, "PUSH ON/OFF", 12, silver);
+        indicator(278, 195, isEnabled());
+        text({340, 132, 102, 25}, "MIDI", 18, pale);
+        text({341, 158, 38, 22}, "A", 16, pale);
+        text({403, 158, 38, 22}, "B", 16, pale);
+        indicator(360, 195, leds & 1);
+        indicator(422, 195, false); // 86Box feeds only MIDI IN A.
+        if (mu100)
+            for (int x = 480; x < 850; x += 8)
+                for (int y : { 39, 47 })
+                    p.fillRect(x, y, 4, 4, silver);
+        text({867, 30, 176, 30}, "TONE GENERATOR", 18, pale);
+        label(p, {1048, 17, 168, 47}, modelName(), 39, true, pale);
+        for (int y : { 149, 194 }) {
+            p.fillRect(472, y, 768, 9, black);
+            p.fillRect(472, y + 8, 768, 3, QColor("#454854"));
+        }
+        text({mu100 ? 995 : 1075, 159, 72, 34}, "GENERAL\nMIDI", 14, silver);
+        label(p, {mu100 ? 1073 : 1153, 159, 65, 34}, "XG", 32, true, silver);
+        if (mu100)
+            text({1142, 159, 76, 34}, "Plug-in\nSYSTEM", 14, silver);
         return;
     }
     const QRect screen = rack ? QRect(381, 23, 322, 98) : QRect(297, 42, 525, 158);

@@ -94,6 +94,17 @@ typedef struct voodoo_state_t {
     int lod_frac[2];
 
     uint32_t stipple;
+
+    /*TMU1's (1 << 48) / W and the LOD term from it, for TMU0 to use*/
+    int64_t w_reciprocal;
+    int     w_reciprocal_log2;
+
+    /*What a pixel adds to ib..ia, to tmu0_s..texel_count and to z, in the order of those. The recompiled code
+      adds several at once.*/
+    _Alignas(16) uint32_t pixel_step_rgba[4];
+    uint64_t pixel_step_stw[7];
+    uint32_t pixel_step_count[2];
+    uint32_t pixel_step_z;
 } voodoo_state_t;
 
 #ifdef ENABLE_VOODOO_RENDER_LOG
@@ -328,7 +339,7 @@ voodoo_lod_bias(const voodoo_params_t *params, int tmu)
 
 /*Sets state->tmu[].lod for the span part that starts at the current state position and ends span_part_offset pixels further in drawing direction.*/
 static void
-voodoo_update_span_part_lod(const voodoo_t *voodoo, const voodoo_params_t *params, voodoo_state_t *state, int span_part_offset, const int triangle_lod_base[2], const int lod_bias[2])
+voodoo_update_span_part_lod(const int tmu_needs_lod[2], const voodoo_params_t *params, voodoo_state_t *state, int span_part_offset, const int triangle_lod_base[2], const int lod_bias[2])
 {
     for (uint8_t tmu = 0; tmu < 2; tmu++) {
         int64_t part_start_s;
@@ -340,9 +351,7 @@ voodoo_update_span_part_lod(const voodoo_t *voodoo, const voodoo_params_t *param
         int64_t part_middle_w;
         int     part_lod_base;
 
-        if (!(params->textureMode[tmu] & TEXTUREMODE_TPERSP_ST))
-            continue;
-        if (tmu == 1 && !voodoo->dual_tmus)
+        if (!tmu_needs_lod[tmu])
             continue;
 
         part_start_s     = tmu ? state->tmu1_s : state->tmu0_s;
@@ -827,23 +836,82 @@ voodoo_codegen_tiled_key(const voodoo_params_t *params)
     return (params->col_tiled ? 1 : 0) | (params->aux_tiled ? 2 : 0);
 }
 
-#if (defined __amd64__ || defined _M_X64)
-/*Whether a block needs a_other, a_local and the combined alpha: for the alpha test, alpha blending,
+#ifndef NO_CODEGEN
+/*Fills state->pixel_step_*, for the drawing direction.*/
+static void
+voodoo_codegen_pixel_steps(const voodoo_params_t *params, voodoo_state_t *state)
+{
+    const uint64_t dir = state->xdir > 0 ? 1 : -1;
+
+    state->pixel_step_rgba[0]  = params->dBdX * (uint32_t) dir;
+    state->pixel_step_rgba[1]  = params->dGdX * (uint32_t) dir;
+    state->pixel_step_rgba[2]  = params->dRdX * (uint32_t) dir;
+    state->pixel_step_rgba[3]  = params->dAdX * (uint32_t) dir;
+    state->pixel_step_stw[0]   = params->tmu[0].dSdX * dir;
+    state->pixel_step_stw[1]   = params->tmu[0].dTdX * dir;
+    state->pixel_step_stw[2]   = params->tmu[0].dWdX * dir;
+    state->pixel_step_stw[3]   = params->tmu[1].dSdX * dir;
+    state->pixel_step_stw[4]   = params->tmu[1].dTdX * dir;
+    state->pixel_step_stw[5]   = params->tmu[1].dWdX * dir;
+    state->pixel_step_stw[6]   = params->dWdX * dir;
+    state->pixel_step_count[0] = 1;
+    state->pixel_step_count[1] = 0; /*texel_count, which nothing reads*/
+    state->pixel_step_z        = params->dZdX * (uint32_t) dir;
+}
+
+_Static_assert(offsetof(voodoo_state_t, w) == offsetof(voodoo_state_t, tmu0_s) + 6 * sizeof(int64_t), "tmu0_s..w have to be in the order of pixel_step_stw");
+_Static_assert(offsetof(voodoo_state_t, texel_count) == offsetof(voodoo_state_t, w) + sizeof(int64_t) + sizeof(int32_t), "pixel_count and texel_count have to follow w");
+#endif
+
+#if (defined __amd64__ || defined _M_X64 || defined __aarch64__ || defined _M_ARM64)
+/*Whether the drawn alpha goes to the alpha planes.*/
+static inline int
+voodoo_codegen_alpha_written(const voodoo_params_t *params)
+{
+    return (params->fbzMode & (FBZ_DEPTH_WMASK | FBZ_ALPHA_ENABLE)) == (FBZ_DEPTH_WMASK | FBZ_ALPHA_ENABLE);
+}
+
+/*Whether a block has to blend. Games leave blending on with the factors one and zero for opaque
+  surfaces, which gives the source colour back.*/
+static inline int
+voodoo_codegen_blend_used(const voodoo_params_t *params)
+{
+    if (!(params->alphaMode & (1 << 4)))
+        return 0;
+    return src_afunc != AFUNC_AONE || dest_afunc != AFUNC_AZERO || voodoo_codegen_alpha_written(params);
+}
+
+/*Whether a block needs a_other, a_local and the combined alpha: for the alpha test, the blend factors,
   the alpha mask, the colour combine, or the alpha planes.*/
 static inline int
 voodoo_codegen_alpha_used(const voodoo_params_t *params)
 {
-    if (params->alphaMode & ((1 << 0) | (1 << 4)))
+    if ((params->alphaMode & (1 << 0)) && alpha_func != AFUNC_NEVER && alpha_func != AFUNC_ALWAYS)
         return 1;
     if (params->fbzMode & FBZ_ALPHA_MASK)
         return 1;
-    if (!(cc_mselect == 0 && cc_reverse_blend == 0) && (cc_mselect == CC_MSELECT_AOTHER || cc_mselect == CC_MSELECT_ALOCAL))
+    if (cc_mselect == CC_MSELECT_AOTHER || cc_mselect == CC_MSELECT_ALOCAL || cc_add == CC_ADD_ALOCAL)
         return 1;
-    if (cc_add == CC_ADD_ALOCAL)
-        return 1;
-    return (params->fbzMode & (FBZ_DEPTH_WMASK | FBZ_ALPHA_ENABLE)) == (FBZ_DEPTH_WMASK | FBZ_ALPHA_ENABLE);
+    if (voodoo_codegen_blend_used(params)) {
+        if (src_afunc == AFUNC_ASRC_ALPHA || src_afunc == AFUNC_AOMSRC_ALPHA || src_afunc == AFUNC_ASATURATE)
+            return 1;
+        if (dest_afunc == AFUNC_ASRC_ALPHA || dest_afunc == AFUNC_AOMSRC_ALPHA)
+            return 1;
+    }
+    return voodoo_codegen_alpha_written(params);
 }
 
+/*Whether a block needs the alpha of the texture units' output.*/
+static inline int
+voodoo_codegen_tex_alpha_used(const voodoo_params_t *params)
+{
+    if (cc_mselect == CC_MSELECT_TEX || cc_localselect_override)
+        return 1;
+    return voodoo_codegen_alpha_used(params) && (a_sel == A_SEL_TEX || cca_mselect == CCA_MSELECT_TEX);
+}
+#endif
+
+#if (defined __amd64__ || defined _M_X64)
 #    include <86box/vid_voodoo_codegen_x86-64.h>
 #elif (defined __aarch64__ || defined _M_ARM64)
 #    include <86box/vid_voodoo_codegen_arm64.h>
@@ -880,20 +948,16 @@ voodoo_half_triangle(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *
     int depth_op                = (params->fbzMode >> 5) & 7;
     int dither                  = params->fbzMode & FBZ_DITHER;*/
 #endif
-    int texels;
+    uint32_t pixels_in = 0;
     int triangle_lod_base[2];
     int lod_bias[2];
+    int tmu_needs_lod[2] = { 0, 0 };
     int lod_per_span_part;
 #ifndef NO_CODEGEN
     uint8_t (*voodoo_draw)(voodoo_state_t * state, voodoo_params_t * params, int x, int real_y);
 #endif
     int y_diff   = SLI_ENABLED ? 2 : 1;
     int y_origin = (voodoo->type >= VOODOO_BANSHEE) ? voodoo->y_origin_swap : (voodoo->v_disp - 1);
-
-    if ((params->textureMode[0] & TEXTUREMODE_MASK) == TEXTUREMODE_PASSTHROUGH || (params->textureMode[0] & TEXTUREMODE_LOCAL_MASK) == TEXTUREMODE_LOCAL)
-        texels = 1;
-    else
-        texels = 2;
 
     state->clamp_s[0] = params->textureMode[0] & TEXTUREMODE_TCLAMPS;
     state->clamp_t[0] = params->textureMode[0] & TEXTUREMODE_TCLAMPT;
@@ -923,7 +987,15 @@ voodoo_half_triangle(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *
         lod_bias[tmu]          = voodoo_lod_bias(params, tmu);
     }
 
-    lod_per_span_part = (params->fbzColorPath & FBZCP_TEXTURE_ENABLED) && ((params->textureMode[0] & TEXTUREMODE_TPERSP_ST) || (voodoo->dual_tmus && (params->textureMode[1] & TEXTUREMODE_TPERSP_ST)));
+    /*Only for the units the pixels are sampled from, see voodoo_tmu_fetch_and_blend() and its callers*/
+    if (params->fbzColorPath & FBZCP_TEXTURE_ENABLED) {
+        const int only_tmu0 = (params->textureMode[0] & TEXTUREMODE_LOCAL_MASK) == TEXTUREMODE_LOCAL || !voodoo->dual_tmus;
+        const int only_tmu1 = !only_tmu0 && (params->textureMode[0] & TEXTUREMODE_MASK) == TEXTUREMODE_PASSTHROUGH;
+
+        tmu_needs_lod[0] = !only_tmu1 && (params->textureMode[0] & TEXTUREMODE_TPERSP_ST);
+        tmu_needs_lod[1] = !only_tmu0 && (params->textureMode[1] & TEXTUREMODE_TPERSP_ST);
+    }
+    lod_per_span_part = tmu_needs_lod[0] || tmu_needs_lod[1];
 
     if ((params->fbzMode & 1) && (ystart < params->clipLowY)) {
         int dy = params->clipLowY - ystart;
@@ -982,9 +1054,10 @@ voodoo_half_triangle(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *
         }
     }
 #ifndef NO_CODEGEN
-    if (voodoo->use_recompiler)
+    if (voodoo->use_recompiler) {
         voodoo_draw = voodoo_get_block(voodoo, params, state, odd_even);
-    else
+        voodoo_codegen_pixel_steps(params, state);
+    } else
         voodoo_draw = NULL;
 #endif
 
@@ -1154,7 +1227,7 @@ voodoo_half_triangle(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *
                 else
                     x2 = (x - span_part_last_offset > span_end_x) ? (x - span_part_last_offset) : span_end_x;
 
-                voodoo_update_span_part_lod(voodoo, params, state, x2 - x, triangle_lod_base, lod_bias);
+                voodoo_update_span_part_lod(tmu_needs_lod, params, state, x2 - x, triangle_lod_base, lod_bias);
             } else
                 x2 = span_end_x;
 
@@ -1171,9 +1244,7 @@ voodoo_half_triangle(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *
                 int x_tiled = (x & 63) | ((x >> 6) * 128 * 32 / 2);
                 start_x     = x;
                 state->x    = x;
-                voodoo->pixel_count[odd_even]++;
-                voodoo->texel_count[odd_even] += texels;
-                voodoo->fbiPixelsIn++;
+                state->pixel_count++;
 
                 voodoo_render_log("  X=%03i T=%08x\n", x, state->tmu0_t);
 #if 0
@@ -1618,9 +1689,7 @@ skip_pixel:
             } while (start_x != x2);
         } while (x2 != span_end_x);
 
-        voodoo->pixel_count[odd_even] += state->pixel_count;
-        voodoo->texel_count[odd_even] += state->texel_count;
-        voodoo->fbiPixelsIn += state->pixel_count;
+        pixels_in += state->pixel_count;
 
         if (voodoo->params.draw_offset == voodoo->params.front_offset && !SLI_ENABLED) {
             if ((real_y >= 0) && (real_y < 2048))
@@ -1660,6 +1729,8 @@ next_line:
         state->xend += state->dx2;
     }
 
+    atomic_fetch_add(&voodoo->fbiPixelsIn, pixels_in);
+
     voodoo->texture_cache[0][params->tex_entry[0]].refcount_r[odd_even]++;
     voodoo->texture_cache[1][params->tex_entry[1]].refcount_r[odd_even]++;
 }
@@ -1677,8 +1748,6 @@ voodoo_triangle(voodoo_t *voodoo, voodoo_params_t *params, int odd_even)
     int      lodbias;
 
     state.dx1 = state.dx2 = 0;
-
-    voodoo->tri_count++;
 
     dx = 8 - (params->vertexAx & 0xf);
     if ((params->vertexAx & 0xf) > 8)
@@ -1810,8 +1879,6 @@ render_thread(void *param, int odd_even)
         RENDER_VOODOO_BUSY(voodoo, odd_even) = 1;
 
         while (!PARAM_EMPTY(odd_even)) {
-            uint64_t         start_time = plat_timer_read();
-            uint64_t         end_time;
             voodoo_params_t *params = &voodoo->params_buffer[PARAMS_READ_IDX(voodoo, odd_even) & PARAM_MASK];
 
             voodoo_triangle(voodoo, params, odd_even);
@@ -1820,9 +1887,6 @@ render_thread(void *param, int odd_even)
 
             if (PARAM_ENTRIES(odd_even) > (PARAM_SIZE - 10))
                 thread_set_event(voodoo->render_not_full_event[odd_even]);
-
-            end_time = plat_timer_read();
-            voodoo->render_time[odd_even] += end_time - start_time;
         }
 
         RENDER_VOODOO_BUSY(voodoo, odd_even) = 0;

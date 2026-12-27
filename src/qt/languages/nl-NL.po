@@ -1658,7 +1658,7 @@ msgid "Welcome to 86Box!"
 msgstr "Welkom bij 86Box!"
 
 msgid "<html><head/><body><h1>Welcome to 86Box!</h1><p>To get started, <a href=\"#newmachine\">create a new machine</a>.</p></body></html>"
-msgstr ""
+msgstr "<html><head/><body><h1>Welkom bij 86Box!</h1><p>Om te beginnen, <a href=\"#newmachine\">maak een nieuwe machine aan</a>.</p></body></html>"
 
 msgid "Internal device"
 msgstr "Intern apparaat"
@@ -4583,13 +4583,7 @@ msgid "(Near) Letter"
 msgstr "(Bijna) Brief"
 
 msgid "Draft font"
-msgstr ""
-
-msgid "Dot Matrix"
-msgstr ""
-
-msgid "Dot Matrix Mono"
-msgstr ""
+msgstr "Conceptlettertype"
 
 msgid "Auto LF"
 msgstr "Automatische regelafbreking"

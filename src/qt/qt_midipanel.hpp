@@ -33,6 +33,7 @@ protected:
 
 private:
     void sendControls();
+    bool clearHolds();
     QRect sliderRect(int i) const;
     void paintMu(QPainter &p) const;
     void paintMu5(QPainter &p) const;

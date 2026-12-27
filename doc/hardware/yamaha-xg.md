@@ -26,10 +26,19 @@ The build option is `YAMAHA`, on by default.
 ## Front panels
 
 With an MU50, MU90, MU100 or MU100R selected, open **Tools → Sound →
-Show MIDI synthesizer panel**. Right-click the panel for **LCD only**.
+Show MIDI synthesizer panel**. Right-click the background for **LCD only**.
 The buttons drive the firmware. Its display memory and lamps update the
 window, including part selection, meter activity and editing menus.
-Hover over a button to see its shortcut.
+Hover over a button to see its shortcut. Right-click a button to keep it
+pressed while you click another one. A cyan outline marks each held
+button. Right-click it again to release it, or press **Esc** to clear
+all holds. Opening the panel menu, hiding the panel or switching to
+another window also clears them.
+
+For example, on the MU15, right-click **PLAY/EDIT**, left-click **VOL**,
+then release **PLAY/EDIT** before changing the value. The MU5 **OCT HOLD**
+and MU15 **EDIT HOLD** buttons still toggle with a left-click. The firmware
+controls how quickly a held button repeats.
 
 - Use **[** and **]** for PART, the left and right arrows for SELECT,
   and **−** and **+** for VALUE. The MU100R wheel sends up to five VALUE

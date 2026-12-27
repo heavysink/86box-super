@@ -20,7 +20,7 @@ MPU-401. Avoid overlapping I/O ports.
 
 ## Using the panel
 
-The panel opens below the guest when space allows. Right-click it to toggle
+The panel opens below the guest when space allows. Right-click the background to toggle
 **Follow main window**, **LCD only**, or **Always on top**. The attached panel
 hides during fullscreen. Wayland compositors control window placement.
 
@@ -29,7 +29,8 @@ synthesizer panel** to reopen it. The VM remembers visibility and layout
 under `[MIDI LCD]`. The dial controls this synth's output for the current
 session. Power controls the emulated module's standby state.
 
-Click or hold a switch, or use these keys while the panel has focus.
+Right-click a switch to [hold it](roland-modules.md#holding-several-buttons)
+while clicking another. You can also use these keys while the panel has focus.
 The emulated firmware processes the switches and drives the LCD and lamps.
 It needs the VM to be running to respond.
 

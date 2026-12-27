@@ -4,6 +4,7 @@
 #include <86box/ini.h>
 #include <86box/midi_lcd.h>
 #include <QAbstractButton>
+#include <QAccessible>
 #include <QApplication>
 #include <QContextMenuEvent>
 #include <QDial>
@@ -343,6 +344,140 @@ TEST(YamahaPanel, LettingGoCountsOutsideTheButton)
     midi_lcd_set_type(MIDI_LCD_NONE);
 }
 
+static bool sendContextMenu(QWidget *widget, const QPoint &pos, bool menuKey = false)
+{
+#if QT_VERSION >= QT_VERSION_CHECK(6, 13, 0)
+    const QInputDevice keyboard({}, 0, QInputDevice::DeviceType::Keyboard);
+    QContextMenuEvent menu(pos, pos, Qt::NoModifier, menuKey ? &keyboard : nullptr);
+#else
+    QContextMenuEvent menu(menuKey ? QContextMenuEvent::Keyboard : QContextMenuEvent::Mouse, pos, pos);
+#endif
+    QApplication::sendEvent(widget, &menu);
+    return menu.isAccepted();
+}
+
+static void rightClick(QAbstractButton *button)
+{
+    const QPoint pos = button->rect().center();
+    QMouseEvent press(QEvent::MouseButtonPress, pos, pos, Qt::RightButton, Qt::RightButton, Qt::NoModifier);
+    QMouseEvent release(QEvent::MouseButtonRelease, pos, pos, Qt::RightButton, Qt::NoButton, Qt::NoModifier);
+    QApplication::sendEvent(button, &press);
+    QApplication::sendEvent(button, &release);
+    EXPECT_TRUE(sendContextMenu(button, pos));
+}
+
+TEST(YamahaPanel, RightClickHoldsMultipleButtons)
+{
+    midi_lcd_set_type(MIDI_LCD_MU15);
+    MidiLcdWindow window;
+    window.setContextMenuPolicy(Qt::NoContextMenu);
+    window.show();
+    window.activateWindow();
+    QApplication::processEvents();
+    const auto buttons = window.findChildren<QAbstractButton *>();
+    ASSERT_EQ(buttons.size(), 34);
+    auto *edit = buttons[5], *bank = buttons[4], *vol = buttons[13];
+    constexpr unsigned editBit = 1u << 5, bankBit = 1u << 4, volBit = 1u << 13;
+    const auto expect = [](uint64_t mask) {
+        int knob;
+        for (int tick = 0; tick < 10; ++tick)
+            EXPECT_EQ(midi_lcd_read_controls(&knob, nullptr), mask);
+    };
+    rightClick(edit);
+    expect(editBit);
+    edit->click();
+    vol->click();
+    expect(editBit | volBit);
+    expect(editBit);
+    rightClick(bank);
+    expect(editBit | bankBit);
+    rightClick(edit);
+    expect(bankBit);
+    rightClick(edit);
+    expect(editBit | bankBit);
+    QKeyEvent press(QEvent::KeyPress, Qt::Key_P, Qt::NoModifier);
+    QKeyEvent release(QEvent::KeyRelease, Qt::Key_P, Qt::NoModifier);
+    QKeyEvent escape(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+    QApplication::sendEvent(bank, &press);
+    QApplication::sendEvent(bank, &escape);
+    expect(editBit); // P still holds PLAY/EDIT.
+    edit->setFocus(); // A real click does this first.
+    ASSERT_TRUE(edit->hasFocus());
+    rightClick(edit);
+    EXPECT_TRUE(edit->isDown()); // Otherwise the firmware sees a second press.
+    QApplication::sendEvent(bank, &release);
+    expect(editBit);
+    rightClick(edit);
+    expect(0);
+    rightClick(bank);
+    expect(bankBit);
+    rightClick(buttons.last()); // EDIT HOLD
+    expect(editBit | bankBit);
+    rightClick(buttons.last());
+    expect(bankBit);
+    rightClick(edit);
+    expect(editBit | bankBit);
+    window.hide();
+    expect(0);
+    midi_lcd_set_type(MIDI_LCD_NONE);
+}
+
+TEST(YamahaPanel, OnlyAHeldSwitchIsMarked)
+{
+    midi_lcd_set_type(MIDI_LCD_MU15);
+    MidiLcdWindow window;
+    window.setContextMenuPolicy(Qt::NoContextMenu);
+    window.show();
+    const auto buttons = window.findChildren<QAbstractButton *>();
+    ASSERT_EQ(buttons.size(), 34);
+    auto *vol = buttons[13];
+    const QImage plain = vol->grab().toImage();
+    vol->setFocus(); // A real click does this first.
+    rightClick(vol);
+    EXPECT_NE(vol->grab().toImage(), plain);
+    rightClick(vol);
+    EXPECT_EQ(vol->grab().toImage(), plain);
+    EXPECT_EQ(window.focusWidget(), nullptr); // Space belongs to the panel again.
+#if QT_CONFIG(accessibility)
+    auto *accessible = QAccessible::queryAccessibleInterface(vol);
+    ASSERT_NE(accessible, nullptr);
+    EXPECT_EQ(accessible->role(), QAccessible::Button);
+#endif
+    EXPECT_FALSE(sendContextMenu(vol, {}, true)); // The menu key still opens the panel menu.
+    midi_lcd_set_type(MIDI_LCD_NONE);
+}
+
+TEST(RolandPanel, EscapeReleasesHoldBeforeExit)
+{
+    midi_lcd_set_type(MIDI_LCD_SC880);
+    MidiLcdWindow window;
+    window.setContextMenuPolicy(Qt::NoContextMenu);
+    window.show();
+    QAbstractButton *preview = nullptr;
+    for (auto *button : window.findChildren<QAbstractButton *>())
+        if (button->accessibleName() == "PREVIEW")
+            preview = button;
+    ASSERT_NE(preview, nullptr);
+    rightClick(preview);
+    const auto expect = [](uint64_t mask) {
+        int delta;
+        for (int tick = 0; tick < 6; ++tick)
+            EXPECT_EQ(midi_lcd_read_encoder(&delta), mask);
+    };
+    expect(1u << 6);
+    QKeyEvent down(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+    QKeyEvent up(QEvent::KeyRelease, Qt::Key_Escape, Qt::NoModifier);
+    QApplication::sendEvent(&window, &down);
+    QApplication::sendEvent(&window, &up);
+    expect(0);
+    expect(0); // EXIT would come after the first release.
+    QApplication::sendEvent(&window, &down);
+    QApplication::sendEvent(&window, &up);
+    expect(1u << 3);
+    expect(0);
+    midi_lcd_set_type(MIDI_LCD_NONE);
+}
+
 // The menu takes the release of a button or slider that was held when it opened.
 TEST(YamahaPanel, MenuLetsGoOfWhatIsHeld)
 {
@@ -362,12 +497,7 @@ TEST(YamahaPanel, MenuLetsGoOfWhatIsHeld)
     mouse(button, QEvent::MouseButtonPress, Qt::LeftButton);
     mouse(volume, QEvent::MouseButtonPress, Qt::LeftButton);
     EXPECT_LT(volume->value(), 100);
-#if QT_VERSION >= QT_VERSION_CHECK(6, 13, 0)
-    QContextMenuEvent menu{ QPoint(), QPoint() };
-#else
-    QContextMenuEvent menu(QContextMenuEvent::Mouse, QPoint(), QPoint());
-#endif
-    QApplication::sendEvent(&window, &menu);
+    sendContextMenu(&window, QPoint());
     int knob;
     for (int tick = 0; tick < 20; ++tick)
         EXPECT_EQ(midi_lcd_read_controls(&knob, nullptr), tick < 10 ? 1u : 0u);

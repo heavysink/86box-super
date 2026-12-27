@@ -66,7 +66,21 @@ SC-88 preview plugin, the SC-8850 still plays MIDI but its panel is unavailable.
 
 Click a button or hover over it to see its keyboard shortcut. Hold keys
 to press several buttons together. VOLUME adjusts the host output gain.
-Right-click for **LCD only** on models with a display.
+Right-click the background for **LCD only** on models with a display.
+
+### Holding several buttons
+
+Right-click a switch to keep it pressed. A cyan outline marks each
+held switch. Right-click it again to release it. You can hold several
+switches, including a dial’s push switch, while you left-click others.
+For example, on the SC-8850, right-click **SHIFT**, click **EDIT** to
+select the demo screen, then right-click **SHIFT** again.
+
+**Esc** clears all holds. With no holds, it keeps its usual assignment
+such as **EXIT**. Opening the panel menu, hiding the panel or switching
+windows also clears holds. The firmware handles timing and repeat rates.
+These controls apply to the shared synth panels, including the MT-32
+and SC-55mkII. The MC-80 sequencer uses separate controls.
 
 - **SC-88 and SC-88Pro** share the character display and level meters.
   R/T select the part, Y/U select the instrument, and L presses PREVIEW.
@@ -435,7 +449,7 @@ The keyboard illustrations, ports, card slots and unassigned switches
 are visual references. Hover over a working control for its name and
 any keyboard shortcut.
 
-Right-click for **LCD only**, **Follow main window** and **Always on top**.
+Right-click the background for **LCD only**, **Follow main window** and **Always on top**.
 With **Follow main window** enabled, the panel scales to fit the available
 screen width and up to 90% of its height. The JV-880, SC-880, JV-1080,
 JV-2080 and XV-3080 prefer a width of at least 930 pixels for readability.

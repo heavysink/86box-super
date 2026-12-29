@@ -49,6 +49,7 @@
 typedef struct midi_in_queue_entry_t {
     uint8_t *data;
     uint32_t len;
+    int      sysex; /* A SysEx or the next part of one, which has no F0. */
 } midi_in_queue_entry_t;
 
 static midi_in_queue_entry_t midi_in_queue[MIDI_IN_QUEUE_SIZE];
@@ -590,7 +591,18 @@ midi_stream_write(midi_t *stream, uint8_t val)
                     pace_us = 40000.0;
                 if (stream->midi_sysex_start && ((stream->midi_sysex_delay * 1000.0) > pace_us))
                     pace_us = stream->midi_sysex_delay * 1000.0;
-                midi_out_submit(NULL, 0, stream->midi_sysex_data, stream->midi_pos, pace_us);
+
+                /* The queue of a host port may be shorter than the message: send it
+                   in parts, as fast as the MIDI cable takes them. */
+                uint8_t     *data = stream->midi_sysex_data;
+                unsigned int left = stream->midi_pos;
+                unsigned int part = midi_out->m_out_device->sysex_part;
+                for (; part && (left > part); left -= part) {
+                    midi_out_submit(NULL, 0, data, part, part * MIDI_BYTE_US);
+                    data += part;
+                    pace_us -= part * MIDI_BYTE_US;
+                }
+                midi_out_submit(NULL, 0, data, left, pace_us);
             }
         }
     }
@@ -776,7 +788,7 @@ midi_in_handlers_clear(void)
 
 /* Called on the host MIDI API's thread. */
 static void
-midi_in_queue_add(uint8_t *data, uint32_t len)
+midi_in_queue_add(uint8_t *data, uint32_t len, int sysex)
 {
     uint32_t     start_time = plat_get_ticks();
     unsigned int tail;
@@ -801,7 +813,8 @@ midi_in_queue_add(uint8_t *data, uint32_t len)
 
     entry->data = (uint8_t *) malloc(len);
     memcpy(entry->data, data, len);
-    entry->len = len;
+    entry->len   = len;
+    entry->sysex = sysex;
 
     /* Release publishes the entry's contents together with the new tail. */
     atomic_store_explicit(&midi_in_queue_tail, tail + 1, memory_order_release);
@@ -810,7 +823,7 @@ midi_in_queue_add(uint8_t *data, uint32_t len)
 void
 midi_in_msg(uint8_t *msg, uint32_t len)
 {
-    midi_in_queue_add(msg, len);
+    midi_in_queue_add(msg, len, 0);
 }
 
 static int
@@ -876,7 +889,7 @@ midi_do_sysex(int *progress)
 void
 midi_in_sysex(uint8_t *buffer, uint32_t len)
 {
-    midi_in_queue_add(buffer, len);
+    midi_in_queue_add(buffer, len, 1);
 }
 
 /* Returns 1 once the SysEx message has been delivered or abandoned. */
@@ -926,7 +939,7 @@ midi_in_poll(UNUSED(void *priv))
     if (head != atomic_load_explicit(&midi_in_queue_tail, memory_order_acquire)) {
         midi_in_queue_entry_t *entry = &midi_in_queue[head % MIDI_IN_QUEUE_SIZE];
 
-        if (entry->data[0] == 0xf0) {
+        if (entry->sysex) {
             if (!midi_in_deliver_sysex(entry->data, entry->len))
                 goto next;
         } else {

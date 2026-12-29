@@ -42,6 +42,7 @@ typedef struct midi_device_t {
     void (*reset)(void);
     int (*write)(uint8_t val);
     int pace_sysex;  /* Enforce spacing between SysEx packets on a host port. */
+    int sysex_part;  /* Send a longer SysEx in parts of this many bytes. 0 = never. */
     int port_select; /* Pass Roland 0xF5 <port> messages to play_msg(). */
 } midi_device_t;
 

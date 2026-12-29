@@ -23,6 +23,7 @@
 #    endif
 #endif
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -105,6 +106,8 @@ rtmidi_output_init(UNUSED(const device_t *info))
         }
     }
 
+    // On Linux a MIDI port holds 4 KB and another program about 5.5 KB. More is lost.
+    dev->sysex_part = midiout->getCurrentApi() == RtMidi::LINUX_ALSA ? 3072 : 0;
     midi_out_init(dev);
 
     return dev;
@@ -147,10 +150,23 @@ rtmidi_out_get_dev_name(int num, char *s)
 void
 rtmidi_input_callback(UNUSED(double timeStamp), std::vector<unsigned char> *message, UNUSED(void *userData))
 {
-    if (message->front() == 0xF0)
-        midi_in_sysex(message->data(), message->size());
-    else
-        midi_in_msg(message->data(), message->size());
+    if (message->empty())
+        return;
+
+    uint8_t     *data = message->data();
+    const size_t size = message->size();
+    if (*data < 0x80 || *data == 0xF0 || *data == 0xF7) {
+        // A SysEx may come in parts: Windows hands over 1024 bytes at a time, and on Linux
+        // a MIDI clock in the middle ends a part.
+        const size_t clock = size > 1 && data[size - 1] >= 0xF8;
+        midi_in_sysex(data, size - clock);
+        if (clock)
+            midi_in_msg(data + size - 1, 1);
+    } else {
+        // On Linux one RPN, NRPN or 14-bit event stands for several controllers.
+        for (size_t i = 0; i < size; i += 3)
+            midi_in_msg(data + i, std::min<size_t>(size - i, 3));
+    }
 }
 
 void *
@@ -169,6 +185,10 @@ rtmidi_input_init(UNUSED(const device_t *info))
     midi_in_id = config_get_int((char *) MIDI_INPUT_NAME, (char *) "midi_input", 0);
 
     try {
+#ifdef _WIN32
+        // Windows cuts a SysEx that does not fit into the default four buffers of 1 KB.
+        midiin->setBufferSize(32768, 4);
+#endif
         midiin->openPort(midi_in_id);
     } catch (RtMidiError &error) {
         pclog("Fallback to default MIDI input port: %s\n", error.getMessage().c_str());

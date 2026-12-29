@@ -28,7 +28,14 @@ void (pclog)(const char *fmt, ...) { (void) fmt; }
 void timer_add(UNUSED(pc_timer_t *t), UNUSED(void (*cb)(void *)), UNUSED(void *priv), UNUSED(int start)) { abort(); }
 void timer_disable(pc_timer_t *t) { t->flags &= ~TIMER_ENABLED; }
 void timer_enable(pc_timer_t *t) { t->flags |= TIMER_ENABLED; }
-void timer_on_auto(UNUSED(pc_timer_t *t), UNUSED(double period)) { abort(); }
+static double now_us, due_us;
+void
+timer_on_auto(pc_timer_t *t, double period)
+{
+    CHECK(period > 0.0);
+    due_us = now_us + period;
+    timer_enable(t);
+}
 void timer_stop(UNUSED(pc_timer_t *t)) { abort(); }
 const device_t device_none = { .name = "None", .internal_name = "none" };
 int
@@ -151,6 +158,88 @@ check_chain(receiver_t **expected, unsigned count)
     CHECK(node == NULL && mih_last == previous);
 }
 
+/* A card with room for 32 bytes that the guest reads at once. */
+static uint8_t  card[128];
+static unsigned card_len;
+static int
+card_room(UNUSED(void *priv))
+{
+    return 32;
+}
+static void
+card_msg(UNUSED(void *priv), uint8_t *msg, uint32_t len)
+{
+    CHECK(card_len + len <= sizeof(card));
+    memcpy(card + card_len, msg, len);
+    card_len += len;
+}
+static int
+card_sysex(void *priv, uint8_t *msg, uint32_t len, int abort)
+{
+    CHECK(!abort);
+    card_msg(priv, msg, len);
+    return 0;
+}
+
+/* A host port that queues 4096 bytes and sends 3125 bytes per second. */
+static uint8_t  wire[SYSEX_SIZE + 3];
+static unsigned wire_len;
+static double   queued;
+static void
+port_send(uint8_t *data, unsigned len)
+{
+    CHECK(len <= 3072 && queued + len <= 4096 && wire_len + len <= sizeof(wire));
+    memcpy(wire + wire_len, data, len);
+    wire_len += len;
+    queued += len;
+}
+static void
+port_note(uint8_t *msg)
+{
+    port_send(msg, 3);
+}
+
+static void
+test_long_sysex(void)
+{
+    uint8_t       first[40] = { 0xf0 }, second[40] = { 0 }, note[] = { 0x90, 60, 100 };
+    midi_device_t port = { .play_sysex = port_send, .play_msg = port_note, .pace_sysex = 1, .sysex_part = 3072 };
+    midi_t        out  = { .m_out_device = &port };
+
+    /* The second part of a split SysEx has no F0 and does not fit into the card's queue. */
+    second[39] = 0xf7;
+    midi_in_handler(1, card_msg, card_sysex, card_room, NULL);
+    midi_in_sysex(first, sizeof(first));
+    midi_in_sysex(second, sizeof(second));
+    midi_in_msg(note, sizeof(note));
+    for (int i = 0; i < 81; i++)
+        midi_in_poll(NULL);
+    CHECK(card_len == 83 && card[0] == 0xf0 && card[79] == 0xf7 && !memcmp(card + 80, note, 3));
+    midi_in_handlers_clear();
+
+    /* A long SysEx leaves in parts, in order, and never overfills the port. */
+    midi_out                 = &out;
+    MIDI_evt_len[0x90]       = 3;
+    const unsigned int total = SYSEX_SIZE;
+    for (unsigned i = 0; i < total; i++)
+        midi_raw_out_byte(!i ? 0xf0 : (i == total - 1) ? 0xf7 : (i % 113));
+    for (int i = 0; i < 3; i++)
+        midi_raw_out_byte(note[i]);
+    while (timer_is_enabled(&midi_out_timer)) {
+        queued -= (due_us - now_us) / MIDI_BYTE_US;
+        if (queued < 0.0)
+            queued = 0.0;
+        now_us = due_us;
+        timer_disable(&midi_out_timer);
+        midi_out_timer_poll(NULL);
+    }
+    CHECK(wire_len == total + 3 && wire[0] == 0xf0 && wire[total - 1] == 0xf7 && !memcmp(wire + total, note, 3));
+    for (unsigned i = 1; i < total - 1; i++)
+        CHECK(wire[i] == i % 113);
+    CHECK(now_us == total * MIDI_BYTE_US); /* The next SysEx waits until this one is out. */
+    midi_out = NULL;
+}
+
 int
 main(void)
 {
@@ -201,6 +290,7 @@ main(void)
     check_chain(NULL, 0);
     dispatch();
     CHECK(b.messages == 2 && c.messages == 2);
+    test_long_sysex();
     printf("MIDI handlers: %u checks, %u failures\n", checks, failures);
     return failures ? EXIT_FAILURE : EXIT_SUCCESS;
 }

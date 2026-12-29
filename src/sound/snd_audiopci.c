@@ -3103,24 +3103,20 @@ static int
 es137x_input_sysex(void *priv, uint8_t *buffer, uint32_t len, int abort)
 {
     es137x_t *dev = (es137x_t *) priv;
-    uint32_t  i   = -1;
 
     audiopci_log("Abort = %i\n", abort);
 
-    if (dev->uart_status & UART_STATUS_RXRDY)
-        abort = 1;
+    if (abort)
+        return 0;
 
-    if (!abort) {
-        for (i = 0; i < len; i++) {
-            es137x_write_fifo(dev, buffer[i]);
-            if (dev->uart_status & UART_STATUS_RXRDY)
-                break;
-        }
+    for (uint32_t i = 0; i < len; i++) {
+        if (dev->uart_fifo_used >= 7)
+            return (int) (len - i);
+
+        es137x_write_fifo(dev, buffer[i]);
     }
 
-    /* The last sent position is in i. Return 7 - i. */
-
-    return 7 - i;
+    return 0;
 }
 
 static int

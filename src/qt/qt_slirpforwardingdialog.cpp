@@ -85,6 +85,7 @@ SlirpForwardingDialog::SlirpForwardingDialog(int nicIndex, QWidget *parent)
     table->horizontalHeader()->setStretchLastSection(true);
     table->verticalHeader()->setVisible(false);
     table->setSelectionBehavior(QAbstractItemView::SelectRows);
+    table->setTabKeyNavigation(false);
     for (const Rule &rule : original)
         addRow(rule);
 

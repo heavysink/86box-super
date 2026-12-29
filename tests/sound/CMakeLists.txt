@@ -47,6 +47,19 @@ if(BUILD_TESTING AND MUNT AND NOT MUNT_EXTERNAL)
 endif()
 
 if(BUILD_TESTING AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    if(RTMIDI AND NOT VCPKG_TOOLCHAIN)
+        find_package(PkgConfig REQUIRED)
+        pkg_check_modules(RTMIDI REQUIRED IMPORTED_TARGET rtmidi)
+        add_executable(rtmidi_output_tests rtmidi_output_test.cpp ../../src/utils/ini.c)
+        target_include_directories(rtmidi_output_tests PRIVATE
+            ../../src/include ../../src/cpu ${PROJECT_BINARY_DIR}/src/include)
+        target_compile_features(rtmidi_output_tests PRIVATE cxx_std_17)
+        target_compile_options(rtmidi_output_tests PRIVATE -ffunction-sections -fdata-sections)
+        target_link_options(rtmidi_output_tests PRIVATE -Wl,--gc-sections)
+        target_link_libraries(rtmidi_output_tests PRIVATE PkgConfig::RTMIDI)
+        add_test(NAME RtMidi.Output COMMAND rtmidi_output_tests)
+        set_tests_properties(RtMidi.Output PROPERTIES SKIP_RETURN_CODE 77)
+    endif()
     if(SOUNDCANVAS)
         add_executable(roland_plugin_tests roland_plugin_test.c)
         target_include_directories(roland_plugin_tests PRIVATE
@@ -55,6 +68,12 @@ if(BUILD_TESTING AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
         target_link_options(roland_plugin_tests PRIVATE -Wl,--gc-sections)
         add_test(NAME Roland.Plugins COMMAND roland_plugin_tests)
     endif()
+    add_executable(audiopci_midi_tests audiopci_midi_test.c)
+    target_include_directories(audiopci_midi_tests PRIVATE
+        ../../src/include ../../src/cpu ${PROJECT_BINARY_DIR}/src/include)
+    target_compile_options(audiopci_midi_tests PRIVATE -ffunction-sections -fdata-sections)
+    target_link_options(audiopci_midi_tests PRIVATE -Wl,--gc-sections)
+    add_test(NAME AudioPCI.MIDI COMMAND audiopci_midi_tests)
     add_executable(mt32_88emu_tests mt32_88emu_test.c
         ../../src/sound/clap/clap_host.c ../../src/sound/clap/clap_event_list.c)
     target_include_directories(mt32_88emu_tests PRIVATE

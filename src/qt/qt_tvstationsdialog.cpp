@@ -66,6 +66,7 @@ TVStationsDialog::TVStationsDialog(const std::vector<tv_station_t> &stations, in
     table->setColumnWidth(COL_SOURCE, 140);
     table->verticalHeader()->setVisible(false);
     table->setSelectionBehavior(QAbstractItemView::SelectRows);
+    table->setTabKeyNavigation(false);
     table->setSelectionMode(QAbstractItemView::SingleSelection);
     layout->addWidget(table);
 

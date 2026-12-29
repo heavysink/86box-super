@@ -63,6 +63,7 @@ FMRadioDialog::FMRadioDialog(const std::vector<fm_radio_station_t> &stations, QW
     table->setColumnWidth(COL_SOURCE, 150);
     table->verticalHeader()->setVisible(false);
     table->setSelectionBehavior(QAbstractItemView::SelectRows);
+    table->setTabKeyNavigation(false);
     table->setSelectionMode(QAbstractItemView::SingleSelection);
     layout->addWidget(table);
 
